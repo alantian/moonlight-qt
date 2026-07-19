@@ -137,8 +137,7 @@ private:
 #define RENDERER_ATTRIBUTE_NO_BUFFERING 0x08
 #define RENDERER_ATTRIBUTE_FORCE_PACING 0x10
 
-class IPyroWaveSurfacePool;
-class IPyroWaveVulkanPool;
+class IVrrFramePresenter;
 
 class IFFmpegRenderer : public Overlay::IOverlayRenderer {
 public:
@@ -281,15 +280,10 @@ public:
         return true;
     }
 
-    // Renderers that can display PyroWave frames expose the surface pool the
-    // PyroWave decoder writes into. Only valid after initialize() succeeded
-    // for a PyroWave video format.
-    virtual IPyroWaveSurfacePool* getPyroWaveSurfacePool() {
-        return nullptr;
-    }
-
-    // Linux renderers on Vulkan lend planes on their own VkDevice instead
-    virtual IPyroWaveVulkanPool* getPyroWaveVulkanPool() {
+    // Renderers opt into VRR through a separate presenter rather than changing
+    // renderFrame().  The ordinary fixed and unpaced paths continue to call
+    // renderFrame() exactly as before.
+    virtual IVrrFramePresenter* getVrrFramePresenter() {
         return nullptr;
     }
 

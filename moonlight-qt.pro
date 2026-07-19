@@ -26,6 +26,13 @@ linux:contains(QT_ARCH, x86_64):!disable-pyrowave:!disable-libplacebo:packagesEx
 # Support debug and release builds from command line for CI
 CONFIG += debug_and_release
 
+# Deterministic VRR tests are deliberately opt-in. Package and normal
+# application builds keep their existing target set unless CONFIG+=tests is
+# supplied to qmake.
+contains(CONFIG, tests) {
+    SUBDIRS += tests
+}
+
 # Run our compile tests
 load(configure)
 qtCompileTest(SL)
