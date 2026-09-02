@@ -157,6 +157,8 @@ private:
 
     // Data buffers in the queued DU are not valid
     QQueue<DECODE_UNIT> m_FrameInfoQueue;
+    // Parallel to m_FrameInfoQueue: when each packet was handed to the decoder.
+    QQueue<uint64_t> m_FrameSubmitTimeQueue;
 
 #ifdef HAVE_PYROWAVE
     std::unique_ptr<PyroWaveDecoder> m_PyroWave;
