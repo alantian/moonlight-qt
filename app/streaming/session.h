@@ -127,11 +127,7 @@ public:
         return m_OverlayManager;
     }
 
-    int streamColorRange() const
-    {
-        return m_StreamConfig.colorRange;
-    }
-
+    QString vrrCalibrationContext() const;
 
     void flushWindowEvents();
 
