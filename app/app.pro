@@ -231,6 +231,7 @@ HEADERS += \
     backend/computerseeker.h \
     backend/identitymanager.h \
     backend/nvcomputer.h \
+    backend/framelimitercapabilities.h \
     backend/nvhttp.h \
     backend/poweractions.h \
     backend/launchwarning.h \
