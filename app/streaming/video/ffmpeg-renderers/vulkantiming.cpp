@@ -207,6 +207,7 @@ void VulkanTiming::finish(VrrPresentFeedback& feedback)
     const auto sample = m_Completed.front();
     m_Completed.pop_front();
     feedback.latchSampleValid = true;
+    feedback.latchTimeKind = Vrr13::PresentationTimeKind::DisplayEvent;
     feedback.latchSubmissionId = sample.id;
     feedback.latchTimeUs = sample.time;
     feedback.presentationUncertaintyUs = sample.uncertainty;
