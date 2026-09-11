@@ -199,7 +199,7 @@ SOURCES += \
     streaming/input/mouse.cpp \
     streaming/input/reltouch.cpp \
     streaming/session.cpp \
-    streaming/hostruntimecontrol.cpp \
+    streaming/gamescopecomposition.cpp \
     streaming/audio/audio.cpp \
     streaming/audio/renderers/sdlaud.cpp \
     gui/computermodel.cpp \
@@ -248,12 +248,8 @@ HEADERS += \
     streaming/input/dualsensehaptics.h \
     streaming/input/input.h \
     streaming/session.h \
-    streaming/hostruntimecontrol.h \
-    streaming/video/pyrowave/pyrowavecalibrator.h \
-    streaming/video/pyrowave/pyrowavecalibrationpolicy.h \
-    streaming/video/pyrowave/pyrowavebandwidth.h \
-    streaming/video/pyrowave/pyrowavelinkpolicy.h \
-    streaming/video/pyrowave/pyrowavebitrate.h \
+    streaming/video/amddecodepolicy.h \
+    streaming/gamescopecomposition.h \
     streaming/audio/renderers/renderer.h \
     streaming/audio/renderers/sdl.h \
     gui/computermodel.h \
@@ -495,6 +491,12 @@ gpuslow {
     DEFINES += GL_IS_SLOW VULKAN_IS_SLOW
 }
 wayland {
+    linux {
+        SOURCES += streaming/video/ffmpeg-renderers/gamescoperepaint.cpp \
+                   streaming/video/ffmpeg-renderers/protocols/gamescope-private-protocol.c
+        HEADERS += streaming/video/ffmpeg-renderers/gamescoperepaint.h \
+                   streaming/video/ffmpeg-renderers/protocols/gamescope-private-client-protocol.h
+    }
     message(Wayland extensions enabled)
 
     DEFINES += HAS_WAYLAND
