@@ -215,8 +215,8 @@ private:
                        bool testOnly, IVideoDecoder*& chosenDecoder,
                        bool enableVrr = false, int vrrDisplayRefreshHz = 0,
                        bool* effectiveVrr = nullptr, bool smoothVrrFrameTiming = true,
-                       bool gamescopeMailbox = false, int vrrLatencyMode = 0, bool gamescopeRepaint = false,
-                       bool allowVrrTearing = true);
+                       bool gamescopeMailbox = false, int vrrLatencyMode = 0,
+                       bool gamescopeRepaint = false);
 
     static
     void clStageStarting(int stage);
@@ -276,7 +276,6 @@ private:
         bool enableFramePacing = false;
         bool enableVrr = false;
         int vrrLatencyMode = 0;
-        bool allowVrrTearing = true;
         bool gamescopeMailbox = false;
         bool gamescopeRepaint = false;
         bool smoothVrrFrameTiming = true;
