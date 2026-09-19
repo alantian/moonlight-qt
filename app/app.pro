@@ -190,6 +190,8 @@ SOURCES += \
     settings/compatfetcher.cpp \
     settings/mappingfetcher.cpp \
     settings/streamingpreferences.cpp \
+    diagnostics/diagnosticcapture.cpp \
+    diagnostics/diagnosticzip.cpp \
     streaming/input/abstouch.cpp \
     streaming/input/gamepad.cpp \
     streaming/input/dualsensehaptics.cpp \
@@ -245,7 +247,8 @@ HEADERS += \
     cli/quitstream.h \
     cli/startstream.h \
     settings/streamingpreferences.h \
-    streaming/input/dualsensehaptics.h \
+    diagnostics/diagnosticcapture.h \
+    diagnostics/diagnosticzip.h \
     streaming/input/input.h \
     streaming/session.h \
     streaming/video/amddecodepolicy.h \
