@@ -50,7 +50,7 @@ win32 {
     }
 
     INCLUDEPATH += $$PWD/../libs/windows/include
-    LIBS += ws2_32.lib winmm.lib dxva2.lib ole32.lib gdi32.lib user32.lib d3d9.lib dwmapi.lib dbghelp.lib
+    LIBS += ws2_32.lib winmm.lib dxva2.lib ole32.lib gdi32.lib user32.lib d3d9.lib dwmapi.lib dbghelp.lib hid.lib
 }
 macx:!disable-prebuilts {
     !exists($$PWD/../libs/mac) {
@@ -186,8 +186,9 @@ SOURCES += \
     settings/mappingfetcher.cpp \
     settings/streamingpreferences.cpp \
     streaming/input/abstouch.cpp \
-    streaming/input/dualsensehaptics.cpp \
     streaming/input/gamepad.cpp \
+    streaming/input/dualsensehaptics.cpp \
+    streaming/input/dualsensehid.cpp \
     streaming/input/input.cpp \
     streaming/input/keyboard.cpp \
     streaming/input/mouse.cpp \
@@ -208,6 +209,9 @@ SOURCES += \
     wm.cpp
 
 HEADERS += \
+    streaming/input/dualsensehid.h \
+    streaming/input/dualsensetriggers.h \
+    ../third-party/saxense/packet.h \
     SDL_compat.h \
     backend/nvaddress.h \
     backend/nvapp.h \
