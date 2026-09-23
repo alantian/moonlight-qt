@@ -200,11 +200,7 @@ public:
              int playStationGamepadMask,
              bool persistGameControllersOnDisconnect,
              bool clientVrrRequested,
-             QString clientName,
-             int virtualDisplay,
-             int scaleFactor,
-             QString& rtspSessionUrl,
-             LaunchWarning::Warning& launchWarning);
+             QString& rtspSessionUrl);
 
     QVector<NvApp>
     getAppList();
