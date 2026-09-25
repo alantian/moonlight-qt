@@ -398,11 +398,14 @@ win32:!winrt {
     SOURCES += \
         streaming/video/ffmpeg-renderers/dxva2.cpp \
         streaming/video/ffmpeg-renderers/d3d11va.cpp \
+        streaming/video/ffmpeg-renderers/d3d11pyrowave.cpp \
         streaming/video/ffmpeg-renderers/pacer/dxvsyncsource.cpp
 
     HEADERS += \
         streaming/video/ffmpeg-renderers/dxva2.h \
         streaming/video/ffmpeg-renderers/d3d11va.h \
+        streaming/video/ffmpeg-renderers/d3d11pyrowave.h \
+        streaming/video/pyrowave/pyrowavesurfaces.h \
         streaming/video/ffmpeg-renderers/pacer/dxvsyncsource.h
 }
 macx {
@@ -448,6 +451,32 @@ wayland {
     DEFINES += HAS_WAYLAND
     SOURCES += streaming/video/ffmpeg-renderers/pacer/waylandvsyncsource.cpp
     HEADERS += streaming/video/ffmpeg-renderers/pacer/waylandvsyncsource.h
+}
+
+# PyroWave decoding (Vulkan compute) presents through the D3D11 renderer, so it
+# is Windows-only for now. Granite has no MSVC ARM64 SIMD path.
+win32:!winrt:contains(QT_ARCH, x86_64):!disable-pyrowave {
+    message(PyroWave decoder enabled)
+    CONFIG += pyrowave
+}
+pyrowave {
+    DEFINES += HAVE_PYROWAVE
+
+    SOURCES += \
+        streaming/video/pyrowave/pyrowavedecoder.cpp \
+        streaming/video/pyrowave/pyrowaveframing.cpp
+    HEADERS += \
+        streaming/video/pyrowave/pyrowavedecoder.h \
+        streaming/video/pyrowave/pyrowaveframing.h \
+        streaming/video/pyrowave/pyrowavesurfaces.h
+
+    # Only pyrowave.h is included from the vendored tree
+    INCLUDEPATH += $$PWD/../pyrowave/pyrowave
+
+    win32:CONFIG(release, debug|release): LIBS += -L$$OUT_PWD/../pyrowave/release/ -lpyrowave
+    else:win32:CONFIG(debug, debug|release): LIBS += -L$$OUT_PWD/../pyrowave/debug/ -lpyrowave
+    else:unix: LIBS += -L$$OUT_PWD/../pyrowave/ -lpyrowave
+    win32: LIBS += -luser32
 }
 
 RESOURCES += \

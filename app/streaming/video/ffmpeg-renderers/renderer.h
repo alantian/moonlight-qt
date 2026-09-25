@@ -137,6 +137,8 @@ private:
 #define RENDERER_ATTRIBUTE_NO_BUFFERING 0x08
 #define RENDERER_ATTRIBUTE_FORCE_PACING 0x10
 
+class IPyroWaveSurfacePool;
+
 class IFFmpegRenderer : public Overlay::IOverlayRenderer {
 public:
     enum class RendererType {
@@ -276,6 +278,13 @@ public:
     virtual bool isRenderThreadSupported() {
         // Render thread is supported by default
         return true;
+    }
+
+    // Renderers that can display PyroWave frames expose the surface pool the
+    // PyroWave decoder writes into. Only valid after initialize() succeeded
+    // for a PyroWave video format.
+    virtual IPyroWaveSurfacePool* getPyroWaveSurfacePool() {
+        return nullptr;
     }
 
     virtual bool isDirectRenderingSupported() {
