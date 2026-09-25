@@ -138,7 +138,8 @@ int FFmpegVideoDecoder::getDecoderCapabilities()
                     capabilities);
     }
     else if (m_PyroWaveActive) {
-        // PyroWave's GPU reconstruction is intra-coded and has no slices.
+        // Every PyroWave frame is intra-coded: there are no references to
+        // invalidate and the codec has no slices.
         capabilities = 0;
     }
     else {
@@ -327,6 +328,11 @@ void FFmpegVideoDecoder::reset()
     m_FrameInfoQueue.clear();
     m_FrameSubmitTimeQueue.clear();
 
+    while (!m_PyroWaveOutput.isEmpty()) {
+        AVFrame* frame = m_PyroWaveOutput.dequeue();
+        av_frame_free(&frame);
+    }
+
     if (m_Pacer != nullptr) {
         // Pacer owns all producer threads. Stop them first so this final
         // cumulative snapshot includes work that finished after the last
@@ -366,17 +372,14 @@ void FFmpegVideoDecoder::reset()
                         "PyroWave rejected %u frames this session",
                         m_PyroWaveRejectedFrames);
         }
-        if (m_PyroWavePartialFrames != 0) {
-            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                        "PyroWave decoded %u frames with lost packets this session",
-                        m_PyroWavePartialFrames);
-        }
-        if (m_PyroWaveStaleSkips != 0) {
-            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                        "PyroWave skipped %u stale frames this session",
-                        m_PyroWaveStaleSkips);
-        }
         m_PyroWave.reset();
+    }
+#endif
+    m_PyroWaveActive = false;
+    m_PyroWaveRejectedFrames = 0;
+
+    if (m_CurrentTestMode != TestMode::TestFrameOnly) {
+        Session::get()->getOverlayManager().setOverlayRenderer(nullptr);
     }
 #endif
     m_PyroWaveActive = false;
@@ -627,10 +630,16 @@ bool FFmpegVideoDecoder::completeInitialization(const AVCodec* decoder, enum AVP
                                  m_FrontendRenderer->getCalibrationIdentity().isEmpty() ? QString() :
                                  Session::get()->vrrCalibrationContext() + QString("|%1|%2|%3|%4|%5")
                                      .arg(params->width).arg(params->height).arg(params->videoFormat)
-                                     .arg(m_FrontendRenderer->getCalibrationIdentity()).arg(decoder->name),
+                                     .arg(m_FrontendRenderer->getCalibrationIdentity())
+                                     .arg(decoder != nullptr ? decoder->name : "pyrowave"),
                                  params->vrrLatencyMode)) {
             return false;
         }
+    }
+
+    // PyroWave decodes without FFmpeg; its decoder is already initialized
+    if (decoder != nullptr && !initializeAVCodecContext(decoder, requiredFormat, params, testMode)) {
+        return false;
     }
 
     if (testMode != TestMode::TestFrameOnly && !finishRenderInitialization(params)) {
@@ -862,19 +871,24 @@ bool FFmpegVideoDecoder::finishRenderInitialization(PDECODER_PARAMETERS params)
 {
     if ((params->videoFormat & VIDEO_FORMAT_MASK_H264) &&
             !(m_BackendRenderer->getDecoderCapabilities() & CAPABILITY_REFERENCE_FRAME_INVALIDATION_AVC)) {
+#ifdef HAVE_H264BITSTREAM
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                     "Using H.264 SPS fixup");
+#else
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "H.264 SPS fixup cannot be performed without h264bitstream. H.264 may have excessive decoding latency!");
+#endif
         m_NeedsSpsFixup = true;
     }
     else {
         m_NeedsSpsFixup = false;
     }
 
-    m_Pacer = new Pacer(m_FrontendRenderer, &m_ActiveWndVideoStats);
-    if (!m_Pacer->initialize(params->window, params->frameRate,
-                             params->enableFramePacing || (params->enableVsync && (m_FrontendRenderer->getRendererAttributes() & RENDERER_ATTRIBUTE_FORCE_PACING)))) {
-        return false;
-    }
+    // Tell overlay manager to use this frontend renderer
+    Session::get()->getOverlayManager().setOverlayRenderer(m_FrontendRenderer);
+
+    // Allow the renderer to perform final preparations for rendering
+    m_FrontendRenderer->prepareToRender();
 
     // Only create the decoder thread when instantiating the decoder for real. It will use APIs from
     // moonlight-common-c that can only be legally called with an established connection.
@@ -2213,24 +2227,14 @@ bool FFmpegVideoDecoder::tryInitializeNonHwAccelDecoder(PDECODER_PARAMETERS para
 
 bool FFmpegVideoDecoder::initializePyroWave(PDECODER_PARAMETERS params)
 {
-#ifdef HAVE_PYROWAVE
+#if defined(HAVE_PYROWAVE) && defined(Q_OS_WIN32)
     // PyroWave is a GPU codec with no software fallback
     if (params->vds == StreamingPreferences::VDS_FORCE_SOFTWARE) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                     "PyroWave requires GPU decoding; ignoring the software decoding preference");
     }
 
-#ifdef Q_OS_WIN32
     m_BackendRenderer = new D3D11VARenderer(0);
-#elif defined(Q_OS_DARWIN)
-    m_BackendRenderer = VTMetalRendererFactory::createRenderer(false);
-#elif defined(Q_OS_LINUX) && defined(HAVE_LIBPLACEBO_VULKAN)
-    m_BackendRenderer = new PlVkRenderer();
-#else
-    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                 "PyroWave has no video renderer on this platform");
-    return false;
-#endif
     if (!initializeRendererInternal(m_BackendRenderer, params)) {
         delete m_BackendRenderer;
         m_BackendRenderer = nullptr;
@@ -2238,30 +2242,16 @@ bool FFmpegVideoDecoder::initializePyroWave(PDECODER_PARAMETERS params)
     }
 
     IPyroWaveSurfacePool* pool = m_BackendRenderer->getPyroWaveSurfacePool();
-#ifdef Q_OS_WIN32
     if (pool == nullptr) {
         reset();
         return false;
     }
-#endif
 
     PyroWaveDecoder::Config config;
     config.width = params->width;
     config.height = params->height;
     config.chroma444 = (params->videoFormat & VIDEO_FORMAT_MASK_YUV444) != 0;
     config.tenBit = (params->videoFormat & VIDEO_FORMAT_MASK_10BIT) != 0;
-#ifndef Q_OS_WIN32
-    config.vulkanPool = m_BackendRenderer->getPyroWaveVulkanPool();
-#ifdef Q_OS_DARWIN
-    // The Mac path requires shared GPU planes; a failed interop setup cannot
-    // silently turn a high-bandwidth GPU codec into CPU readback and upload.
-    config.requireSharedOutput = true;
-    if (config.vulkanPool == nullptr) {
-        reset();
-        return false;
-    }
-#endif
-#endif
 
     m_PyroWave = std::make_unique<PyroWaveDecoder>();
     if (!m_PyroWave->initialize(config, pool)) {
@@ -2293,7 +2283,7 @@ bool FFmpegVideoDecoder::initializePyroWave(PDECODER_PARAMETERS params)
 #endif
 }
 
-int FFmpegVideoDecoder::sendPyroWaveFrame(int length, uint32_t rtpTimestamp)
+int FFmpegVideoDecoder::sendPyroWaveFrame(int length)
 {
 #ifdef HAVE_PYROWAVE
     AVFrame* frame = av_frame_alloc();
@@ -2301,17 +2291,12 @@ int FFmpegVideoDecoder::sendPyroWaveFrame(int length, uint32_t rtpTimestamp)
         return DR_OK;
     }
 
-    // Nonary records per-frame decode phases into its GPU diagnostic trace,
-    // which upstream does not have.
-    Q_UNUSED(rtpTimestamp);
-    const bool decoded = m_PyroWave->decode(reinterpret_cast<const uint8_t*>(m_DecodeBuffer.constData()), length,
-                            m_PyroWavePackets, m_PyroWaveCriticalPackets, frame,
-                            nullptr);
-    if (!decoded) {
+    if (!m_PyroWave->decode(reinterpret_cast<const uint8_t*>(m_DecodeBuffer.constData()), length, frame)) {
         av_frame_free(&frame);
         m_PyroWaveRejectedFrames++;
 
-        // The next independent frame replaces this one. Log at most once a second.
+        // Every frame is independent, so there is nothing to request from the
+        // host: the next frame replaces this one. Log at most once a second.
         const uint64_t nowUs = LiGetMicroseconds();
         if (nowUs - m_PyroWaveLastErrorLogUs >= 1000000) {
             m_PyroWaveLastErrorLogUs = nowUs;
@@ -2321,10 +2306,6 @@ int FFmpegVideoDecoder::sendPyroWaveFrame(int length, uint32_t rtpTimestamp)
                         m_PyroWaveRejectedFrames);
         }
         return DR_OK;
-    }
-
-    if (m_PyroWave->lastFramePartial()) {
-        m_PyroWavePartialFrames++;
     }
 
     // Colour follows the negotiation; PyroWave carries none in its bitstream
@@ -2340,7 +2321,6 @@ int FFmpegVideoDecoder::sendPyroWaveFrame(int length, uint32_t rtpTimestamp)
     return DR_OK;
 #else
     Q_UNUSED(length);
-    Q_UNUSED(rtpTimestamp);
     return DR_OK;
 #endif
 }
@@ -2653,7 +2633,7 @@ void FFmpegVideoDecoder::decoderThreadProc()
                 auto* gpuTrace = m_FrontendRenderer->gpuDiagnosticTrace();
                 const auto receiveCpu = gpuTrace ? GpuTrace::ThreadSample::capture() : GpuTrace::ThreadSample{};
                 const auto receiveBeginUs = gpuTrace ? LiGetMicroseconds() : 0;
-                err = avcodec_receive_frame(m_VideoDecoderCtx, frame);
+                err = receiveFrame(frame);
                 // Preserve the immutable decoder-output boundary before any
                 // diagnostic publication or metadata work.
                 const auto receiveEndUs = (gpuTrace || err == 0) ? LiGetMicroseconds() : 0;
@@ -3099,6 +3079,20 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
     }
     const auto sendCpu = gpuTrace ? GpuTrace::ThreadSample::capture() : GpuTrace::ThreadSample{};
     const uint64_t decodeSubmitUs = LiGetMicroseconds();
+
+    if (m_PyroWaveActive) {
+        const auto queuedBefore = m_PyroWaveOutput.size();
+        sendPyroWaveFrame(offset);
+        if (gpuTrace) gpuTrace->recordThreadSpan({"packet_send", du->rtpTimestamp, 0,
+            decodeSubmitUs, LiGetMicroseconds(), 0, 0}, sendCpu);
+        if (m_PyroWaveOutput.size() != queuedBefore) {
+            m_FrameInfoQueue.enqueue(*du);
+            m_FrameSubmitTimeQueue.enqueue(decodeSubmitUs);
+            m_FramesIn++;
+        }
+        return DR_OK;
+    }
+
     err = avcodec_send_packet(m_VideoDecoderCtx, m_Pkt);
     const auto sendEndUs = gpuTrace ? LiGetMicroseconds() : 0;
     if (gpuTrace) gpuTrace->recordThreadSpan({"packet_send", du->rtpTimestamp, 0,

@@ -1039,10 +1039,9 @@ bool Session::initialize(QQuickWindow* qtWindow)
         break;
     case StreamingPreferences::VCC_FORCE_PYROWAVE:
         // PyroWave is only ever used on request, since it needs a wired link with
-        // hundreds of Mbps to spare. Retain a conventional HDR path when
-        // available, plus H.264 for SDR. Apply the user's HDR and chroma below.
-        m_SupportedVideoFormats.removeByMask(~(VIDEO_FORMAT_MASK_H264 |
-            ((VIDEO_FORMAT_MASK_H265 | VIDEO_FORMAT_MASK_AV1) & VIDEO_FORMAT_MASK_10BIT)));
+        // hundreds of Mbps to spare. H.264 remains the fallback for other hosts.
+        // The 4:4:4 and 10-bit profiles are masked below like the other codecs'.
+        m_SupportedVideoFormats.removeByMask(~VIDEO_FORMAT_MASK_H264);
         m_SupportedVideoFormats.prepend(VIDEO_FORMAT_PYROWAVE);
         m_SupportedVideoFormats.prepend(VIDEO_FORMAT_PYROWAVE_444);
         m_SupportedVideoFormats.prepend(VIDEO_FORMAT_PYROWAVE_HDR10);
@@ -1188,11 +1187,8 @@ bool Session::validateLaunch(SDL_Window* testWindow)
     }
 
     if (m_SupportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) {
-        // SCM_PYROWAVE alone is SCM_MPEG2 on upstream Sunshine; require an
-        // unambiguous PyroWave advertisement. moonlight-common-c additionally
-        // requires the PyroWave DESCRIBE markers before negotiating it.
-        if (!m_Computer->isPyroWaveAdvertised()) {
-            emitLaunchWarning(tr("Your host PC doesn't support PyroWave. Using a standard video codec instead."));
+        if (!(m_Computer->serverCodecModeSupport & SCM_PYROWAVE)) {
+            emitLaunchWarning(tr("Your host PC doesn't support PyroWave. Using H.264 instead."));
             m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_PYROWAVE);
         }
         else if (getDecoderAvailability(testWindow,
@@ -1201,25 +1197,8 @@ bool Session::validateLaunch(SDL_Window* testWindow)
                                         m_StreamConfig.width,
                                         m_StreamConfig.height,
                                         m_StreamConfig.fps) == DecoderAvailability::None) {
-            emitLaunchWarning(tr("This PC's GPU driver can't decode PyroWave. Using a standard video codec instead."));
+            emitLaunchWarning(tr("This PC's GPU driver can't decode PyroWave. Using H.264 instead."));
             m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_PYROWAVE);
-        }
-        else {
-            const int hostLinkMbps = int(m_Computer->pyrowaveHostLinkMbps);
-            if (hostLinkMbps > 0 && m_StreamConfig.bitrate > hostLinkMbps * 1000) {
-                emitLaunchWarning(tr("PyroWave is set to %1 Mbps, but the host's %2 Mbps wired link carries at most %3 Mbps including FEC and headers. Lower the bitrate or run calibration.")
-                                  .arg(m_StreamConfig.bitrate / 1000).arg(hostLinkMbps).arg(hostLinkMbps));
-            }
-            const int clientLinkMbps = NetworkBuffers::routedWiredLinkMbps(
-                QHostAddress(m_Computer->activeAddress.address()));
-            if (clientLinkMbps > 0 && m_StreamConfig.bitrate > clientLinkMbps * 1000) {
-                emitLaunchWarning(tr("PyroWave is set to %1 Mbps, but this PC's %2 Mbps wired link carries at most %3 Mbps including FEC and headers. Lower the bitrate or run calibration.")
-                                  .arg(m_StreamConfig.bitrate / 1000).arg(clientLinkMbps).arg(clientLinkMbps));
-            }
-            const QString bufferWarning = NetworkBuffers::launchWarning();
-            if (!bufferWarning.isEmpty()) {
-                emitLaunchWarning(bufferWarning);
-            }
         }
     }
 
@@ -2005,54 +1984,23 @@ bool Session::startConnectionAsync()
                                                                          false);
     }
 
-    // The bitrate setting is sized for PyroWave whenever PyroWave is the selected
-    // codec: its slider spans up to several Gbps and calibration writes link-sized
-    // values. Once capability checks have ruled PyroWave out for this launch, a
-    // conventional codec would be asked to fill that budget, so always fall back
-    // to the stock default here (custom or calibrated PyroWave values included).
+    // Likewise, a PyroWave default bitrate is far too high for the H.264
+    // fallback used when the host or this PC can't do PyroWave.
     if (m_Preferences->videoCodecConfig == StreamingPreferences::VCC_FORCE_PYROWAVE &&
-        !(m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE)) {
-        const int stockBitrate =
-            StreamingPreferences::getDefaultBitrate(m_StreamConfig.width,
-                                                    m_StreamConfig.height,
-                                                    m_StreamConfig.fps,
-                                                    (m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_YUV444) != 0);
-        if (m_StreamConfig.bitrate != stockBitrate) {
-            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                        "PyroWave is unavailable for this launch; using the standard default bitrate %d Kbps instead of %d Kbps",
-                        stockBitrate, m_StreamConfig.bitrate);
-            m_StreamConfig.bitrate = stockBitrate;
-        }
+        !(m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) &&
+        m_StreamConfig.bitrate == StreamingPreferences::getDefaultPyroWaveBitrate(m_StreamConfig.width,
+                                                                                  m_StreamConfig.height,
+                                                                                  m_StreamConfig.fps,
+                                                                                  m_Preferences->enableYUV444)) {
+        m_StreamConfig.bitrate = StreamingPreferences::getDefaultBitrate(m_StreamConfig.width,
+                                                                         m_StreamConfig.height,
+                                                                         m_StreamConfig.fps,
+                                                                         false);
     }
 
-    if (m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) {
-        m_StreamConfig.pyrowaveLinkMbps = NetworkBuffers::routedWiredLinkMbps(
-            QHostAddress(m_Computer->activeAddress.address()));
-        // Calibration's loss-free frame pace. Hosts without support ignore it.
-        m_StreamConfig.pyrowavePaceMbps = (std::max)(0, m_Preferences->pyroWavePaceMbps);
-        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "PyroWave pacing hints: link %d Mbps, calibrated pace %d Mbps",
-                    m_StreamConfig.pyrowaveLinkMbps, m_StreamConfig.pyrowavePaceMbps);
-    }
-
-    // common-c derives ML_FF_HAPTICS_PCM / ML_FF_CONTROLLER_SPEAKER_PCM from
-    // whether these callbacks are set, so leaving them null when the user has
-    // disabled DualSense haptics keeps the session identical to stock.
-    CONNECTION_LISTENER_CALLBACKS connCallbacks = k_ConnCallbacks;
-    ConnListenerControllerSpeakerPcm speakerPcmCallback = nullptr;
-#if (defined(Q_OS_WIN) || defined(Q_OS_LINUX)) && SDL_VERSION_ATLEAST(2, 24, 0)
-    speakerPcmCallback = DualSenseHaptics::receiveSpeaker;
-#endif
-    if (!m_Preferences->dualSenseHaptics) {
-        connCallbacks.controllerHaptics = nullptr;
-        speakerPcmCallback = nullptr;
-    }
-
-    int err = LiStartConnectionWithSpeakerPcm(&hostInfo, &m_StreamConfig,
-                                              &connCallbacks,
-                                              &m_VideoCallbacks,
-                                              &m_AudioCallbacks,
-                                              NULL, 0, NULL, 0,
-                                              speakerPcmCallback);
+    int err = LiStartConnection(&hostInfo, &m_StreamConfig, &k_ConnCallbacks,
+                                &m_VideoCallbacks, &m_AudioCallbacks,
+                                NULL, 0, NULL, 0);
     if (err != 0) {
         // We already displayed an error dialog in the stage failure
         // listener.

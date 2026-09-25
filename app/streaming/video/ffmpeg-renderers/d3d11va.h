@@ -2,6 +2,7 @@
 
 #include "dxgipresent.h"
 #include "d3d11composition.h"
+#include "d3d11pyrowave.h"
 #include "ivrrframepresenter.h"
 #include "renderer.h"
 
@@ -99,6 +100,9 @@ private:
     void bindColorConversion(bool frameChanged, AVFrame* frame);
     void bindVideoVertexBuffer(bool frameChanged, AVFrame* frame);
     bool renderVideo(AVFrame* frame, uint64_t decodeBoundary = 0);
+    bool renderPyroWaveVideo(AVFrame* frame, PyroWaveFrameRef* ref);
+    uint64_t waitForPyroWaveDecode(const PyroWaveFrameRef* ref);
+    bool isPyroWave() const { return (m_DecoderParams.videoFormat & VIDEO_FORMAT_MASK_PYROWAVE) != 0; }
     bool checkDecoderSupport(IDXGIAdapter* adapter);
     bool createDeviceByAdapterIndex(int adapterIndex, bool* adapterNotFound = nullptr);
     bool setupSharedDevice(IDXGIAdapter1* adapter);
