@@ -441,7 +441,7 @@ bool PlVkRenderer::tryInitializeDevice(VkPhysicalDevice device, VkPhysicalDevice
 #if defined(HAVE_PYROWAVE) && defined(Q_OS_LINUX)
     if (pyroWave) {
         if (PyroWavePlaceboPool::supported(m_Vulkan)) {
-            m_PyroWavePool = std::make_unique<PyroWavePlaceboPool>(m_PlVkInstance, m_Vulkan);
+            m_PyroWavePool = std::make_unique<PyroWavePlaceboPool>(m_PlVkInstance, m_Vulkan, m_CommandLock);
         }
         else {
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
@@ -961,12 +961,7 @@ void PlVkRenderer::endRenderTiming()
 
 bool PlVkRenderer::submitSwapchainFrame()
 {
-#if defined(HAVE_PYROWAVE) && defined(Q_OS_LINUX)
-    if (m_PyroWavePool) {
-        std::lock_guard<std::mutex> lock(m_PyroWavePool->swapchainSubmitLock());
-        return pl_swapchain_submit_frame(m_Swapchain);
-    }
-#endif
+    std::lock_guard<std::mutex> lock(m_CommandLock);
     return pl_swapchain_submit_frame(m_Swapchain);
 }
 
@@ -1319,6 +1314,7 @@ bool PlVkRenderer::createOverlay(pl_overlay* overlay, SDL_Surface* surface)
     xferParams.ptr = surface->pixels;
     xferParams.callback = overlayUploadComplete;
     xferParams.priv = surface;
+    std::lock_guard<std::mutex> commandLock(m_CommandLock);
     if (!pl_tex_upload(m_Vulkan->gpu, &xferParams)) {
         pl_tex_destroy(m_Vulkan->gpu, &overlay->tex);
         SDL_zerop(overlay);
