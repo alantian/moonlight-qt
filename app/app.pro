@@ -233,6 +233,7 @@ HEADERS += \
     streaming/input/input.h \
     streaming/session.h \
     streaming/video/pyrowave/pyrowavecalibrator.h \
+    streaming/video/pyrowave/pyrowavebitrate.h \
     streaming/audio/renderers/renderer.h \
     streaming/audio/renderers/sdl.h \
     gui/computermodel.h \
