@@ -1692,14 +1692,22 @@ bool FFmpegVideoDecoder::tryInitializeNonHwAccelDecoder(PDECODER_PARAMETERS para
 
 bool FFmpegVideoDecoder::initializePyroWave(PDECODER_PARAMETERS params)
 {
-#if defined(HAVE_PYROWAVE) && defined(Q_OS_WIN32)
+#ifdef HAVE_PYROWAVE
     // PyroWave is a GPU codec with no software fallback
     if (params->vds == StreamingPreferences::VDS_FORCE_SOFTWARE) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                     "PyroWave requires GPU decoding; ignoring the software decoding preference");
     }
 
+#ifdef Q_OS_WIN32
     m_BackendRenderer = new D3D11VARenderer(0);
+#elif defined(Q_OS_LINUX) && defined(HAVE_LIBPLACEBO_VULKAN)
+    m_BackendRenderer = new PlVkRenderer();
+#else
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                 "PyroWave has no video renderer on this platform");
+    return false;
+#endif
     if (!initializeRendererInternal(m_BackendRenderer, params)) {
         delete m_BackendRenderer;
         m_BackendRenderer = nullptr;
@@ -1707,16 +1715,21 @@ bool FFmpegVideoDecoder::initializePyroWave(PDECODER_PARAMETERS params)
     }
 
     IPyroWaveSurfacePool* pool = m_BackendRenderer->getPyroWaveSurfacePool();
+#ifdef Q_OS_WIN32
     if (pool == nullptr) {
         reset();
         return false;
     }
+#endif
 
     PyroWaveDecoder::Config config;
     config.width = params->width;
     config.height = params->height;
     config.chroma444 = (params->videoFormat & VIDEO_FORMAT_MASK_YUV444) != 0;
     config.tenBit = (params->videoFormat & VIDEO_FORMAT_MASK_10BIT) != 0;
+#ifndef Q_OS_WIN32
+    config.vulkanPool = m_BackendRenderer->getPyroWaveVulkanPool();
+#endif
 
     m_PyroWave = std::make_unique<PyroWaveDecoder>();
     if (!m_PyroWave->initialize(config, pool)) {

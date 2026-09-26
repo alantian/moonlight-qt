@@ -138,6 +138,7 @@ private:
 #define RENDERER_ATTRIBUTE_FORCE_PACING 0x10
 
 class IPyroWaveSurfacePool;
+class IPyroWaveVulkanPool;
 
 class IFFmpegRenderer : public Overlay::IOverlayRenderer {
 public:
@@ -284,6 +285,11 @@ public:
     // PyroWave decoder writes into. Only valid after initialize() succeeded
     // for a PyroWave video format.
     virtual IPyroWaveSurfacePool* getPyroWaveSurfacePool() {
+        return nullptr;
+    }
+
+    // Linux renderers on Vulkan lend planes on their own VkDevice instead
+    virtual IPyroWaveVulkanPool* getPyroWaveVulkanPool() {
         return nullptr;
     }
 
