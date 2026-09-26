@@ -205,6 +205,7 @@ SOURCES += \
     streaming/video/overlaymanager.cpp \
     streaming/video/pyrowave/pyrowavecalibrator.cpp \
     backend/systemproperties.cpp \
+    backend/networkbuffers.cpp \
     wm.cpp
 
 HEADERS += \
@@ -244,7 +245,8 @@ HEADERS += \
     settings/mappingmanager.h \
     gui/sdlgamepadkeynavigation.h \
     streaming/video/overlaymanager.h \
-    backend/systemproperties.h
+    backend/systemproperties.h \
+    backend/networkbuffers.h
 
 # Platform-specific renderers and decoders
 ffmpeg {
