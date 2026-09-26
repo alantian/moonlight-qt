@@ -546,6 +546,12 @@ bool PlVkRenderer::tryInitializeDevice(VkPhysicalDevice device, VkPhysicalDevice
 #endif
     vkParams.opt_extensions = optionalExtensions.data();
     vkParams.num_opt_extensions = int(optionalExtensions.size());
+#if defined(HAVE_PYROWAVE) && defined(Q_OS_LINUX)
+    const bool pyroWave = (decoderParams->videoFormat & VIDEO_FORMAT_MASK_PYROWAVE) != 0;
+    if (pyroWave) {
+        vkParams.features = PyroWavePlaceboPool::requestedFeatures();
+    }
+#endif
 
     {
         // Don't let Qt take DRM master from us during pl_vulkan_create()
@@ -560,6 +566,19 @@ bool PlVkRenderer::tryInitializeDevice(VkPhysicalDevice device, VkPhysicalDevice
                      deviceProps->deviceName);
         return false;
     }
+
+#if defined(HAVE_PYROWAVE) && defined(Q_OS_LINUX)
+    if (pyroWave) {
+        if (PyroWavePlaceboPool::supported(m_Vulkan)) {
+            m_PyroWavePool = std::make_unique<PyroWavePlaceboPool>(m_PlVkInstance, m_Vulkan);
+        }
+        else {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                        "Vulkan device '%s' lacks features to decode PyroWave into renderer surfaces",
+                        deviceProps->deviceName);
+        }
+    }
+#endif
 
 #ifdef Q_OS_LINUX
     if (gamescopeTiming) {
@@ -1294,6 +1313,17 @@ void PlVkRenderer::finishVrrRenderTiming()
     m_VrrRenderTimingActive = false;
 }
 
+bool PlVkRenderer::submitSwapchainFrame()
+{
+#if defined(HAVE_PYROWAVE) && defined(Q_OS_LINUX)
+    if (m_PyroWavePool) {
+        std::lock_guard<std::mutex> lock(m_PyroWavePool->swapchainSubmitLock());
+        return pl_swapchain_submit_frame(m_Swapchain);
+    }
+#endif
+    return pl_swapchain_submit_frame(m_Swapchain);
+}
+
 bool PlVkRenderer::submitPendingSwapchainFrame()
 {
     if (!m_HasPendingSwapchainFrame) {
@@ -1304,8 +1334,7 @@ bool PlVkRenderer::submitPendingSwapchainFrame()
     // A frame is consumed even if submit reports failure. Never retry it:
     // libplacebo's start_frame()/submit_frame() pairing is exactly once.
     m_HasPendingSwapchainFrame = false;
-    const bool submitted = m_Swapchain != nullptr &&
-                           pl_swapchain_submit_frame(m_Swapchain);
+    const bool submitted = m_Swapchain != nullptr && submitSwapchainFrame();
     SDL_zero(m_SwapchainFrame);
     finishVrrRenderTiming();
     return submitted;

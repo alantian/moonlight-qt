@@ -23,6 +23,10 @@
 #include "vulkantiming.h"
 #endif
 
+#if defined(HAVE_PYROWAVE) && defined(Q_OS_LINUX)
+#include "streaming/video/pyrowave/pyrowaveplacebo.h"
+#endif
+
 #ifdef HAS_WAYLAND
 #include "waylandfeedback/wayland.h"
 #ifdef Q_OS_LINUX
@@ -115,6 +119,7 @@ private:
     bool acquirePendingSwapchainFrame(const char* earlyRenderFailureMessage);
     bool acquireVrrSwapchainFrame();
     bool submitPendingSwapchainFrame();
+    bool submitSwapchainFrame();
     void finishVrrRenderTiming();
     bool cancelVrrFrame();
     bool waitForVrrGpuReady(VrrPresentFeedback& feedback);
@@ -172,12 +177,6 @@ private:
     pl_renderer m_Renderer = nullptr;
     pl_tex m_Textures[PL_MAX_PLANES] = {};
     pl_color_space m_LastColorspace = {};
-    // pl_swapchain_submit_frame() takes libplacebo's pending graphics command
-    // outside the lock that guards command recording. Work recorded on other
-    // threads (overlay uploads, offscreen preparation, PyroWave surface holds)
-    // must not begin a command inside that window, so it and every swapchain
-    // submit hold this lock. Texture creation records nothing and stays out.
-    std::mutex m_CommandLock;
 #if defined(HAVE_PYROWAVE) && defined(Q_OS_LINUX)
     std::unique_ptr<PyroWavePlaceboPool> m_PyroWavePool;
 #endif
