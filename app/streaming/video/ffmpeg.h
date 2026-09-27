@@ -165,6 +165,10 @@ private:
     uint32_t m_PyroWaveRejectedFrames = 0;
     uint32_t m_PyroWavePartialFrames = 0;
     uint64_t m_PyroWaveLastErrorLogUs = 0;
+    uint32_t m_PyroWaveStaleSkips = 0;
+    // The current run of skipped frames, logged once a frame is decoded again
+    uint32_t m_PyroWaveSkipRun = 0;
+    uint64_t m_PyroWaveSkipRunWaitUs = 0;
 
     static const uint8_t k_H264TestFrame[];
     static const uint8_t k_HEVCMainTestFrame[];
