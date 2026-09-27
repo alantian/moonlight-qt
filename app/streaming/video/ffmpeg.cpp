@@ -1769,7 +1769,7 @@ bool FFmpegVideoDecoder::initializePyroWave(PDECODER_PARAMETERS params)
 #endif
 }
 
-int FFmpegVideoDecoder::sendPyroWaveFrame(int length)
+int FFmpegVideoDecoder::sendPyroWaveFrame(int length, uint32_t rtpTimestamp)
 {
 #ifdef HAVE_PYROWAVE
     AVFrame* frame = av_frame_alloc();
@@ -1777,8 +1777,13 @@ int FFmpegVideoDecoder::sendPyroWaveFrame(int length)
         return DR_OK;
     }
 
-    if (!m_PyroWave->decode(reinterpret_cast<const uint8_t*>(m_DecodeBuffer.constData()), length,
-                            m_PyroWavePackets, m_PyroWaveCriticalPackets, frame)) {
+    // Nonary records per-frame decode phases into its GPU diagnostic trace,
+    // which upstream does not have.
+    Q_UNUSED(rtpTimestamp);
+    const bool decoded = m_PyroWave->decode(reinterpret_cast<const uint8_t*>(m_DecodeBuffer.constData()), length,
+                            m_PyroWavePackets, m_PyroWaveCriticalPackets, frame,
+                            nullptr);
+    if (!decoded) {
         av_frame_free(&frame);
         m_PyroWaveRejectedFrames++;
 
@@ -1812,6 +1817,7 @@ int FFmpegVideoDecoder::sendPyroWaveFrame(int length)
     return DR_OK;
 #else
     Q_UNUSED(length);
+    Q_UNUSED(rtpTimestamp);
     return DR_OK;
 #endif
 }
@@ -2446,7 +2452,7 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
 
     if (m_PyroWaveActive) {
         const auto queuedBefore = m_PyroWaveOutput.size();
-        sendPyroWaveFrame(offset);
+        sendPyroWaveFrame(offset, du->rtpTimestamp);
         if (m_PyroWaveOutput.size() != queuedBefore) {
             m_FrameInfoQueue.enqueue(*du);
             m_FramesIn++;
