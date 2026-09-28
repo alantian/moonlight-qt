@@ -820,6 +820,7 @@ void FFmpegVideoDecoder::addVideoStats(VIDEO_STATS& src, VIDEO_STATS& dst)
     dst.totalFrames += src.totalFrames;
     dst.networkDroppedFrames += src.networkDroppedFrames;
     dst.pacerDroppedFrames += src.pacerDroppedFrames;
+    dst.decoderSkippedFrames += src.decoderSkippedFrames;
     dst.totalReassemblyTimeUs += src.totalReassemblyTimeUs;
     dst.totalDecodeTimeUs += src.totalDecodeTimeUs;
     dst.totalPacerTimeUs += src.totalPacerTimeUs;
@@ -1031,12 +1032,14 @@ void FFmpegVideoDecoder::stringifyVideoStats(VIDEO_STATS& stats, char* output, i
                        length - offset,
                        "Frames dropped by your network connection: %.2f%%\n"
                        "Frames dropped due to network jitter: %.2f%%\n"
+                       "Frames skipped before decoding: %.2f%%\n"
                        "Average network latency: %s\n"
                        "Average decoding time: %.2f ms\n"
                        "Average frame queue delay: %.2f ms\n"
                        "Average rendering time (including monitor V-sync latency): %.2f ms\n",
                        (float)stats.networkDroppedFrames / stats.totalFrames * 100,
                        (float)stats.pacerDroppedFrames / stats.decodedFrames * 100,
+                       (float)stats.decoderSkippedFrames / stats.totalFrames * 100,
                        rttString,
                        (double)(stats.totalDecodeTimeUs / 1000.0) / stats.decodedFrames,
                        (double)(stats.totalPacerTimeUs / 1000.0) / stats.renderedFrames,
@@ -2396,13 +2399,30 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
     m_ActiveWndVideoStats.totalFrames++;
 
     // Every PyroWave frame decodes on its own, so a frame that has waited
-    // more than two frame periods while a newer one is queued is dropped
-    // unopened. Decoding it would cost the GPU time the queue needs to drain,
-    // and it would only be shown late or discarded by the pacer.
+    // more than two source frame periods while a newer one is queued is
+    // dropped unopened. Decoding it would cost the GPU time the queue needs to
+    // drain, and it would only be shown late or discarded by the pacer. Use
+    // the source's actual cadence: below the negotiated rate, one brief decode
+    // stall must not discard frames the pacer can still present.
+    if (m_PyroWaveActive) {
+        if (du->frameNumber == m_PyroWaveLastFrameNumber + 1) {
+            const uint64_t intervalUs =
+                uint64_t(uint32_t(du->rtpTimestamp - m_PyroWaveLastRtp)) * 100 / 9;
+            if (intervalUs > 0 && intervalUs < 100000) {
+                m_PyroWaveSourcePeriodUs = m_PyroWaveSourcePeriodUs == 0 ? intervalUs :
+                    m_PyroWaveSourcePeriodUs - m_PyroWaveSourcePeriodUs / 16 + intervalUs / 16;
+            }
+        }
+        m_PyroWaveLastFrameNumber = du->frameNumber;
+        m_PyroWaveLastRtp = du->rtpTimestamp;
+    }
     if (m_PyroWaveActive && m_FramesIn != 0 && m_StreamFps > 0) {
         const uint64_t waitUs = LiGetMicroseconds() - du->enqueueTimeUs;
-        if (waitUs > 2000000ULL / m_StreamFps && LiGetPendingVideoFrames() > 0) {
+        const uint64_t periodUs = std::max<uint64_t>(1000000ULL / m_StreamFps,
+                                                     m_PyroWaveSourcePeriodUs);
+        if (waitUs > 2 * periodUs && LiGetPendingVideoFrames() > 0) {
             m_PyroWaveStaleSkips++;
+            m_ActiveWndVideoStats.decoderSkippedFrames++;
             if (m_PyroWaveSkipRun++ == 0) m_PyroWaveSkipRunWaitUs = waitUs;
             return DR_OK;
         }
