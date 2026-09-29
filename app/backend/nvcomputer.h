@@ -98,6 +98,8 @@ public:
     QVector<NvDisplayMode> displayModes;
     int maxLumaPixelsHEVC;
     int serverCodecModeSupport;
+    // Optional paired-host /serverinfo extension; zero means unknown.
+    uint32_t pyrowaveHostLinkMbps = 0;
     QString gpuModel;
     bool isSupportedServerVersion;
     // Vibeshine/Apollo virtual display extensions (absent on stock Sunshine/GFE)
