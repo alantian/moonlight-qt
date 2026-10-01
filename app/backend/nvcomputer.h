@@ -100,6 +100,8 @@ public:
     int serverCodecModeSupport;
     // Optional paired-host /serverinfo extension; zero means unknown.
     uint32_t pyrowaveHostLinkMbps = 0;
+    // Compression is opt-in and requires an exact protocol version match.
+    uint32_t pyrowaveCompressionVersion = 0;
     QString gpuModel;
     bool isSupportedServerVersion;
     // Vibeshine/Apollo virtual display extensions (absent on stock Sunshine/GFE)

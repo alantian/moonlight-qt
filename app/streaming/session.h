@@ -130,6 +130,11 @@ public:
         return m_StreamConfig.colorRange;
     }
 
+    bool streamPyroWaveCompression() const
+    {
+        return m_StreamConfig.pyrowaveCompression != 0;
+    }
+
     void flushWindowEvents();
 
     void setShouldExit(bool quitHostApp = false);
