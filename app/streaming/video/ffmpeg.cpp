@@ -1711,6 +1711,8 @@ bool FFmpegVideoDecoder::initializePyroWave(PDECODER_PARAMETERS params)
 
 #ifdef Q_OS_WIN32
     m_BackendRenderer = new D3D11VARenderer(0);
+#elif defined(Q_OS_DARWIN)
+    m_BackendRenderer = VTMetalRendererFactory::createRenderer(false);
 #elif defined(Q_OS_LINUX) && defined(HAVE_LIBPLACEBO_VULKAN)
     m_BackendRenderer = new PlVkRenderer();
 #else
@@ -1739,6 +1741,15 @@ bool FFmpegVideoDecoder::initializePyroWave(PDECODER_PARAMETERS params)
     config.tenBit = (params->videoFormat & VIDEO_FORMAT_MASK_10BIT) != 0;
 #ifndef Q_OS_WIN32
     config.vulkanPool = m_BackendRenderer->getPyroWaveVulkanPool();
+#ifdef Q_OS_DARWIN
+    // The Mac path requires shared GPU planes; a failed interop setup cannot
+    // silently turn a high-bandwidth GPU codec into CPU readback and upload.
+    config.requireSharedOutput = true;
+    if (config.vulkanPool == nullptr) {
+        reset();
+        return false;
+    }
+#endif
 #endif
 
     m_PyroWave = std::make_unique<PyroWaveDecoder>();
