@@ -242,6 +242,7 @@ HEADERS += \
     streaming/audio/renderers/renderer.h \
     streaming/audio/renderers/sdl.h \
     gui/computermodel.h \
+    gui/onlinecomputerentries.h \
     gui/appmodel.h \
     streaming/video/decoder.h \
     streaming/bandwidth.h \
