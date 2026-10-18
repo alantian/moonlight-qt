@@ -31,6 +31,7 @@
 
 #include <openssl/rand.h>
 
+#include <chrono>
 #include <QtEndian>
 #include <QCoreApplication>
 #include <QThreadPool>
@@ -1596,6 +1597,7 @@ public:
 // Called in a non-main thread
 bool Session::startConnectionAsync()
 {
+    m_HostLaunchWarning.clear();
     // The UI should have ensured the old game was already quit
     // if we decide to stream a different game.
     Q_ASSERT(m_Computer->currentGameId == 0 ||
@@ -1625,6 +1627,7 @@ bool Session::startConnectionAsync()
     }
 
     QString rtspSessionUrl;
+    LaunchWarning::Code launchWarning = LaunchWarning::Code::None;
 
     try {
         NvHTTP http(m_Computer);
@@ -1635,7 +1638,8 @@ bool Session::startConnectionAsync()
                       m_Preferences->playAudioOnHost,
                       m_InputHandler->getAttachedGamepadMask(),
                       !m_Preferences->multiController,
-                      rtspSessionUrl);
+                      rtspSessionUrl,
+                      launchWarning);
     } catch (const GfeHttpResponseException& e) {
         emit displayLaunchError(tr("Host returned error: %1").arg(e.toQString()));
         return false;
@@ -1729,6 +1733,7 @@ bool Session::startConnectionAsync()
         return false;
     }
 
+    m_HostLaunchWarning = LaunchWarning::text(launchWarning);
     emit connectionStarted();
     return true;
 }
@@ -1980,7 +1985,21 @@ void Session::exec()
     // Hijack this thread to be the SDL main thread. We have to do this
     // because we want to suspend all Qt processing until the stream is over.
     SDL_Event event;
+    // The async thread only supplies this after RTSP connection success. Start
+    // its lifetime when the streaming window is ready, without a Qt dialog.
+    bool hostWarningVisible = !m_HostLaunchWarning.isEmpty();
+    const auto hostWarningExpiresAt = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    if (hostWarningVisible) {
+        m_OverlayManager.updateOverlayText(Overlay::OverlayStatusUpdate, m_HostLaunchWarning.toUtf8().constData());
+        m_OverlayManager.setOverlayState(Overlay::OverlayStatusUpdate, true);
+        m_HostLaunchWarning.clear();
+    }
+
     for (;;) {
+        if (hostWarningVisible && std::chrono::steady_clock::now() >= hostWarningExpiresAt) {
+            m_OverlayManager.setOverlayState(Overlay::OverlayStatusUpdate, false);
+            hostWarningVisible = false;
+        }
 #if SDL_VERSION_ATLEAST(2, 0, 18) && !defined(STEAM_LINK)
         // SDL 2.0.18 has a proper wait event implementation that uses platform
         // support to block on events rather than polling on Windows, macOS, X11,
@@ -2325,6 +2344,7 @@ void Session::exec()
     }
 
 DispatchDeferredCleanup:
+    m_HostLaunchWarning.clear();
     // Switch back to synchronous logging mode
     StreamUtils::exitAsyncLoggingMode();
 
