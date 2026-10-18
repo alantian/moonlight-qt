@@ -22,7 +22,7 @@ constexpr uint64_t kPlayoutStartUs = 6000;
 constexpr uint64_t kPlayoutMinimumUs = 1000;
 constexpr uint64_t kPlayoutMaximumUs = 8000;
 // Profile buffer allowances are measured in fitted source frames, independent
-// of display refresh: half for Low Latency, one for Balanced, four for Smooth.
+// of display refresh: half for Low Latency, one for Balanced, two for Smooth.
 // Every profile waits in the same four-frame queue and differs only in how
 // much of it its delay ceiling uses. With three frames, Balanced's 16 ms
 // ceiling filled the queue budget near 120 FPS, so capacity rather than the
@@ -272,6 +272,21 @@ VrrTimingParameters vrrTimingParametersForSession(
             uint64_t(options.historySeconds) * 1000000, 10000000, 300000000);
         parameters.playoutInputPercentileRiseUsPerSecond = std::clamp<uint64_t>(
             config.experimentalInputPercentileRiseUsPerSecond, 250, 1000);
+        // Meet the profile's client-timing goal with the least buffer over a
+        // recent span, aiming at 70% of its allowed loss because growth
+        // follows a dip. When the goal is out of reach, stop buying buffer once
+        // a millisecond recovers less than the profile's price: 0.5, 0.3 and
+        // 0.1 percentage points for 99%, 99.5% and 99.9%+ goals.
+        const auto target = parameters.playoutInputPercentileTargetPerMillion;
+        if (config.inputGoalSolver) {
+        parameters.playoutInputGoalLambda = target >= 999000 ? 100 : target >= 995000 ? 300 : 500;
+        parameters.playoutInputGoalWindowUs = target >= 999000 ? 120000000 :
+            target >= 995000 ? 60000000 : 20000000;
+        parameters.playoutInputGoalTailPerMille = 700;
+        parameters.playoutInputIntrinsicDecodeGpu = 1;
+        parameters.playoutInputPercentileRiseUsPerSecond = 4000;
+        parameters.playoutInputPercentileFallUsPerSecond = 1000;
+        }
     }
     // Late-frame recovery is independent of optional source-cadence smoothing.
     parameters.playoutCatchupPerMille = 20;
@@ -423,7 +438,7 @@ VrrTimingParameters vrrTimingParametersForSession(
     parameters.playoutMetronomeEnabled = 0;
     parameters.playoutDelayStartPeriodPerMille = kPlayoutStartPeriodPerMille;
     // The maximum and cap both express the selected total buffer in source
-    // frames: half for Low Latency, one for Balanced, four for Smooth. Use the
+    // frames: half for Low Latency, one for Balanced, two for Smooth. Use the
     // fitted source period, never the display refresh, for this allowance.
     parameters.playoutDelayMaximumPeriodPerMille =
         options.bufferPerMille;
@@ -767,10 +782,8 @@ void VrrTimingController::learnDecodeGpu(const PacedFrame& frame)
     const auto middle = sorted.begin() + m_DecodeGpuCount / 2;
     std::nth_element(sorted.begin(), middle, sorted.begin() + m_DecodeGpuCount);
     m_DecodeGpuTypicalUs = *middle;
-    // A late collection includes intentional pacing-queue residence even
-    // when the final API wait blocks. Only prompt collection measures service.
     const uint64_t collectedUs = complete - std::min(complete, frame.decodeSyncWaitUs());
-    if (collectedUs > output && collectedUs - output > PromptCollectionUs) return;
+    if (collectedUs > output + PromptCollectionUs) return;
     m_DecodeIntrinsicSamples[m_DecodeIntrinsicNext] = complete - output;
     m_DecodeIntrinsicNext = (m_DecodeIntrinsicNext + 1) % m_DecodeIntrinsicSamples.size();
     m_DecodeIntrinsicCount = std::min(m_DecodeIntrinsicCount + 1, m_DecodeIntrinsicSamples.size());
@@ -778,36 +791,6 @@ void VrrTimingController::learnDecodeGpu(const PacedFrame& frame)
     const auto intrinsicMiddle = intrinsic.begin() + m_DecodeIntrinsicCount / 2;
     std::nth_element(intrinsic.begin(), intrinsicMiddle, intrinsic.begin() + m_DecodeIntrinsicCount);
     m_DecodeIntrinsicUs = *intrinsicMiddle;
-}
-
-uint64_t VrrTimingController::sendSpanCorrectionUs(const PacedFrame& frame)
-{
-    // The host paces a frame's packets over a span proportional to its size
-    // (about 3.35 ms for a full 4K PyroWave frame on 2026-10-20), and the
-    // mapping clock starts at the last packet. A run of small frames therefore
-    // lowered the offset's window minimum by ~3 ms; the next full frames then
-    // measured that much late and grew the input buffer for its whole history.
-    // Teach the offset the usual span instead. The frame's own readiness and
-    // lateness are unchanged: an early small frame is genuinely early.
-    constexpr uint64_t kDeadbandUs = 500;
-    constexpr size_t kMinimumSamples = 64;
-    const uint64_t receive = frame.receiveUs();
-    const uint64_t reassembled = frame.reassembledUs();
-    if (!receive || reassembled < receive) return 0;
-    const uint64_t spanUs = reassembled - receive;
-    const uint64_t correctionUs = m_SendSpanCount >= kMinimumSamples &&
-        m_SendSpanTypicalUs > spanUs + kDeadbandUs ? m_SendSpanTypicalUs - spanUs : 0;
-    // A lossy frame's span ends at a recovery deadline, not the paced send.
-    if (frame.lostPackets() != 0) return correctionUs;
-    m_SendSpanSamples[m_SendSpanNext] = uint32_t(std::min<uint64_t>(spanUs, UINT32_MAX));
-    m_SendSpanNext = (m_SendSpanNext + 1) % m_SendSpanSamples.size();
-    m_SendSpanCount = std::min(m_SendSpanCount + 1, m_SendSpanSamples.size());
-    if (m_SendSpanCount < kMinimumSamples || m_SendSpanNext % 16 != 0) return correctionUs;
-    auto sorted = m_SendSpanSamples;
-    const auto middle = sorted.begin() + m_SendSpanCount / 2;
-    std::nth_element(sorted.begin(), middle, sorted.begin() + m_SendSpanCount);
-    m_SendSpanTypicalUs = *middle;
-    return correctionUs;
 }
 
 uint64_t VrrTimingController::sourceMappingUs(const PacedFrame& frame) const
@@ -1718,8 +1701,13 @@ VrrTimingDecision VrrTimingController::schedule(const PacedFrame& frame,
     // output is only GPU submission, and GPU decode variation is jitter the
     // buffer must cover. Completions observed after a queue wait are bounded
     // by output + typical GPU time so our own queueing is not counted.
-    const auto inputBacklog = saturatingAdd(inputDecoderBacklogUs(frame), frame.decodeHoldUs());
-    const auto decodeReadyUs = estimatedDecodeCompleteUs(frame);
+    const auto inputBacklog = saturatingAdd(frame.decoderQueueUs(), frame.decodeHoldUs());
+    auto decodeReadyUs = estimatedDecodeCompleteUs(frame);
+    // A decode observed only after the worker collected the frame finished
+    // behind our own queue, not its network or decode cost.
+    if (m_Parameters.playoutInputIntrinsicDecodeGpu && m_DecodeIntrinsicUs && frame.decoderOutputUs())
+        decodeReadyUs = std::max(frame.reassembledUs(),
+            std::min(decodeReadyUs, saturatingAdd(frame.decoderOutputUs(), m_DecodeIntrinsicUs)));
     const auto inputReadyUs = decodeReadyUs - std::min(decodeReadyUs, inputBacklog);
     m_Pending.inputRequiredUs = signedDifference(inputReadyUs, m_Pending.inputSlotUs);
     m_Pending.inputValid = frame.reassembledUs() != 0 &&
@@ -2968,23 +2956,10 @@ void VrrTimingController::noteSubmission(bool submitted, bool cancelled,
                 m_InputPercentileBuffer.setLearningTrim(
                     static_cast<size_t>(m_Parameters.playoutInputLearningTrim));
                 const auto inputBefore = m_InputPercentileBuffer.stats();
-                m_InputPercentileBuffer.setStableAdaptation(m_Parameters.playoutInputStableAdaptation);
-                if (m_Parameters.playoutInputStableAdaptation >= 4)
-                    m_InputCoverageHistory.advance(enqueueUs ? enqueueUs : m_Pending.inputObservationUs,
-                        m_Parameters.playoutInputPercentileWindowUs);
-                m_InputPercentileBuffer.setHitchCoverage(
-                    m_InputCoverageHistory.eligible(), m_InputCoverageHistory.missed());
-                m_InputPercentileBuffer.setHitchEstimate(
-                    m_InputCoverageHistory.hitchRequiredSumUs(), m_InputCoverageHistory.hitchRequiredSamples());
-                m_InputPercentileBuffer.setDisturbanceEstimate(
-                    m_InputCoverageHistory.disturbanceRequiredSumUs(), m_InputCoverageHistory.disturbanceRequiredSamples());
-                {
-                    uint64_t hitchBudgetUs = 0;
-                    const bool hitchBudget = m_InputCoverageHistory.hitchBudgetBuffer(
-                        m_Parameters.playoutInputPercentileTargetPerMillion, hitchBudgetUs,
-                        m_Pending.inputClockOffsetUs, m_Parameters.playoutInputStableAdaptation >= 14);
-                    m_InputPercentileBuffer.setHitchBudgetBuffer(hitchBudget, hitchBudgetUs);
-                }
+                m_InputPercentileBuffer.setStableAdaptation(m_Parameters.playoutInputStableAdaptation != 0);
+                m_InputPercentileBuffer.setGoalSolver(m_Parameters.playoutInputGoalLambda,
+                    m_Parameters.playoutInputGoalWindowUs,
+                    m_Parameters.playoutInputGoalTailPerMille ? m_Parameters.playoutInputGoalTailPerMille : 1000);
                 m_InputPercentileBuffer.observe(m_Pending.smoothness.frame,
                     enqueueUs ? enqueueUs : m_Pending.inputObservationUs,
                     m_Pending.intervalIntendedUs, m_Pending.inputRequiredUs, validInput,
@@ -4639,20 +4614,10 @@ void VrrTimingController::updatePlayoutHistory(
                     if (settling) m_BufferLayerDrain = true;
                     else m_InputRateDropAtUs = 0;
                 }
-                m_InputPercentileBuffer.setStableAdaptation(m_Parameters.playoutInputStableAdaptation);
-                m_InputPercentileBuffer.setHitchCoverage(
-                    m_InputCoverageHistory.eligible(), m_InputCoverageHistory.missed());
-                m_InputPercentileBuffer.setHitchEstimate(
-                    m_InputCoverageHistory.hitchRequiredSumUs(), m_InputCoverageHistory.hitchRequiredSamples());
-                m_InputPercentileBuffer.setDisturbanceEstimate(
-                    m_InputCoverageHistory.disturbanceRequiredSumUs(), m_InputCoverageHistory.disturbanceRequiredSamples());
-                {
-                    uint64_t hitchBudgetUs = 0;
-                    const bool hitchBudget = m_InputCoverageHistory.hitchBudgetBuffer(
-                        m_Parameters.playoutInputPercentileTargetPerMillion, hitchBudgetUs,
-                        inputClockOffsetUs(nowUs), m_Parameters.playoutInputStableAdaptation >= 14);
-                    m_InputPercentileBuffer.setHitchBudgetBuffer(hitchBudget, hitchBudgetUs);
-                }
+                m_InputPercentileBuffer.setStableAdaptation(m_Parameters.playoutInputStableAdaptation != 0);
+                m_InputPercentileBuffer.setGoalSolver(m_Parameters.playoutInputGoalLambda,
+                    m_Parameters.playoutInputGoalWindowUs,
+                    m_Parameters.playoutInputGoalTailPerMille ? m_Parameters.playoutInputGoalTailPerMille : 1000);
                 m_InputPercentileBuffer.advance(nowUs, playoutDelayMinimumUs(),
                     playoutDelayMaximumUs(), m_Parameters.playoutInputPercentileTargetPerMillion,
                     m_Parameters.playoutInputPercentileWindowUs,

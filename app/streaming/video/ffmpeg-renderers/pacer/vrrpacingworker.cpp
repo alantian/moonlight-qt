@@ -43,8 +43,17 @@ VrrSessionConfig experimentalInputConfig(VrrSessionConfig config, bool logConfig
         uint64_t(config.timingOptions.resolved(config.latencyMode).targetHundredths) * 100;
     config.experimentalInputPercentileWindowUs =
         uint64_t(config.timingOptions.resolved(config.latencyMode).historySeconds) * 1000000;
-    if (logConfiguration) SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-        "Adaptive buffer: profile %.2f%% selects actual preventable-hitch coverage; history %llu s, rise %llu us/s, selected-window mean protection plus one tolerance reserve sizes demand: breakthrough hitches while coverage fails, all absorbed and missed disturbances while it is met, releasing in proportion to unused miss budget even when that demand is not lower; coverage can refuse growth; proportional convergence in both directions without jump restores or per-frame layer drain lost-cause seconds (misses over 4x the allowance, at least 10%%) retained 10 s and not scored; target the smallest buffer whose predicted window hitches (breakthroughs scaled by hitches per breakthrough) fit the allowance less half its deviation, approached proportionally (stable revision 13); layers at least 30 FPS apart; fixed 2T Absorb pad (input policy 11); display-ceiling phase replacement on every presentation path, keeping late-input phase up to a refresh, expiring 5 s after the last late frame at tolerance per frame, trajectory repaying up to tolerance per frame (ceiling policy 3); interval severity score remains distinct",
+    if (config.inputGoalSolver) {
+        const auto target = config.experimentalInputPercentilePpm;
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+            "Adaptive buffer: client-timing goal %.2f%% (network and decode jitter only); least buffer meeting it over the last %llu s, aiming at 70%% of the allowed loss; beyond reach each ms must recover %.1f points; rise 4 ms/s, fall 1 ms/s; history %llu s",
+            target / 10000.0,
+            static_cast<unsigned long long>(target >= 999000 ? 120 : target >= 995000 ? 60 : 20),
+            target >= 999000 ? 0.1 : target >= 995000 ? 0.3 : 0.5,
+            static_cast<unsigned long long>(config.experimentalInputPercentileWindowUs / 1000000));
+    }
+    else SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+        "Adaptive buffer: profile smoothness %.2f%% selects input readiness percentile; history %llu s, rise %llu us/s, stable learned input target with 250 us/s release; layers at least 30 FPS apart, upward restore or normal downward drain; fixed 2T Absorb pad (input policy 10); interval severity score remains distinct",
         config.experimentalInputPercentilePpm / 10000.0,
         static_cast<unsigned long long>(config.experimentalInputPercentileWindowUs / 1000000),
         static_cast<unsigned long long>(std::clamp<uint64_t>(config.experimentalInputPercentileRiseUsPerSecond, 250, 1000)));

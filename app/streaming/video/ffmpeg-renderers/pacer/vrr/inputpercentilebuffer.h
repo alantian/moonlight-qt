@@ -1,6 +1,5 @@
 #pragma once
-#include "rollingquantile.h"
-#include "inputbufferestimate.h"
+#include "inputgoalbuffer.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -85,49 +84,16 @@ public:
     // 22:48/22:55 sessions; tracking the maximum missed 8 and 16.
     // A buffer resumed from evidence it already trusts skips learning.
     void endLearning() { m_Learning = false; }
-    // Revisions select recorded sizing semantics. Revision 7 uses the
-    // session's rolling actual-hitch mean plus tolerance; eligibility and
-    // physical presentation constraints remain independent. Revisions 0--6
-    // retain their historical percentile/feedback behavior for exact replay.
-    // Revision 8 grows from the hitch mean only while coverage fails, and
-    // otherwise releases toward the mean of every disturbance, absorbed or
-    // missed. Misses alone always exceed the applied buffer, so their mean
-    // cannot authorize release below it. Revision 9 also releases while the
-    // goal is met and that demand is at or above the applied buffer.
-    // Revision 10 sizes the same way; the controller's coverage history gives
-    // lost-cause spans short retention (InputCoverageHistory). Revision 11
-    // holds while window misses are within one standard deviation of the
-    // allowed count, growing or releasing only outside it. Revision 12 grows
-    // beyond half a standard deviation and releases beyond a full one.
-    // Revision 13 replaces both means and the band with one target, the
-    // smallest buffer whose predicted window hitches fit the allowance
-    // (InputCoverageHistory::hitchBudgetBuffer), approached proportionally.
-    // Revision 14 also releases an obsolete seed after unknown-history expiry;
-    // revision 13 retains its original no-budget hold for exact replay.
-    void setStableAdaptation(uint64_t revision) {
-        m_StableAdaptation = m_Stats.adaptationRevision = revision;
-    }
-    void setHitchEstimate(double requiredSumUs, uint64_t samples) {
-        m_HaveHitchEstimate = true;
-        m_HitchRequiredSumUs = requiredSumUs;
-        m_HitchRequiredSamples = samples;
-    }
-    // Revision 13 target: the controller's hitch-budget buffer estimate.
-    void setHitchBudgetBuffer(bool valid, uint64_t bufferUs) {
-        m_HaveHitchBudget = valid;
-        m_HitchBudgetUs = bufferUs;
-    }
-    void setDisturbanceEstimate(double requiredSumUs, uint64_t samples) {
-        m_HaveDisturbanceEstimate = true;
-        m_DisturbanceRequiredSumUs = requiredSumUs;
-        m_DisturbanceRequiredSamples = samples;
-    }
-    // Actual session outcomes span rate layers. Supply the same selected
-    // history displayed as coverage; raw readiness never supplies successes.
-    void setHitchCoverage(uint64_t eligible, uint64_t missed) {
-        m_HaveHitchCoverage = true;
-        m_HitchEligible = eligible;
-        m_HitchMissed = std::min(missed, eligible);
+    // Keep the learned percentile and configured fall rate in charge. Miss
+    // eligibility and the evidence required for growth remain independent.
+    void setStableAdaptation(bool stable) { m_StableAdaptation = stable; }
+    // Nonzero lambda selects the client-timing goal solver: the target is the
+    // smallest buffer meeting the goal over the last windowUs of inputs, or
+    // the best trade at `lambda` when the goal is out of reach. The solver aims
+    // at tailPerMille of the goal's allowed loss, so reacting after a window
+    // dips still leaves the session at the goal.
+    void setGoalSolver(uint64_t lambda, uint64_t windowUs, uint64_t tailPerMille = 1000) {
+        m_GoalLambda = lambda; m_GoalWindowUs = windowUs; m_GoalTailPerMille = std::clamp<uint64_t>(tailPerMille, 1, 1000);
     }
     // While learning, ignore the largest `trim` requirements so one startup
     // or scene-load outlier cannot set protection.
@@ -427,7 +393,7 @@ public:
         // policy. They remain raw diagnostics, not failures or invented clean
         // samples in the preventable-miss goal.
         const bool eligible = valid && slotUs &&
-            (!m_HitchMissesOnly || headroom <= m_Stats.maximumUs);
+            (!m_HitchMissesOnly || m_GoalLambda || headroom <= m_Stats.maximumUs);
         m_Stats.lastInputEligible = eligible;
         const bool absorbed = eligible && headroom > 0 && headroom <= m_Stats.currentUs;
         const bool missed = eligible && headroom > m_Stats.currentUs &&
@@ -807,6 +773,10 @@ private:
             else m_ReleaseFraction = 0;
             return;
         }
+        if (m_GoalLambda) {
+            evaluateGoal(atUs);
+            return;
+        }
         const uint64_t tail = 1000000 - probabilityPpm;
         const uint64_t needed = (1000000 + tail - 1) / tail;
         if (m_StableAdaptation >= 13) {
@@ -1106,31 +1076,61 @@ private:
                 updateReleaseRate(m_Stats.recentReleaseMisses);
         }
     }
-    void move(uint64_t elapsed, bool growthAllowed, bool releaseAllowed) {
-        m_SlewAudit={m_LastClockUs,
-            !growthAllowed && m_Stats.targetUs>m_Stats.currentUs ? m_Stats.currentUs : m_Stats.targetUs,
-            m_Stats.currentUs,0};
-        struct FinishAudit {
-            Stats& stats; SlewAudit& audit;
-            ~FinishAudit() {
-                const bool up=stats.currentUs>=audit.beforeUs;
-                const uint64_t delta=up?stats.currentUs-audit.beforeUs:audit.beforeUs-stats.currentUs;
-                const int64_t bounded=int64_t(std::min(delta,uint64_t(std::numeric_limits<int64_t>::max())));
-                audit.deltaUs=up?bounded:-bounded;
-            }
-        } finishAudit{m_Stats,m_SlewAudit};
+    void evaluateGoal(uint64_t atUs) {
+        if (m_LastEvaluationUs && atUs - m_LastEvaluationUs < GoalEvaluationIntervalUs &&
+                m_EvaluatedProbabilityPpm == m_Stats.probabilityPpm && m_EvaluatedWindowUs == m_Stats.windowUs)
+            return;
+        m_LastEvaluationUs = atUs;
+        m_EvaluatedProbabilityPpm = m_Stats.probabilityPpm;
+        m_EvaluatedWindowUs = m_Stats.windowUs;
+        const uint64_t spanUs = std::min(m_GoalWindowUs ? m_GoalWindowUs : m_Stats.windowUs, m_Stats.windowUs);
+        // Retained requirements live in the source coordinate; project them
+        // into the current mapping as the quantile policy does.
+        const auto lateness = [&](const Sample& sample) {
+            return offsetDifference(offsetDifference(sample.required, m_Stats.clockOffsetUs),
+                                    m_Stats.readinessBudgetUs);
+        };
+        m_GoalSolver.clear();
+        const Sample* previous = nullptr;
+        for (const auto& sample : m_Samples) {
+            if (sample.seed || atUs - sample.at >= spanUs) { previous = nullptr; continue; }
+            if (previous && sample.epoch == previous->epoch && sample.slot > previous->slot &&
+                    sample.slot - previous->slot < 1000000)
+                m_GoalSolver.add(lateness(*previous), lateness(sample), sample.slot - previous->slot,
+                                 m_Stats.toleranceUs);
+            previous = &sample;
+        }
+        m_Stats.validPairCoverageUs = m_GoalSolver.intendedUs();
+        m_Stats.tailUncertain = m_GoalSolver.intendedUs() < GoalMinimumCoverageUs;
+        if (m_Stats.tailUncertain) {
+            m_Stats.targetUs = m_Stats.currentUs;
+            return;
+        }
+        m_Learning = false;
+        const uint64_t aimPpm = 1000000 - (1000000 - m_Stats.probabilityPpm) * m_GoalTailPerMille / 1000;
+        const auto solution = m_GoalSolver.solve(aimPpm, m_Stats.toleranceUs, m_GoalLambda,
+            m_Stats.minimumUs, m_Stats.maximumUs, GoalStepUs);
+        m_Stats.headroomTargetUnclippedUs = solution.bufferUs;
+        m_Stats.clipped = !solution.goalReachable;
+        m_Stats.targetUs = std::clamp(solution.bufferUs, m_Stats.minimumUs, m_Stats.maximumUs);
+    }
+    void move(uint64_t elapsed, bool growthAllowed) {
         const int direction = m_Stats.targetUs > m_Stats.currentUs ? 1 :
             m_Stats.targetUs < m_Stats.currentUs ? -1 : 0;
         if (direction != m_Direction) m_ReleaseFraction = 0;
         m_Direction = direction;
         m_Stats.growthBlocked = direction > 0 && !growthAllowed;
         if (!direction || (direction > 0 && !growthAllowed)) return;
-        // Revision 4 uses the session's selected-window goal, across rate
-        // layers. Neither a clean second nor lower measured demand may spend
-        // protection while that goal is unmet. Discard time credit while held;
-        // recovery resumes the normal fall rate without a frame-count wait.
-        if (m_StableAdaptation == 4 && direction < 0 && !releaseAllowed) {
-            m_ReleaseFraction = 0;
+        if (m_GoalLambda) {
+            // The solver already priced the target; slew at the plain rates.
+            m_ReleaseFraction += elapsed * (direction > 0 ? m_RiseRate : m_FallRate);
+            const uint64_t step = m_ReleaseFraction / 1000000;
+            m_ReleaseFraction %= 1000000;
+            const uint64_t distance = direction > 0 ? m_Stats.targetUs - m_Stats.currentUs :
+                m_Stats.currentUs - m_Stats.targetUs;
+            const uint64_t movement = std::min(step, distance);
+            if (direction > 0) { m_Stats.currentUs += movement; if (movement) ++m_Stats.raises; }
+            else { m_Stats.currentUs -= movement; if (movement) ++m_Stats.lowers; }
             return;
         }
         if (direction < 0 && m_RateDropDrain &&
@@ -1227,8 +1227,11 @@ private:
     bool m_RateDropDrain = false, m_RateDropFastDrain = false;
     struct Sample { uint64_t at, slot; int64_t required; uint64_t epoch; bool absorbed, missed; bool seed = false; uint64_t recoveryUs = 0; };
     std::deque<Sample> m_Samples;
-    ExactRollingQuantile m_Requirements, m_MissedRequirements;
-    uint64_t m_ValidPairCoverageUs = 0;
+    static constexpr uint64_t GoalEvaluationIntervalUs = 500000;
+    static constexpr uint64_t GoalMinimumCoverageUs = 1000000;
+    static constexpr uint64_t GoalStepUs = 250;
+    uint64_t m_GoalLambda = 0, m_GoalWindowUs = 0, m_GoalTailPerMille = 1000;
+    InputGoalSolver m_GoalSolver;
     Stats m_Stats;
     uint64_t m_FirstObservationUs = 0, m_LastObservationUs = 0, m_LastEligibleUs = 0;
     uint64_t m_LastClockUs = 0, m_RiseRate = 0, m_FallRate = 0;
