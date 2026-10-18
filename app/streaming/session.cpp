@@ -1929,7 +1929,7 @@ bool Session::startConnectionAsync()
     }
 
     QString rtspSessionUrl;
-    LaunchWarning::Warning launchWarning;
+    LaunchWarning::Code launchWarning = LaunchWarning::Code::None;
 
     try {
         NvHTTP http(m_Computer);
@@ -1942,7 +1942,8 @@ bool Session::startConnectionAsync()
                       m_InputHandler->getAttachedPlayStationGamepadMask(),
                       !m_Preferences->multiController,
                       m_PresentationSettings.enableVrr,
-                      rtspSessionUrl);
+                      rtspSessionUrl,
+                      launchWarning);
     } catch (const GfeHttpResponseException& e) {
         emit displayLaunchError(tr("Host returned error: %1").arg(e.toQString()));
         return false;
@@ -2374,9 +2375,19 @@ void Session::exec()
         m_VideoDecoder->notifyWindowChanged(&windowChangeInfo);
     };
 
+    // The async thread only supplies this after RTSP connection success. Start
+    // its lifetime when the streaming window is ready, without a Qt dialog.
+    bool hostWarningVisible = !m_HostLaunchWarning.isEmpty();
+    const auto hostWarningExpiresAt = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    if (hostWarningVisible) {
+        m_OverlayManager.setStatusMessage(Overlay::StatusSource::HostLaunch,
+                                         m_HostLaunchWarning.toUtf8().toStdString());
+        m_HostLaunchWarning.clear();
+    }
+
     for (;;) {
         if (hostWarningVisible && std::chrono::steady_clock::now() >= hostWarningExpiresAt) {
-            m_OverlayManager.setOverlayState(Overlay::OverlayStatusUpdate, false);
+            m_OverlayManager.setStatusMessage(Overlay::StatusSource::HostLaunch, "");
             hostWarningVisible = false;
         }
 #if SDL_VERSION_ATLEAST(2, 0, 18) && !defined(STEAM_LINK)
@@ -2774,6 +2785,7 @@ void Session::exec()
     }
 
 DispatchDeferredCleanup:
+    m_OverlayManager.setStatusMessage(Overlay::StatusSource::HostLaunch, "");
     m_HostLaunchWarning.clear();
     // Switch back to synchronous logging mode
     StreamUtils::exitAsyncLoggingMode();
