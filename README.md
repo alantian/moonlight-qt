@@ -78,6 +78,22 @@ How to turn on and use these features (settings, shortcuts per operating system,
 - Fix: a gamepad's stick and trigger moves are no longer sent ahead of a button press that came before them (the axis batching reached past queued button events); an upstream bug — after [anyosag/LuzLunar](https://github.com/anyosag/LuzLunar), kept ready for upstream on [`upstream-fix/gamepad-axis-fold-order`](https://github.com/alantian/moonlight-qt/compare/master...upstream-fix/gamepad-axis-fold-order)
 - Optional controller reading on its own thread (Settings > Gamepad Settings > "Read controllers on their own thread", off by default): gamepads are read every 250 µs instead of with the stream's 1 ms event loop, so a press reaches the host a little sooner; events are still handled on the main thread (combos and mouse mode unchanged); needs SDL3 / sdl2-compat (all current builds), any host — from [anyosag/LuzLunar](https://github.com/anyosag/LuzLunar) ([how to use](adds-doc.md#read-controllers-on-their-own-thread))
 
+## Steam Deck library launches (PyroDeck)
+
+[PyroDeck](https://github.com/karsyboy/pyrodeck) starts Pyrolight from a game's
+Steam library page. It reads the host's apps with:
+
+```sh
+pyrolight list --json HOST
+```
+
+This prints one JSON line: `schema` (1), the `host`'s `name` and `uuid`, and
+`apps` with each app's `name`, `id`, `hdrSupported`, `hidden` and `sources`.
+`sources` holds the launcher identities a Pyroshine host reports for the app,
+such as `steam:892970`; it is empty for other hosts. Pyrolight uses its own
+pairing for the request, as for `list` and `stream`.
+
+
 **Pen and touch input**
 - Windows pen tablets and pen displays as a real pen on the host: pressure, tilt, eraser, side buttons and hover, read natively from Windows (Settings > Input Settings > "Treat stylus as pen", off by default; only with hosts that support pen input, others keep the pen as a mouse) — from [bobbe3636/moonlight-qt_PenPressure](https://github.com/bobbe3636/moonlight-qt_PenPressure) ([how to use](adds-doc.md#pen-input-windows))
 - Windows touchscreens: while the stream is fullscreen, edge swipes and three-finger swipes (Action Center, Widgets, Task View) go to the host instead of being taken by Windows (automatic, any host; set per stream window, nothing changes in Windows settings; leave fullscreen to use them on the client again) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
