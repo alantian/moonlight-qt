@@ -1769,9 +1769,16 @@ bool Session::startConnectionAsync()
                                                                          false);
     }
 
-    int err = LiStartConnection(&hostInfo, &m_StreamConfig, &k_ConnCallbacks,
-                                &m_VideoCallbacks, &m_AudioCallbacks,
-                                NULL, 0, NULL, 0);
+    int err = LiStartConnectionWithSpeakerPcm(&hostInfo, &m_StreamConfig,
+                                              &k_ConnCallbacks,
+                                              &m_VideoCallbacks,
+                                              &m_AudioCallbacks,
+                                              NULL, 0, NULL, 0,
+#if defined(Q_OS_WIN) && SDL_VERSION_ATLEAST(2, 24, 0)
+                                              DualSenseHaptics::receiveSpeaker);
+#else
+                                              nullptr);
+#endif
     if (err != 0) {
         // We already displayed an error dialog in the stage failure
         // listener.
