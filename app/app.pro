@@ -218,6 +218,7 @@ HEADERS += \
     backend/identitymanager.h \
     backend/nvcomputer.h \
     backend/nvhttp.h \
+    backend/poweractions.h \
     backend/launchwarning.h \
     backend/nvpairingmanager.h \
     backend/computermanager.h \

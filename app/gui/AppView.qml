@@ -12,6 +12,16 @@ CenteredGridView {
     property bool activated
     property bool showHiddenGames
     property bool showGames
+    property bool sleepPending: false
+    Connections {
+        target: appModel
+        function onHostSleepCompleted(error) {
+            appGrid.sleepPending = false
+            sleepResult.imageSrc = error.length ? "qrc:/res/baseline-error_outline-24px.svg" : "qrc:/res/baseline-check_circle_outline-24px.svg"
+            sleepResult.text = error.length ? error : qsTr("The host accepted the sleep request. Sleep completion depends on the host. No stream was started.")
+            sleepResult.open()
+        }
+    }
 
     id: appGrid
     focus: true
@@ -72,6 +82,7 @@ CenteredGridView {
 
     delegate: NavigableItemDelegate {
         width: 220; height: 287;
+        objectName: model.sleepAction ? "hostSleepTile" : ""
         grid: appGrid
 
         property alias appContextMenu: appContextMenuLoader.item
@@ -205,6 +216,10 @@ CenteredGridView {
 
         function launchOrResumeSelectedApp(quitExistingApp)
         {
+            if (model.sleepAction) {
+                if (!appGrid.sleepPending) sleepDialog.open()
+                return
+            }
             var runningId = appModel.getRunningAppId()
             if (runningId !== 0 && runningId !== model.appid) {
                 if (quitExistingApp) {
@@ -239,6 +254,10 @@ CenteredGridView {
 
         onPressAndHold: {
             // popup() ensures the menu appears under the mouse cursor
+            if (model.sleepAction) {
+                if (!appGrid.sleepPending) sleepDialog.open()
+                return
+            }
             if (appContextMenu.popup) {
                 appContextMenu.popup()
             }
@@ -280,7 +299,9 @@ CenteredGridView {
 
         Keys.onMenuPressed: {
             // This will be keyboard/gamepad driven so use open() instead of popup()
-            appContextMenu.open()
+            if (model.sleepAction) {
+                if (!appGrid.sleepPending) sleepDialog.open()
+            } else appContextMenu.open()
         }
 
         function doQuitGame() {
@@ -292,6 +313,7 @@ CenteredGridView {
         Loader {
             id: appContextMenuLoader
             asynchronous: true
+            active: !model.sleepAction
             sourceComponent: NavigableMenu {
                 id: appContextMenu
                 initiator: appContextMenuLoader.parent
@@ -372,6 +394,27 @@ CenteredGridView {
         }
 
         onAccepted: quitApp()
+    }
+
+    NavigableMessageDialog {
+        id: sleepDialog
+        objectName: "hostSleepConfirmation"
+        title: qsTr("Put PC to Sleep")
+        text: qsTr("Put this host PC to sleep? All host applications and streaming sessions must be closed first. You will need a way to wake the PC again.")
+        standardButtons: Dialog.Yes | Dialog.No
+        onAccepted: {
+            if (!appGrid.sleepPending) {
+                appGrid.sleepPending = true
+                appModel.requestHostSleep()
+            }
+        }
+    }
+
+    NavigableMessageDialog {
+        id: sleepResult
+        objectName: "hostSleepResult"
+        title: qsTr("Host Sleep")
+        standardButtons: Dialog.Ok
     }
 
     ScrollBar.vertical: ScrollBar {}

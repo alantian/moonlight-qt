@@ -1,4 +1,5 @@
 #include "nvcomputer.h"
+#include "poweractions.h"
 #include "nvapp.h"
 #include "settings/compatfetcher.h"
 
@@ -175,6 +176,8 @@ NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
     this->virtualDisplayCapable = xmlFlag("VirtualDisplayCapable");
     this->virtualDisplayDriverReady = this->virtualDisplayCapable && xmlFlag("VirtualDisplayDriverReady");
     this->virtualDisplayHdrCapable = this->virtualDisplayCapable && xmlFlag("VirtualDisplayHDRCapable");
+
+    this->sleepActionSupportedAndAllowed = PowerActions::advertised(serverInfo);
 
     this->displayModes = NvHTTP::getDisplayModeList(serverInfo);
     std::stable_sort(this->displayModes.begin(), this->displayModes.end(),
@@ -573,6 +576,7 @@ bool NvComputer::update(const NvComputer& that)
     ASSIGN_IF_CHANGED(externalPort);
     ASSIGN_IF_CHANGED(pairState);
     ASSIGN_IF_CHANGED(serverCodecModeSupport);
+    ASSIGN_IF_CHANGED(sleepActionSupportedAndAllowed);
     ASSIGN_IF_CHANGED(currentGameId);
     ASSIGN_IF_CHANGED(activeAddress);
     ASSIGN_IF_CHANGED(state);

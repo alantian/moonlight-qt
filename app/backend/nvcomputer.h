@@ -104,6 +104,8 @@ public:
     bool virtualDisplayCapable;
     bool virtualDisplayDriverReady;
     bool virtualDisplayHdrCapable;
+    // Optional /serverinfo extension; absent fields never imply integration.
+    bool sleepActionSupportedAndAllowed = false;
 
     // Persisted traits
     NvAddress localAddress;
