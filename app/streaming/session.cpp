@@ -1,4 +1,5 @@
 #include "streaming/input/dualsensehaptics.h"
+#include "streaming/input/steamcontroller/steamcontrollerhost.h"
 #include <QNetworkInterface>
 #include <QSysInfo>
 #include <QDir>
@@ -87,9 +88,9 @@ CONNECTION_LISTENER_CALLBACKS Session::k_ConnCallbacks = {
     Session::clSetControllerLED,
     Session::clSetAdaptiveTriggers,
 #if (defined(Q_OS_LINUX) || defined(Q_OS_WIN) || defined(Q_OS_MACOS)) && SDL_VERSION_ATLEAST(2, 24, 0)
-    DualSenseHaptics::receive
+    DualSenseHaptics::receive,
 #else
-    nullptr
+    nullptr,
 #endif
 };
 
@@ -2812,12 +2813,18 @@ bool Session::startConnectionAsync()
     // A reconnect reuses callbacks that moonlight-common-c already filled in
     prepareVideoCallbacksForConnection(&m_VideoCallbacks);
 
-    int err = LiStartConnectionWithSpeakerPcm(&hostInfo, &m_StreamConfig,
-                                              &connCallbacks,
-                                              &m_VideoCallbacks,
-                                              &m_AudioCallbacks,
-                                              NULL, 0, NULL, 0,
-                                              speakerPcmCallback);
+    // The Steam Controller (2026) haptic and settings relays are registered here rather than in
+    // k_ConnCallbacks, which keeps its V1 layout. They are delivered straight to the driver's
+    // registry (not through the SDL event queue: haptics are latency sensitive and the driver
+    // has its own writer thread). The extended common-c is required (steamcontrollerprotocol.h).
+    int err = LiStartConnectionWithSteamController(&hostInfo, &m_StreamConfig,
+                                                   &connCallbacks,
+                                                   &m_VideoCallbacks,
+                                                   &m_AudioCallbacks,
+                                                   NULL, 0, NULL, 0,
+                                                   speakerPcmCallback,
+                                                   SteamControllerHost::clSteamHaptic,
+                                                   SteamControllerHost::clSteamSettings);
     if (err != 0) {
         // We already displayed an error dialog in the stage failure
         // listener.
@@ -3295,6 +3302,9 @@ void Session::exec()
                 SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                             "Leaving the stream after a failed stream settings change");
                 goto DispatchDeferredCleanup;
+            case SDL_CODE_STEAM_CONTROLLER_LINK:
+                m_InputHandler->handleSteamControllerEvent(&event.user);
+                break;
             default:
                 SDL_assert(false);
             }
