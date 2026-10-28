@@ -1,7 +1,5 @@
 #pragma once
-#include "inputpercentilebuffer.h"
-#include "rollingquantile.h"
-#include <cmath>
+#include "inputbuffer.h"
 #include <deque>
 #include <vector>
 
@@ -32,8 +30,8 @@ public:
         // erase history. The controller explicitly resets a new session.
         if (nowUs < m_LastUs) return;
         m_LastUs = nowUs;
-        windowUs = std::clamp(windowUs, InputPercentileBuffer::MinimumWindowUs,
-                             InputPercentileBuffer::MaximumWindowUs);
+        windowUs = std::clamp(windowUs, InputGoalBuffer::MinimumWindowUs,
+                             InputGoalBuffer::MaximumWindowUs);
         while (!m_Outcomes.empty() && nowUs - m_Outcomes.front().atUs >= windowUs)
             pop(m_Outcomes);
         const uint64_t lostRetainUs = std::min(windowUs, LostCauseRetainUs);
@@ -77,67 +75,13 @@ public:
             if (missed) { m_HitchRequiredSumUs += double(required); ++m_HitchRequiredSamples; }
         }
         m_Absorbed += absorbed; m_Missed += missed;
-        if (m_LostCauseEnabled) classifyLostCause(nowUs, missed);
-        while (m_Outcomes.size() + m_LostCause.size() > InputPercentileBuffer::MaximumSamples)
-            pop(m_LostCause.empty() || (!m_Outcomes.empty() &&
-                m_Outcomes.front().atUs < m_LostCause.front().atUs) ? m_Outcomes : m_LostCause);
+        while (m_Outcomes.size() > InputGoalBuffer::MaximumSamples) pop();
         m_ReportingOutcomes.push_back({nowUs, absorbed, missed});
         m_ReportingAbsorbed += absorbed; m_ReportingMissed += missed;
-        while (m_ReportingOutcomes.size() > InputPercentileBuffer::MaximumSamples) popReporting();
+        while (m_ReportingOutcomes.size() > InputGoalBuffer::MaximumSamples) popReporting();
     }
-    // The full selected window authorizes revision-4 release. The separate
-    // short reporting window never controls this gate. An empty window has
-    // no failing score; existing unknown-history expiry still applies.
-    bool belowGoal(uint64_t probabilityPpm) const {
-        const uint64_t tail = 1000000 - std::clamp<uint64_t>(probabilityPpm, 1, 999999);
-        return eligible() && m_Missed * 1000000 > eligible() * tail;
-    }
-    // Minimum protection actually needed by qualifying hitches, excluding
-    // their already tolerated excess. The sizing policy adds its reserve once.
-    double hitchRequiredSumUs() const { return m_HitchRequiredSumUs; }
-    uint64_t hitchRequiredSamples() const { return m_HitchRequiredSamples; }
-    // Absorbed and missed disturbances together. Selection does not depend
-    // on the applied buffer, so this mean can fall below it.
-    double disturbanceRequiredSumUs() const { return m_DisturbanceRequiredSumUs; }
-    uint64_t disturbanceRequiredSamples() const { return m_DisturbanceRequiredSamples; }
-    uint64_t eligible() const { return m_Outcomes.size() + m_LostCause.size(); }
-    uint64_t missed() const { return m_Missed; }
-    // Smallest buffer whose predicted hitches over the window fit the goal's
-    // allowance less half its Poisson deviation. A frame needing more than B
-    // would have broken through B; the window's hitches per breakthrough
-    // (VRR room hides some) scales that count to hitches. The estimate does
-    // not depend on the applied buffer, so it moves only as evidence ages.
-    // Returns false while the window holds no eligible outcome.
-    bool hitchBudgetBuffer(uint64_t probabilityPpm, uint64_t& bufferUs,
-                           int64_t clockOffsetUs = 0, bool projectedNeeds = false) const {
-        const uint64_t samples = eligible();
-        if (!samples) return false;
-        const uint64_t tail = 1000000 - std::clamp<uint64_t>(probabilityPpm, 1, 999999);
-        const double allowed = double(samples) * double(tail) / 1000000.0;
-        const double budget = std::max(0.0, allowed - std::sqrt(allowed) / 2);
-        const double perBreach = m_Breaches >= 10 ?
-            std::max(0.05, double(m_Missed) / double(m_Breaches)) : 1.0;
-        const size_t breaches = size_t(budget / perBreach);
-        if (projectedNeeds) {
-            // Revision 14 retains signed needs in the drift-corrected producer
-            // coordinate. Mapping movement changes their present buffer cost;
-            // a past fast-rate need cannot stay as delay atop a later mapping.
-            if (m_ProjectedNeeds.size() != samples) return false;
-            bufferUs = breaches >= samples ? 0 : uint64_t(std::max<int64_t>(0,
-                subtractCoordinate(m_ProjectedNeeds.atRank(samples - breaches), clockOffsetUs)));
-        }
-        else bufferUs = breaches >= m_Needs.size() ? 0 :
-            uint64_t(std::max<int64_t>(0, m_Needs.atRank(m_Needs.size() - breaches)));
-        return true;
-    }
-    bool lostCauseActive() const { return m_LostCauseActive; }
-    // Earliest outcome of the current lost-cause span; 0 when inactive.
-    uint64_t lostCauseSinceUs() const { return m_LostCauseActive ? m_LostCauseSinceUs : 0; }
-    uint64_t estimateProbability(uint64_t probabilityPpm) const {
-        return InputBufferEstimate::calibratedProbability(probabilityPpm, eligible(), m_Missed);
-    }
-    void report(InputPercentileBuffer::Stats& stats, bool responsive = false) const {
-        stats.recentEligible = eligible();
+    void report(InputGoalBuffer::Stats& stats, bool responsive = false) const {
+        stats.recentEligible = m_Outcomes.size();
         stats.recentAbsorbed = m_Absorbed;
         stats.recentMissed = m_Missed;
         stats.lostCauseRetained = m_LostCause.size();
