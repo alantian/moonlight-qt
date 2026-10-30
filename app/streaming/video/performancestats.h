@@ -7,15 +7,17 @@
 #include <string>
 
 // Presentation only: these values never become controller feedback.
-// Measured client timing is a total with included components. Scheduling
-// budgets are separate control values, never additive latency measurements.
+// The normal overlay keeps Moonlight's original stats and appends this short
+// VRR summary; the full breakdown remains in the session log.
 namespace PerformanceStats {
 struct Snapshot {
     bool vrr = false, adaptive = false, atLimit = false;
     uint64_t bufferUs = 0;
-    // Positive scheduling correction beyond the input budget, from smoothing,
-    // recovery and display spacing. Both values are budgets, not measured
-    // residence times; the buffer still matches the graph's Buffer line.
+    // Scheduled beyond the input buffer by cadence smoothing and late-frame
+    // recovery. Show it and the total separately from the input buffer so the
+    // value labeled "VRR buffer" matches the timing graph's Buffer line.
+    // Label the combined positive correction "extra delay": display-spacing
+    // and recovery holds can exceed the cadence smoother's tolerance budget.
     uint64_t smoothingUs = 0;
     uint64_t targetPpm = 0, toleranceUs = 0;
     uint64_t nowUs = 0;
@@ -78,16 +80,7 @@ inline std::string formatVrr(const Snapshot& s)
         }
         else std::snprintf(coverage, sizeof(coverage), "Input coverage: N/A\n");
         if (s.input.reportingWindowUs) {
-            char recent[32], history[32], excluded[64] = "";
-            // Inputs over the buffer limit or without valid timing are not
-            // scored; show them so overload cannot read as clean coverage.
-            if (s.input.reportingIneligible)
-                std::snprintf(excluded, sizeof(excluded), " | %llu excluded (over limit/unmeasured)",
-                    static_cast<unsigned long long>(s.input.reportingIneligible));
-            else if (s.input.lostCauseRetained)
-                std::snprintf(excluded, sizeof(excluded), " | %s%llu lost-cause (kept 10 s)",
-                    s.input.lostCauseActive ? "now " : "",
-                    static_cast<unsigned long long>(s.input.lostCauseRetained));
+            char recent[32], history[32];
             const auto percent=[](char* out, uint64_t count, uint64_t misses) {
                 if (count) std::snprintf(out, 32, "%.2f%%", 100.0 * double(count-std::min(count,misses))/double(count));
                 else std::snprintf(out, 32, "N/A");

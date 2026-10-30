@@ -180,6 +180,8 @@ VrrTimingParameters vrrTimingParametersForSession(
     parameters.boundedCatchupEnabled = config.experimentalBoundedCatchup;
     parameters.normalizedSourceMapping = config.experimentalBoundedCatchup;
     parameters.normalizedSourceIntrinsicDecodeGpu = config.experimentalBoundedCatchup;
+    parameters.playoutCeilingPhaseReplacement = 3;
+    parameters.playoutOffsetSendSpanNormalization = 1;
     if (parameters.boundedCatchupEnabled) {
         parameters.playoutCatchupCarryLimitUs = kCatchupCarryLimitUs;
         parameters.playoutCatchupCarryLimitPeriodPerMille = kCatchupCarryLimitPeriodPerMille;
@@ -369,7 +371,7 @@ VrrTimingParameters vrrTimingParametersForSession(
     parameters.renderStartAfterSubmissionUs = 0;
     parameters.renderStartMinimumLeadUs = kRenderStartMinimumLeadUs;
     parameters.renderLeadFloorUs = kRenderLeadFloorUs;
-    parameters.preparationInitialSampleExcluded = 1;
+    parameters.preparationInitialSampleExcluded = 2;
     parameters.preparationPredictionLead = 1;
     // A source-rate epoch of at least 1.5x returns to the delay previously
     // sustained at that rate; decreases slew so a restore is not a jump.
@@ -454,10 +456,6 @@ void VrrTimingController::reset()
     m_ReadinessFloorUpdatedUs = 0;
     m_CleanSpacingFrames = 0;
     m_PhaseErrorFrames = 0;
-    // The decoder handoff is a client property; a source rebase keeps it.
-    m_DecoderQueueHistory.clear();
-    m_DecoderQueueBaselineUs = 0;
-    m_HaveDecoderQueueBaseline = false;
     clearTimeline(false);
 }
 
@@ -533,9 +531,6 @@ void VrrTimingController::clearTimeline(bool retainLearnedBudgets)
         m_IntervalBuffer.reset();
         m_InputBuffer = Vrr13::InputGoalBuffer{};
         m_InputCoverageHistory = {};
-        m_ScoreExcludedThroughUs = 0;
-        m_ReceiveDriftClock = {};
-        m_ReceiveDriftPacketValid = false;
         m_InputHeadroomUs = 0;
         m_InputLayers.clear();
         m_InputLayerPeriodUs = 0;
@@ -565,12 +560,13 @@ void VrrTimingController::clearTimeline(bool retainLearnedBudgets)
         m_ExtraBufferSlew.reset();
         m_BufferLayerDrain = false;
     }
-    m_SmoothingEngaged = false;
-    m_LastSmoothingRetimingUs = 0;
+    m_FullRatePhaseCount = m_FullRatePhaseNext = 0;
     m_CeilingEarnedPhaseUs = m_CeilingEarnedPeakUs = m_CeilingEarnedAtUs = 0;
     m_CeilingLastPhaseValid = false;
     m_CeilingShedding = false;
     m_CeilingFramesSinceShed = SIZE_MAX / 2;
+    m_SmoothingEngaged = false;
+    m_LastSmoothingRetimingUs = 0;
     m_HaveLastDecodeComplete = false;
     m_LastDecodeCompleteUs = 0;
     resetCadenceSmoothing();
@@ -684,6 +680,36 @@ void VrrTimingController::learnDecodeGpu(const PacedFrame& frame)
     m_DecodeIntrinsicUs = *intrinsicMiddle;
 }
 
+uint64_t VrrTimingController::sendSpanCorrectionUs(const PacedFrame& frame)
+{
+    // The host paces a frame's packets over a span proportional to its size
+    // (about 3.35 ms for a full 4K PyroWave frame on 2026-10-20), and the
+    // mapping clock starts at the last packet. A run of small frames therefore
+    // lowered the offset's window minimum by ~3 ms; the next full frames then
+    // measured that much late and grew the input buffer for its whole history.
+    // Teach the offset the usual span instead. The frame's own readiness and
+    // lateness are unchanged: an early small frame is genuinely early.
+    constexpr uint64_t kDeadbandUs = 500;
+    constexpr size_t kMinimumSamples = 64;
+    const uint64_t receive = frame.receiveUs();
+    const uint64_t reassembled = frame.reassembledUs();
+    if (!receive || reassembled < receive) return 0;
+    const uint64_t spanUs = reassembled - receive;
+    const uint64_t correctionUs = m_SendSpanCount >= kMinimumSamples &&
+        m_SendSpanTypicalUs > spanUs + kDeadbandUs ? m_SendSpanTypicalUs - spanUs : 0;
+    // A lossy frame's span ends at a recovery deadline, not the paced send.
+    if (frame.lostPackets() != 0) return correctionUs;
+    m_SendSpanSamples[m_SendSpanNext] = uint32_t(std::min<uint64_t>(spanUs, UINT32_MAX));
+    m_SendSpanNext = (m_SendSpanNext + 1) % m_SendSpanSamples.size();
+    m_SendSpanCount = std::min(m_SendSpanCount + 1, m_SendSpanSamples.size());
+    if (m_SendSpanCount < kMinimumSamples || m_SendSpanNext % 16 != 0) return correctionUs;
+    auto sorted = m_SendSpanSamples;
+    const auto middle = sorted.begin() + m_SendSpanCount / 2;
+    std::nth_element(sorted.begin(), middle, sorted.begin() + m_SendSpanCount);
+    m_SendSpanTypicalUs = *middle;
+    return correctionUs;
+}
+
 uint64_t VrrTimingController::sourceMappingUs(const PacedFrame& frame) const
 {
     const uint64_t raw = m_Parameters.playoutSourceMappingDecoderOutput != 0 ?
@@ -716,7 +742,6 @@ VrrTimingDecision VrrTimingController::schedule(const PacedFrame& frame,
                                                  uint64_t nowUs)
 {
     m_Pending = PendingFrame {};
-    m_ReceiveDriftPacketValid = false;
     learnDecodeGpu(frame);
     m_SmoothingEngaged = false;
     if (m_Parameters.normalizedSourceMapping) {
@@ -807,18 +832,9 @@ VrrTimingDecision VrrTimingController::schedule(const PacedFrame& frame,
         const uint64_t offsetClockUs = timeBasedOffset ?
             (m_Parameters.playoutOffsetSourceClock != 0 ? rtpUs : nowUs) :
             mappingUs;
-        // Mode 4 observes a physical receive/RTP clock before decoder service
-        // and adaptive timing are added. Invalid packets do not teach drift.
-        m_ReceiveDriftPacketValid = frame.timestampValid() && frame.receiveUs() != 0 &&
-            cadence.eligible && frame.lostPackets() == 0;
-        m_ReceiveDriftPacketOffsetUs = signedDifference(frame.receiveUs(), rtpUs);
         const int64_t appliedOffsetUs = observePlayoutOffset(
             offsetClockUs,
-            // A known short frame can begin early as well as finish early.
-            // It cannot establish the full-frame mapping minimum. A sustained
-            // scene change becomes typical in the existing span window.
-            offsetUs, rebased || (cadence.eligible &&
-                (m_Parameters.playoutInputStableAdaptation < 14 || sendSpanCorrection == 0)),
+            offsetUs, rebased || (cadence.eligible && sendSpanCorrection == 0),
             cadence.phaseDiscontinuity);
         anchorSourceTime(addSigned(rtpUs, appliedOffsetUs));
         readyOffsetUs = signedDifference(sourceMappingUs(frame),
@@ -1200,6 +1216,12 @@ VrrTimingDecision VrrTimingController::schedule(const PacedFrame& frame,
             const uint64_t carryUs = limitUs ? std::min(limitUs, m_SourcePeriodUs) : m_SourcePeriodUs;
             ownershipFloor = std::min(ownershipFloor, saturatingAdd(originalTargetUs, carryUs));
         }
+        if (m_Parameters.playoutCeilingPhaseReplacement >= 3 && m_LatchedPresentation &&
+                !queueOwnsSpacing && m_PhaseTrajectory.anchoredAt(uint64_t(frame.frameNumber()) - 1)) {
+            ownershipFloor = saturatingAdd(m_PhaseTrajectory.anchorUs(), m_DisplayPeriodUs);
+        }
+        const bool drainCeilingPhase = m_Parameters.playoutCeilingPhaseReplacement >= 3;
+        m_PhaseTrajectory.setDrainAtAllowance(drainCeilingPhase, drainCeilingPhase);
         trajectory = m_PhaseTrajectory.plan(uint64_t(frame.frameNumber()),
             addSigned(m_SourceTimeUs, smoothingUs), originalTargetUs, targetUs,
             saturatingAdd(nowUs, saturatingAdd(renderOffsetUs, m_Parameters.presentationSafetyUs)),
@@ -1210,19 +1232,8 @@ VrrTimingDecision VrrTimingController::schedule(const PacedFrame& frame,
         recoveryAddedUs = saturatingAdd(recoveryAddedUs, trajectory.addedUs);
     }
     if (limitedBuffers) {
-        uint64_t desiredRecoveryUs = targetUs - std::min(targetUs, physicalTargetUs);
-        uint64_t recoveryLimitUs = std::numeric_limits<uint64_t>::max();
-        if (m_Parameters.playoutSmoothingWindowedCadence >= 8) {
-            // Recovery and smoothing occupy the same fixed reserve. Neither
-            // can stack another standing delay on top of it. Physical input
-            // readiness and display ownership still take precedence below.
-            const uint64_t budgetUs = fixedAbsorbPolicy() ? absorbReserveUs() : smoothingPhaseLimitUs();
-            const uint64_t occupiedUs = uint64_t(std::max<int64_t>(0, smoothingUs));
-            recoveryLimitUs = budgetUs - std::min(budgetUs, occupiedUs);
-            desiredRecoveryUs = std::min(desiredRecoveryUs, recoveryLimitUs);
-        }
-        const uint64_t recoveryUs = std::min(
-            m_ExtraBufferSlew.recovery(desiredRecoveryUs), recoveryLimitUs);
+        const uint64_t desiredRecoveryUs = targetUs - std::min(targetUs, physicalTargetUs);
+        const uint64_t recoveryUs = m_ExtraBufferSlew.recovery(desiredRecoveryUs);
         targetUs = std::max(physicalTargetUs, saturatingAdd(originalTargetUs, recoveryUs));
         // Keep known input readiness out of the requested phase. Otherwise a
         // late input would move its own scoring deadline and erase the miss.
@@ -1394,8 +1405,7 @@ VrrTimingDecision VrrTimingController::schedule(const PacedFrame& frame,
     // worker must reserve a proven-ready successor before discarding anything.
     // DXGI's latched flip anchor and an unlatched floor hold the same phase as
     // a native schedule; recorded sessions limited this to the latter.
-    const bool ceilingReplacement = m_Parameters.playoutCeilingPhaseReplacement != 0 ||
-        (m_Parameters.playoutSmoothingWindowedCadence >= 8 && m_Parameters.nativeScheduledPresentation);
+    const bool ceilingReplacement = m_Parameters.playoutCeilingPhaseReplacement != 0;
     if (ceilingReplacement && decision.cadenceEligible &&
             !decision.phaseDiscontinuity && !decision.sourceRateChanged &&
             m_CadenceSamples.size() >= m_Parameters.minimumCadenceSamples &&
@@ -1434,7 +1444,7 @@ VrrTimingDecision VrrTimingController::schedule(const PacedFrame& frame,
         m_FullRatePhaseCount = std::min(m_FullRatePhaseCount + 1, m_FullRatePhase.size());
         // Smoothing off has no retiming budget; its max-lag constant is not one.
         const uint64_t budgetUs = m_Parameters.playoutSmoothingGainPerMille == 0 ? 0 :
-            fixedAbsorbPolicy() ? absorbReserveUs() : smoothingPhaseLimitUs();
+            m_Parameters.smoothingMode == VrrSmoothingAbsorb ? absorbReserveUs() : smoothingPhaseLimitUs();
         uint64_t keptUs = budgetUs;
         if (m_Parameters.playoutCeilingPhaseReplacement >= 3 && m_CeilingEarnedPeakUs &&
                 nowUs > saturatingAdd(m_CeilingEarnedAtUs, kCeilingEarnedHoldUs)) {
@@ -1509,8 +1519,7 @@ VrrTimingDecision VrrTimingController::schedule(const PacedFrame& frame,
             // Revision 14 qualifies/renews from that proven late readiness
             // even if cold-start or previously earned phase is already higher.
             else if (m_CeilingLastPhaseValid && physicalUs - removableUs > kSourceDisplacementUs &&
-                    (physicalUs > saturatingAdd(m_CeilingLastPhaseUs, kSourceDisplacementUs) ||
-                     (m_Parameters.playoutInputStableAdaptation >= 14))) {
+                    physicalUs - removableUs > kSourceDisplacementUs) {
                 m_CeilingEarnedPhaseUs = std::max(m_CeilingEarnedPhaseUs, std::min(physicalUs, m_DisplayPeriodUs));
                 m_CeilingEarnedPeakUs = m_CeilingEarnedPhaseUs;
                 m_CeilingEarnedAtUs = nowUs;
@@ -1835,12 +1844,7 @@ int64_t VrrTimingController::cadenceSmoothingAdjustUs(
         m_SmoothedPeriodFeedbackRemainder = feedback % 1000000;
         m_SmoothedPeriodUs = static_cast<uint64_t>(std::max<int64_t>(1, periodUs));
     }
-    // A fixed reserve absorbs the whole source displacement that fits inside
-    // it. Blending 15% of every gap back into the output needlessly consumes
-    // physical phase at the display ceiling. Recorded PLL revisions retain
-    // their gain; revision 8 still uses the same qualified rate predictor.
-    int64_t adjustUs = m_Parameters.playoutSmoothingWindowedCadence == 8 ? errorUs :
-        errorUs * static_cast<int64_t>(1000 - gainPerMille) / 1000;
+    int64_t adjustUs = errorUs * static_cast<int64_t>(1000 - gainPerMille) / 1000;
     // The reserve already occupies part of the positive retiming budget. Never
     // present before the mapped source slot, reserve or not.
     adjustUs = std::min(adjustUs, static_cast<int64_t>(
@@ -2434,8 +2438,6 @@ void VrrTimingController::noteSpacingDeficit(uint64_t deficitUs)
 void VrrTimingController::noteSubmission(bool submitted, bool cancelled,
                                          uint64_t submissionUs, uint64_t actualSubmissionUs)
 {
-    m_InputAuditFeedbackFrame = m_Pending.valid ? m_Pending.smoothness.frame : 0;
-    m_InputAuditEligibilityReasons = (submitted?0ULL:1ULL) | (cancelled?2ULL:0ULL);
     if (!m_Pending.valid) {
         return;
     }
@@ -2503,17 +2505,6 @@ void VrrTimingController::noteSubmission(bool submitted, bool cancelled,
                 const bool inputHitch = outcome.frame == m_Pending.smoothness.frame &&
                     outcome.attributedFrame == m_Pending.smoothness.frame &&
                     outcome.intervalErrorUs > toleranceUs && outcome.latenessUs > toleranceUs;
-                m_InputAuditEligibilityReasons |=
-                    (m_Pending.intervalValid?0ULL:4ULL) |
-                    (m_Pending.hasPreparationDuration?0ULL:8ULL) |
-                    (m_Pending.inputValid?0ULL:16ULL) | (p.eligible?0ULL:32ULL) |
-                    (capacity.averageValid?0ULL:64ULL) | (capacity.serviceOverloaded?128ULL:0ULL) |
-                    (inputHitch?0ULL:256ULL) |
-                    (m_Pending.intervalIntendedUs?0ULL:1024ULL);
-                if (m_Parameters.playoutInputHitchMissesOnly && m_Pending.inputRequiredUs > 0 &&
-                    uint64_t(m_Pending.inputRequiredUs) - std::min(uint64_t(m_Pending.inputRequiredUs),
-                        m_Parameters.playoutInputPercentileToleranceUs) > playoutDelayMaximumUs())
-                    m_InputAuditEligibilityReasons |= 512ULL;
                 m_InputPercentileBeforeUs = p.applied;
                 const auto inputBefore = m_InputBuffer.stats();
                 m_InputBuffer.observe(m_Pending.smoothness.frame,
@@ -2531,18 +2522,7 @@ void VrrTimingController::noteSubmission(bool submitted, bool cancelled,
                     m_InputCoverageHistory.observe(enqueueUs ? enqueueUs : m_Pending.inputObservationUs,
                         m_Parameters.playoutInputPercentileWindowUs,
                         inputAfter.eligible == inputBefore.eligible + 1,
-                        inputAfter.absorbed > inputBefore.absorbed, inputAfter.missed > inputBefore.missed,
-                        inputAfter.lastInputRequiredUs > int64_t(m_Parameters.playoutInputPercentileToleranceUs) ?
-                            uint64_t(inputAfter.lastInputRequiredUs) - m_Parameters.playoutInputPercentileToleranceUs : 0,
-                        inputAfter.lastInputRequiredUs, m_Parameters.playoutInputPercentileToleranceUs,
-                        m_Pending.inputClockOffsetUs, m_Parameters.playoutInputStableAdaptation >= 14);
-                    // A lost-cause span is not scored either. The score was
-                    // already updated for this frame, so remove it with the
-                    // rest of the span; later frames are removed as they come.
-                    if (const uint64_t sinceUs = m_InputCoverageHistory.lostCauseSinceUs()) {
-                        m_IntervalBuffer.excludeScoreSince(std::max(sinceUs, m_ScoreExcludedThroughUs));
-                        m_ScoreExcludedThroughUs = enqueueUs ? enqueueUs : m_Pending.inputObservationUs;
-                    }
+                        inputAfter.absorbed > inputBefore.absorbed, inputAfter.missed > inputBefore.missed);
                 }
             }
         }
@@ -2916,13 +2896,9 @@ uint64_t VrrTimingController::headroomUs() const
 uint64_t VrrTimingController::typicalRenderUs() const
 {
     if (m_Parameters.preparationInitialSampleExcluded >= 2) {
-        // A median of two or three warm-up preparations can exceed the stale
-        // horizon. Every target then lands past it, each frame is dropped
-        // before preparing, no new sample arrives, and video stays frozen
-        // (23-27 ms warm-up samples froze 6 of 9 starts on 2026-10-22). Use
-        // the bounded lead until preparation history exists, and never
-        // predict more than a source period: such a frame is better late
-        // than discarded.
+        // Warm-up preparations can exceed the stale horizon and prevent new
+        // samples. Use the bounded lead until history is established, then
+        // cap the prediction to one source/display period.
         constexpr size_t kMinimumPreparationSamples = 8;
         if (m_PreparationDurations.size() < kMinimumPreparationSamples) return m_RenderLeadUs;
         const uint64_t periodUs = std::max(m_SourcePeriodUs, m_DisplayPeriodUs);
@@ -2946,35 +2922,6 @@ uint64_t VrrTimingController::catchupCarryLimitUs() const
         scaledPerMille(m_SourcePeriodUs, m_Parameters.playoutCatchupCarryLimitPeriodPerMille) : 0;
     if (fixedUs == 0) return shareUs;
     return shareUs == 0 ? fixedUs : std::min(fixedUs, shareUs);
-}
-
-uint64_t VrrTimingController::inputDecoderBacklogUs(const PacedFrame& frame)
-{
-    const uint64_t queueUs = frame.decoderQueueUs();
-    if (m_Parameters.playoutInputHitchMissesOnly < 11 || frame.reassembledUs() == 0)
-        return queueUs;
-    // Policy 11 keeps the steady reassembly-to-decode handoff (about 0.1 ms on
-    // every frame of the 2026-10-19 captures) in readiness. The source mapping
-    // includes it, so excluding all of it biased every requirement low by its
-    // length. Only queue time above the recent typical handoff is backlog.
-    constexpr size_t kDecoderQueueHistoryFrames = 64;
-    constexpr size_t kDecoderQueueBaselineMinimumFrames = 16;
-    uint64_t handoffUs = 0;
-    if (m_DecoderQueueHistory.size() >= kDecoderQueueBaselineMinimumFrames) {
-        handoffUs = percentile(m_DecoderQueueHistory, 50);
-        if (m_Parameters.playoutInputStableAdaptation >= 14 &&
-            m_Parameters.normalizedSourceMapping && m_CorrectedMappingBasis) {
-            // Sustained decoder backlog is not a new handoff cost. Retain the
-            // smallest qualified median; a later queue cannot move it upward.
-            m_DecoderQueueBaselineUs = m_HaveDecoderQueueBaseline ?
-                std::min(m_DecoderQueueBaselineUs, handoffUs) : handoffUs;
-            m_HaveDecoderQueueBaseline = true;
-            handoffUs = m_DecoderQueueBaselineUs;
-        }
-    }
-    const uint64_t backlogUs = queueUs - std::min(queueUs, handoffUs);
-    appendBounded(m_DecoderQueueHistory, queueUs, kDecoderQueueHistoryFrames);
-    return backlogUs;
 }
 
 uint64_t VrrTimingController::inputRecoveryCreditUs() const
@@ -3173,15 +3120,6 @@ int64_t VrrTimingController::inputClockOffsetUs(uint64_t nowUs)
     m_InputClockRawUs += deltaUs;
     m_InputClockCoordinateUs += deltaUs;
     if (nowUs <= m_InputClockLastUs) return m_InputClockCoordinateUs;
-
-    if (m_Parameters.playoutInputClockRelativeHistory == 4) {
-        m_InputClockLastUs = nowUs;
-        m_InputClockCoordinateUs -= m_ReceiveDriftClock.advance(nowUs,
-            m_ReceiveDriftPacketValid, m_ReceiveDriftPacketOffsetUs,
-            m_SourcePeriodUs, m_PlayoutOffsetEpoch,
-            m_Parameters.materialRateChangePercent);
-        return m_InputClockCoordinateUs;
-    }
 
     // Offset tracking follows host/client clock drift as well as mapping
     // movement. Drift moves future readiness by the same amount, so only the
@@ -3389,8 +3327,6 @@ VrrTimingController::InputLayerChange VrrTimingController::updateInputLayer(
     if (periodUs == 0) return InputLayerChange::None;
     if (m_InputLayerPeriodUs == 0) {
         m_InputLayerPeriodUs = periodUs;
-        m_InputLayerIdentity = ++m_NextInputLayerIdentity;
-        ++m_InputLayerCreates;
         return InputLayerChange::None;
     }
     if (within(m_InputLayerPeriodUs)) return InputLayerChange::None;
@@ -3398,12 +3334,8 @@ VrrTimingController::InputLayerChange VrrTimingController::updateInputLayer(
     // Layers whose evidence has aged out of their history are forgotten.
     for (auto it = m_InputLayers.begin(); it != m_InputLayers.end();) {
         const auto stats = it->buffer.stats();
-        const uint64_t lastUs = m_Parameters.playoutInputLayerLifecycle ?
-            it->buffer.lastEligibleObservationUs() : stats.lastInputObservationUs;
-        if (!lastUs || (nowUs > lastUs && nowUs - lastUs >= stats.windowUs)) {
-            ++m_InputLayerExpirations;
-            it = m_InputLayers.erase(it);
-        }
+        const uint64_t lastUs = stats.lastInputObservationUs;
+        if (!lastUs || (nowUs > lastUs && nowUs - lastUs >= stats.windowUs)) it = m_InputLayers.erase(it);
         else ++it;
     }
     auto stored = m_InputLayers.end();
@@ -3414,11 +3346,9 @@ VrrTimingController::InputLayerChange VrrTimingController::updateInputLayer(
     const bool restored = stored != m_InputLayers.end();
     Vrr13::InputGoalBuffer next;
     uint64_t nextPeriodUs = periodUs;
-    uint64_t nextIdentity = 0;
     if (restored) {
         next = std::move(stored->buffer);
         nextPeriodUs = stored->periodUs;
-        nextIdentity = stored->identity;
         m_InputLayers.erase(stored);
         next.continueTotalsFrom(m_InputBuffer);
         next.breakAdjacency();
@@ -3448,51 +3378,11 @@ VrrTimingController::InputLayerChange VrrTimingController::updateInputLayer(
     }
     m_InputBuffer = std::move(next);
     m_InputLayerPeriodUs = nextPeriodUs;
-    ++m_InputLayerSwitches;
-    if (restored) ++m_InputLayerRestores;
-    else { nextIdentity = ++m_NextInputLayerIdentity; ++m_InputLayerCreates; }
-    m_InputLayerIdentity = nextIdentity;
     // A restored layer already earned retention. A short visit must not throw
     // away its trusted queue just because it has not collected eight new frames.
     m_InputLayerEligibleAtStart = restored ? 0 :
         m_InputBuffer.stats().eligible;
     return restored ? InputLayerChange::Restored : InputLayerChange::Created;
-}
-
-VrrBufferAuditSnapshot VrrTimingController::bufferAudit(uint64_t nowUs, uint64_t appliedUs) const
-{
-    VrrBufferAuditSnapshot a;
-    a.atUs = nowUs;
-    const auto s = m_InputPercentileBuffer.stats();
-    a.appliedUs=appliedUs; a.targetUs=s.targetUs; a.currentUs=s.currentUs;
-    a.layerId=m_InputLayerIdentity; a.layerPeriodUs=m_InputLayerPeriodUs;
-    a.layerSwitches=m_InputLayerSwitches; a.layerCreates=m_InputLayerCreates;
-    a.layerRestores=m_InputLayerRestores; a.layerExpirations=m_InputLayerExpirations;
-    a.cachedLayers=m_InputLayers.size(); a.lastEligibleUs=m_InputPercentileBuffer.lastEligibleObservationUs();
-    a.lastObservationUs=s.lastInputObservationUs;
-    a.eligibleAgeUs=a.lastEligibleUs && nowUs>=a.lastEligibleUs ? nowUs-a.lastEligibleUs : 0;
-    a.samples=s.samples; a.eligible=s.eligible; a.missed=s.missed;
-    a.windowUs=s.windowUs; a.probabilityPpm=s.probabilityPpm; a.toleranceUs=s.toleranceUs;
-    a.minimumUs=s.minimumUs; a.maximumUs=s.maximumUs; a.vrrHeadroomUs=s.vrrHeadroomUs;
-    a.rawQuantileUs=s.rawRequiredQuantileUs; a.unclippedTargetUs=s.headroomTargetUnclippedUs;
-    a.readinessBudgetUs=s.readinessBudgetUs; a.clockOffsetUs=s.clockOffsetUs;
-    a.reacquisitionRemaining=m_InputPercentileBuffer.reacquisitionRemaining();
-    a.reacquisitionUntilUs=m_InputPercentileBuffer.reacquisitionUntilUs();
-    a.feedbackFrame=m_InputAuditFeedbackFrame; a.eligibilityReasons=m_InputAuditEligibilityReasons;
-    const auto slew=m_InputPercentileBuffer.lastSlewAudit();
-    a.slewAtUs=slew.atUs; a.slewAuthorizedTargetUs=slew.authorizedTargetUs;
-    a.slewBeforeUs=slew.beforeUs; a.slewDeltaUs=slew.deltaUs;
-    a.flags=(m_InputPercentileBuffer.learning()?VrrBufferAuditSnapshot::Learning:0) |
-        (s.tailUncertain?VrrBufferAuditSnapshot::TailUncertain:0) |
-        (s.evidenceValid?VrrBufferAuditSnapshot::EvidenceValid:0) |
-        (s.clipped?VrrBufferAuditSnapshot::Clipped:0) |
-        (s.expiredUnknown?VrrBufferAuditSnapshot::ExpiredUnknown:0) |
-        (s.growthBlocked?VrrBufferAuditSnapshot::GrowthBlocked:0) |
-        (m_InputPercentileBuffer.layerTransitionActive()?VrrBufferAuditSnapshot::LayerTransition:0) |
-        (m_InputPercentileBuffer.fastLayerDrain()?VrrBufferAuditSnapshot::FastDrain:0) |
-        (a.reacquisitionRemaining && nowUs<a.reacquisitionUntilUs?VrrBufferAuditSnapshot::Reacquiring:0) |
-        (s.lastInputEligible?VrrBufferAuditSnapshot::LastInputEligible:0);
-    return a;
 }
 
 unsigned int VrrTimingController::playoutBandIndex() const

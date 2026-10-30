@@ -290,21 +290,6 @@ public:
         m_ReleaseFraction = 0;
     }
     Stats stats() const { return m_Stats; }
-    // Remove scored time from sinceUs through the current bucket, as if it
-    // were a gap. Used for lost-cause spans, where interval loss reflects a
-    // client failing wholesale rather than the smoothness a buffer controls.
-    void excludeScoreSince(uint64_t sinceUs) {
-        if (!m_ScoreValid) return;
-        const uint64_t oldest = m_ScoreTick >= m_ScoreWindow ? m_ScoreTick - m_ScoreWindow + 1 : 0;
-        for (uint64_t t = std::max(sinceUs / ScoreBucketUs, oldest); t <= m_ScoreTick; ++t) {
-            const size_t index = t % m_Score.size();
-            if (m_Score[index].tick != t) continue;
-            const ScoreBucket before = m_Score[index];
-            m_Score[index] = ScoreBucket{t};
-            scoreChanged(index, before);
-        }
-        updateScore(m_ScoreTick * ScoreBucketUs, m_Stats.scoreWindowUs);
-    }
     void breakSequence() {
         m_Window = {}; m_First = m_ReleaseFraction = m_SequenceSamples = 0; m_HavePrevious = false;
         m_Stats.averageErrorUs = 0; m_Stats.averageValid = false;
@@ -324,87 +309,21 @@ private:
         uint64_t bufferFailed = 0;
         double bufferWeightedLoss = 0;
     };
-    bool scoreActive(const ScoreBucket& b, uint64_t tick, uint64_t window) const {
-        return tick >= b.tick && tick - b.tick < window;
-    }
-    void addScore(const ScoreBucket& b) {
-        m_Stats.evaluatedUs += b.evaluated;
-        m_Stats.failedUs += b.failed;
-        m_Stats.bufferFailedUs += b.bufferFailed;
-    }
-    void removeScore(const ScoreBucket& b) {
-        m_Stats.evaluatedUs -= b.evaluated;
-        m_Stats.failedUs -= b.failed;
-        m_Stats.bufferFailedUs -= b.bufferFailed;
-    }
-    void prepareScore(uint64_t at, uint64_t windowUs) {
-        const uint64_t window = std::clamp<uint64_t>(
-            (windowUs + ScoreBucketUs - 1) / ScoreBucketUs, 1, MaximumScoreBuckets);
-        const uint64_t tick = at / ScoreBucketUs;
-        if (!m_ScoreValid || window != m_ScoreWindow || tick < m_ScoreTick ||
-                tick - m_ScoreTick >= window) {
-            m_Stats.evaluatedUs = m_Stats.failedUs = m_Stats.bufferFailedUs = 0;
-            for (const auto& b : m_Score) if (scoreActive(b, tick, window)) addScore(b);
-        }
-        else if (tick != m_ScoreTick) {
-            // A reversed historical clock can leave future buckets in the ring.
-            // Re-add them when they become visible again, as the full scan did.
-            if (tick >= window) {
-                const uint64_t first = m_ScoreTick >= window ? m_ScoreTick - window + 1 : 0;
-                for (uint64_t t = first; t <= tick - window; ++t) {
-                    const auto& b = m_Score[t % m_Score.size()];
-                    if (b.tick == t) removeScore(b);
-                }
-            }
-            for (uint64_t t = m_ScoreTick + 1; t <= tick; ++t) {
-                const auto& b = m_Score[t % m_Score.size()];
-                if (b.tick == t) addScore(b);
-            }
-        }
-        m_ScoreValid = true; m_ScoreTick = tick; m_ScoreWindow = window;
-    }
-    void scoreChanged(size_t index, const ScoreBucket& before) {
-        if (scoreActive(before, m_ScoreTick, m_ScoreWindow)) removeScore(before);
-        const auto& after = m_Score[index];
-        if (scoreActive(after, m_ScoreTick, m_ScoreWindow)) addScore(after);
-        const uint64_t bit = uint64_t(1) << (index % 64);
-        auto& word = m_WeightedScoreBits[index / 64];
-        const bool was = (word & bit) != 0;
-        const bool now = after.weightedLoss != 0 || after.bufferWeightedLoss != 0;
-        if (now) word |= bit; else word &= ~bit;
-        if (was != now) m_WeightedScoreCount += now ? 1 : size_t(-1);
-    }
-    static unsigned firstScoreBit(uint64_t word) {
-        unsigned n = 0;
-        if (!(word & 0xffffffffULL)) { n += 32; word >>= 32; }
-        if (!(word & 0xffffULL)) { n += 16; word >>= 16; }
-        if (!(word & 0xffULL)) { n += 8; word >>= 8; }
-        if (!(word & 0xfULL)) { n += 4; word >>= 4; }
-        if (!(word & 0x3ULL)) { n += 2; word >>= 2; }
-        if (!(word & 0x1ULL)) ++n;
-        return n;
-    }
     void updateScore(uint64_t at, uint64_t windowUs) {
-        prepareScore(at, windowUs);
-        m_Stats.weightedLossUs = m_Stats.bufferWeightedLossUs = 0;
-        const auto fold = [&](const ScoreBucket& b) {
-            if (scoreActive(b, m_ScoreTick, m_ScoreWindow)) {
+        m_Stats.evaluatedUs = m_Stats.failedUs = 0;
+        m_Stats.weightedLossUs = 0;
+        m_Stats.bufferFailedUs = 0;
+        m_Stats.bufferWeightedLossUs = 0;
+        const uint64_t windowBuckets = std::clamp<uint64_t>(
+            (windowUs + ScoreBucketUs - 1) / ScoreBucketUs,
+            1, MaximumScoreBuckets);
+        const uint64_t tick = at / ScoreBucketUs;
+        for (const auto& b : m_Score) {
+            if (tick >= b.tick && tick - b.tick < windowBuckets) {
+                m_Stats.evaluatedUs += b.evaluated; m_Stats.failedUs += b.failed;
                 m_Stats.weightedLossUs += b.weightedLoss;
+                m_Stats.bufferFailedUs += b.bufferFailed;
                 m_Stats.bufferWeightedLossUs += b.bufferWeightedLoss;
-            }
-        };
-        // Keep the exact old physical-index floating-point addition order.
-        // Skipping positive zero changes no bits; dense scores use the old scan.
-        if (m_WeightedScoreCount > MaximumScoreBuckets / 4) {
-            for (const auto& b : m_Score) fold(b);
-        }
-        else {
-            for (size_t i = 0; i < m_WeightedScoreBits.size(); ++i) {
-                uint64_t bits = m_WeightedScoreBits[i];
-                while (bits) {
-                    fold(m_Score[i * 64 + firstScoreBit(bits)]);
-                    bits &= bits - 1;
-                }
             }
         }
     }

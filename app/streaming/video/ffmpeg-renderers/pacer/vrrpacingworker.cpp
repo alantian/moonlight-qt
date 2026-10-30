@@ -16,7 +16,6 @@ extern "C" {
 }
 
 #include <algorithm>
-#include <chrono>
 #include <limits>
 #include <thread>
 #include <utility>
@@ -107,11 +106,6 @@ uint64_t submissionBoundaryUs(const VrrPresentFeedback& feedback,
 
 } // namespace
 
-VrrSessionConfig VrrPacingWorker::resolvedInputConfig(VrrSessionConfig config)
-{
-    return experimentalInputConfig(std::move(config), false);
-}
-
 VrrPacingWorker::VrrPacingWorker(IVrrFramePresenter* presenter,
                                  const VrrSessionConfig& config,
                                  PacerTelemetry* telemetry) :
@@ -138,7 +132,6 @@ VrrPacingWorker::VrrPacingWorker(IVrrFramePresenter* presenter,
     // Settings enables tracing after SDL initialization. SDL2-compat may cache
     // its environment, so read the current process value just like the path.
     m_DeepTraceEnabled = qEnvironmentVariable("MOONLIGHT_VRR_DEEP_TRACE").startsWith(QLatin1Char('1'));
-    m_BufferAuditEnabled = qEnvironmentVariable("MOONLIGHT_VRR_BUFFER_AUDIT") == QLatin1String("1");
     m_QueueCapacity = m_TimingController->queuedFrameCapacity();
 
     VrrTargetWaiterHooks hooks;
@@ -224,8 +217,6 @@ bool VrrPacingWorker::start()
 
     // Enable capture before the producer can submit its first frame. Opening
     // from run() left a small startup race that made session replay incomplete.
-    m_TraceParameters = m_TimingController->parameters();
-    m_TraceParameters.playoutDelayStartSeedUs = m_StartDelaySeedUs;
     openTraceIfRequested();
 
     m_WorkerThread = SDL_CreateThread(VrrPacingWorker::threadProc,
@@ -241,9 +232,6 @@ bool VrrPacingWorker::start()
     if (m_Telemetry != nullptr) {
         m_Telemetry->beginVrrSession();
     }
-#ifdef VRR_WORKER_REPLAY
-    replayStartReady.store(true);
-#endif
 
     return true;
 }
@@ -342,16 +330,11 @@ int VrrPacingWorker::threadProc(void* context)
 
 int VrrPacingWorker::run()
 {
-#if !defined(VRR_WORKER_REPLAY) && !defined(VRR_OFFLINE_TEST)
     const VideoThreadPriority priority("VRRPacer", VideoThreadPriority::Role::Deadline);
-#endif
 
     QueuedFrame reservedFrame;
     bool reservedDiscontinuity = false;
     while (!isStopping()) {
-#ifdef VRR_WORKER_REPLAY
-        if (replayBeforeDequeue) replayBeforeDequeue(replayContext, bool(reservedFrame));
-#endif
         consumeWindowStateNotifications();
 
         QueuedFrame queuedFrame;
@@ -461,10 +444,6 @@ int VrrPacingWorker::run()
         publishReceiveDeadline(frame, decision);
         noteSettledDelay(decisionTimeUs, decision.playoutDelayUs);
         FrameTelemetry telemetry;
-        if (m_BufferAuditEnabled && m_TraceAcceptingRows.load(std::memory_order_relaxed)) {
-            telemetry.bufferAuditValid = true;
-            telemetry.bufferBefore = m_TimingController->bufferAudit(decisionTimeUs, decision.playoutDelayUs);
-        }
         telemetry.preparedAhead = preparedAhead;
         if (preparedAhead) telemetry.preparationStage = queuedFrame.preparation->timing;
         telemetry.decodeSyncWaitUs = decodeSyncWaitUs;
@@ -505,9 +484,8 @@ int VrrPacingWorker::run()
         }
 
         if (decision.trajectory.resyncRecommended) {
-            const auto& policy = m_TimingController->parameters();
             const uint64_t waitUs = decision.replacementWaitUs != 0 ? decision.replacementWaitUs :
-                policy.playoutSmoothingWindowedCadence >= 8 || policy.playoutCeilingPhaseReplacement != 0 ?
+                m_TimingController->parameters().playoutCeilingPhaseReplacement != 0 ?
                     std::min<uint64_t>(20000, decision.sourcePeriodUs * 2) : 0;
             const unsigned replacementWaitMs = unsigned((waitUs + 999) / 1000);
             if (reserveReadySuccessor(preparedAhead, reservedFrame, reservedDiscontinuity, replacementWaitMs)) {
@@ -1597,8 +1575,6 @@ void VrrPacingWorker::recordFrameCompletion(const QueuedFrame& queuedFrame,
         row.historyDurationUs = static_cast<uint64_t>(history.duration() / 1000);
         row.historyCanRelease = history.canRelease();
         row.bufferStats = m_TimingController->intervalStats();
-        if (telemetry.bufferAuditValid)
-            row.bufferAfter = m_TimingController->bufferAudit(LiGetMicroseconds(), decision.playoutDelayUs);
     }
     row.feedback = feedback;
     row.telemetry = telemetry;
