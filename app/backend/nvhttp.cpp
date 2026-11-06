@@ -206,9 +206,9 @@ NvHTTP::startApp(QString verb,
                  int gamepadMask,
                  bool persistGameControllersOnDisconnect,
                  QString& rtspSessionUrl,
-                 LaunchWarning::Code& launchWarning)
+                 LaunchWarning::Warning& launchWarning)
 {
-    launchWarning = LaunchWarning::Code::None;
+    launchWarning = {};
     int riKeyId;
 
     memcpy(&riKeyId, streamConfig->remoteInputAesIv, sizeof(riKeyId));

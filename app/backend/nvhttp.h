@@ -172,7 +172,7 @@ public:
              int gamepadMask,
              bool persistGameControllersOnDisconnect,
              QString& rtspSessionUrl,
-             LaunchWarning::Code& launchWarning);
+             LaunchWarning::Warning& launchWarning);
 
     QVector<NvApp>
     getAppList();
