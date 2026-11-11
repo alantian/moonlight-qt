@@ -1,5 +1,6 @@
 #include "streaming/input/dualsensehaptics.h"
 #include "session.h"
+#include "videocallbacks.h"
 #include "settings/streamingpreferences.h"
 #include "streaming/streamutils.h"
 #include "backend/richpresencemanager.h"
@@ -2102,6 +2103,9 @@ bool Session::startConnectionAsync()
         connCallbacks.controllerHaptics = nullptr;
         speakerPcmCallback = nullptr;
     }
+
+    // A reconnect reuses callbacks that moonlight-common-c already filled in
+    prepareVideoCallbacksForConnection(&m_VideoCallbacks);
 
     int err = LiStartConnectionWithSpeakerPcm(&hostInfo, &m_StreamConfig,
                                               &connCallbacks,

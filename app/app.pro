@@ -247,6 +247,7 @@ HEADERS += \
     streaming/input/dualsensehaptics.h \
     streaming/input/input.h \
     streaming/session.h \
+    streaming/videocallbacks.h \
     streaming/hostruntimecontrol.h \
     streaming/video/pyrowave/pyrowavecalibrator.h \
     streaming/video/pyrowave/pyrowavecalibrationpolicy.h \
