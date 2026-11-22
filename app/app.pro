@@ -64,6 +64,10 @@ macx:!disable-prebuilts {
 unix:if(!macx|disable-prebuilts) {
     CONFIG += link_pkgconfig
     PKGCONFIG += openssl sdl2 SDL2_ttf
+    linux:packagesExist(alsa) {
+        PKGCONFIG += alsa
+        DEFINES += HAVE_DUALSENSE_ALSA
+    }
 
     # We have our own optimized libopus.a for Steam Link
     if(!config_SL|disable-prebuilts) {
@@ -210,6 +214,7 @@ SOURCES += \
 
 HEADERS += \
     streaming/input/dualsensehid.h \
+    streaming/input/dualsensebtaudio.h \
     streaming/input/dualsensetriggers.h \
     ../third-party/saxense/packet.h \
     SDL_compat.h \
