@@ -2064,13 +2064,17 @@ bool Session::startConnectionAsync()
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "PyroWave pacing hints: link %d Mbps, calibrated pace %d Mbps",
                     m_StreamConfig.pyrowaveLinkMbps, m_StreamConfig.pyrowavePaceMbps);
     }
-    int err = LiStartConnectionWithSpeakerPcm(&hostInfo, &m_StreamConfig,
-                                              &k_ConnCallbacks,
-                                              &m_VideoCallbacks,
-                                              &m_AudioCallbacks,
-                                              NULL, 0, NULL, 0,
-#if defined(Q_OS_WIN) && SDL_VERSION_ATLEAST(2, 24, 0)
-                                              DualSenseHaptics::receiveSpeaker);
+    // The Steam Controller (2026) haptic and settings relays are registered here rather than in
+    // k_ConnCallbacks, which keeps its V1 layout. They are delivered straight to the driver's
+    // registry (not through the SDL event queue: haptics are latency sensitive and the driver
+    // has its own writer thread). The extended common-c is required (steamcontrollerprotocol.h).
+    int err = LiStartConnectionWithSteamController(&hostInfo, &m_StreamConfig,
+                                                   &k_ConnCallbacks,
+                                                   &m_VideoCallbacks,
+                                                   &m_AudioCallbacks,
+                                                   NULL, 0, NULL, 0,
+#if (defined(Q_OS_WIN) || defined(Q_OS_LINUX)) && SDL_VERSION_ATLEAST(2, 24, 0)
+                                                   DualSenseHaptics::receiveSpeaker,
 #else
                                               nullptr);
 #endif

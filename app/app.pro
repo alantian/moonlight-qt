@@ -227,6 +227,14 @@ HEADERS += \
     streaming/video/timinggraph.h \
     streaming/input/dualsensehid.h \
     streaming/input/dualsensebtaudio.h \
+    streaming/input/steamcontroller/steamcontrollerprotocol.h \
+    streaming/input/steamcontroller/steamcontrollerattributes.h \
+    streaming/input/steamcontroller/steamcontrollercore.h \
+    streaming/input/steamcontroller/steamcontrollerlink.h \
+    streaming/input/rumbleroute.h \
+    streaming/input/steamcontroller/steamcontrollerhost.h \
+    streaming/input/steamcontroller/steamcontrollersdl.h \
+    streaming/input/gamepadstickmerge.h \
     streaming/input/dualsensetriggers.h \
     ../third-party/saxense/packet.h \
     SDL_compat.h \
