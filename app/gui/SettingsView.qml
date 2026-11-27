@@ -11,7 +11,239 @@ import SystemProperties 1.0
 import PyroWaveCalibrator 1.0
 import NetworkBuffers 1.0
 
-Flickable {
+FocusScope {
+    id: settingsShell
+    objectName: qsTr("Settings")
+    property int category: 0
+    readonly property real uiScale: Style.windowScale(Window.window)
+    readonly property bool categoryMenuFocused: categoryList.activeFocus
+    readonly property string primaryVerb: categoryMenuFocused ? qsTr("Open") : activeRow && activeRow.disabledSettingProxy === true ? qsTr("Help") : activeRow && activeRow.settingsAction === true ? qsTr("Select") : qsTr("Change")
+    readonly property bool optionsAvailable: !categoryMenuFocused && !!activeRow && !!activeRow.settingsHelp
+    property var activeRow: null
+    property var rememberedRows: ({})
+    property var categoryRows: []
+    Material.theme: Material.Dark
+    Material.accent: Style.accent
+    Material.background: Style.surface
+    Material.foreground: Style.text
+    signal languageChanged()
+    focus: true
+    function focusContent() {
+        var items = settingsFocusItems()
+        var remembered = rememberedRows[category]
+        if (items.length) focusRow(items.indexOf(remembered) >= 0 ? remembered : items[0])
+    }
+    function prepareRows(item) {
+        // Configure every row, including hidden and disabled rows, before
+        // filtering navigation. Late-appearing settings must have the same UI.
+        if (item.disabledSettingProxy === true) return
+        if (item.settingsEntry === true) {
+            if (item.settingsNavigation !== settingsShell) {
+                item.settingsNavigation = settingsShell
+                item.disabledSettingsProxy = unavailableRow.createObject(settingsPage.contentItem, { target: item })
+                if (!item.editor) item.width = Qt.binding(function() { return item.parent.width })
+            }
+            return
+        }
+        for (var i = 0; i < item.children.length; ++i) prepareRows(item.children[i])
+    }
+    // Rows own focus and are visited in declaration order. Editors and modal
+    // content are excluded, so layout and reparenting cannot reverse navigation.
+    function settingsFocusItems() {
+        prepareRows(settingsPage.contentItem)
+        settingsColumn1.forceLayout()
+        settingsColumn2.forceLayout()
+        var items = []
+        function collect(item) {
+            if (item.disabledSettingProxy === true || !item.visible) return
+            if (item.settingsEntry === true) {
+                if (item.editor && !item.editor.visible) return
+                if (!item.enabled || item.editor && !item.editor.enabled) {
+                    item.disabledSettingsProxy.syncGeometry()
+                    items.push(item.disabledSettingsProxy)
+                } else items.push(item)
+                return
+            }
+            if (!item.enabled) return
+            for (var i = 0; i < item.children.length; ++i) collect(item.children[i])
+        }
+        collect(settingsPage.contentItem)
+        // All proxies are direct siblings of the Columns. Keep even those
+        // excluded from navigation aligned so they cannot intercept stale areas.
+        var siblings = settingsPage.contentItem.children
+        for (var i = 0; i < siblings.length; ++i) {
+            if (siblings[i].disabledSettingProxy === true && siblings[i].visible) siblings[i].syncGeometry()
+        }
+        categoryRows = items
+        return items
+    }
+    // A proxy is outside the settings Columns, so resynchronize it after
+    // wrapping, conditional rows, and viewport changes settle.
+    function reflowRows() { if (visible) settingsFocusItems() }
+    function reflowAndReveal() {
+        reflowRows()
+        if (activeRow && (activeRow.activeFocus || activeRow.rowFocused === true)) ensureRowVisible(activeRow)
+    }
+    function rowFocused(row) {
+        activeRow = row
+        rememberedRows[category] = row
+        ensureRowVisible(row)
+    }
+    function ensureRowVisible(row) {
+        if (!row || !row.visible) return
+        var pos = row.mapToItem(settingsPage.contentItem, 0, 0)
+        var margin = Style.px(8, settingsShell.Window.window)
+        var next = settingsPage.contentY
+        if (categoryRows.length && categoryRows[0] === row) next = 0
+        else if (pos.y < next + margin) next = pos.y - margin
+        else if (pos.y + row.height > next + settingsPage.height - margin) next = pos.y + row.height - settingsPage.height + margin
+        settingsPage.contentY = Math.max(0, Math.min(next, Math.max(0, settingsPage.contentHeight - settingsPage.height)))
+    }
+    function focusRow(row) { row.forceActiveFocus(); rowFocused(row) }
+    function focusCategories() { categoryList.forceActiveFocus(); SdlGamepadKeyNavigation.setUiNavMode(false) }
+    function primaryAction() { if (categoryMenuFocused) focusContent(); else if (activeRow) activateRow(activeRow) }
+    function backAction() { focusCategories() }
+    function activateRow(row) {
+        if (!row) return
+        var items = settingsFocusItems()
+        var index = items.indexOf(row)
+        // Availability can change while a popup or asynchronous action owns
+        // focus. Recover to its live row instead of invoking a stale editor.
+        if (index < 0) {
+            var live = row.disabledSettingProxy === true ? row.target : row.disabledSettingsProxy
+            if (live && items.indexOf(live) >= 0) focusRow(live)
+            else if (items.length) focusRow(items[0])
+            else focusCategories()
+            return
+        }
+        rowFocused(row)
+        if (row.disabledSettingProxy === true) { optionsAction(); return }
+        row.activateSetting()
+        // Actions such as Use Default can remove their own row. Keep focus
+        // within the list when that happens instead of falling into the shell.
+        Qt.callLater(function() {
+            if (!settingsShell.visible || row.visible && row.enabled && (!row.editor || row.editor.enabled)) return
+            if (typeof window !== "undefined" && typeof window.popupHasFocus === "function" && window.popupHasFocus()) return
+            var items = settingsFocusItems()
+            if (items.length) focusRow(items[Math.max(0, Math.min(index, items.length - 1))])
+            else focusCategories()
+        })
+    }
+    function openValueEditor(row, control, range) { valueEditor.openFor(row, control, range) }
+    function optionsAction() { if (optionsAvailable) helpDialog.open() }
+    function handleRowKey(row, event) {
+        switch (event.key) {
+        case Qt.Key_Up: case Qt.Key_Backtab: return navigateSettings(-1)
+        case Qt.Key_Down: return navigateSettings(1)
+        case Qt.Key_Tab: return navigateSettings(event.modifiers & Qt.ShiftModifier ? -1 : 1)
+        case Qt.Key_Left: case Qt.Key_Escape: case Qt.Key_Back: focusCategories(); return true
+        case Qt.Key_Right: return true
+        case Qt.Key_Return: case Qt.Key_Enter: case Qt.Key_Space: activateRow(row); return true
+        case Qt.Key_Menu: optionsAction(); return true
+        }
+        return false
+    }
+    function navigateSettings(delta) {
+        var items = settingsFocusItems()
+        var current = Window.activeFocusItem
+        while (current && items.indexOf(current) < 0) current = current.parent
+        var index = items.indexOf(current)
+        if (index < 0) {
+            // A busy/hidden action may have relinquished focus since the last
+            // frame. Recover inside the list; popup keys are contained by editors.
+            var live = activeRow && (activeRow.disabledSettingProxy === true ? activeRow.target : activeRow.disabledSettingsProxy)
+            var remembered = Math.max(items.indexOf(activeRow), items.indexOf(live))
+            if (items.length) focusRow(items[Math.max(0, remembered)])
+            else focusCategories()
+            return true
+        }
+        focusRow(items[Math.max(0, Math.min(items.length - 1, index + delta))])
+        return true
+    }
+    StackView.onActivated: {
+        focusCategories()
+    }
+    StackView.onDeactivating: {
+        SdlGamepadKeyNavigation.setUiNavMode(false)
+        StreamingPreferences.save()
+    }
+    onCategoryChanged: { settingsPage.contentY = 0; categoryList.currentIndex = category; activeRow = null; Qt.callLater(settingsFocusItems) }
+    Component.onCompleted: Qt.callLater(settingsFocusItems)
+    // A sibling focus target keeps disabled controls inert while making their
+    // explanation reachable. It sits outside Columns so it adds no layout gap.
+    Component {
+        id: unavailableRow
+        Item {
+            property Item target
+            readonly property bool disabledSettingProxy: true
+            readonly property bool settingsEntry: true
+            readonly property string settingsLabel: target ? target.settingsLabel : ""
+            readonly property string settingsHelp: qsTr("Unavailable with the current settings or device.") +
+                (target && target.settingsHelp ? "\n" + target.settingsHelp : "")
+            visible: !!target && target.visible && (!target.editor || target.editor.visible) && (!target.enabled || !!target.editor && !target.editor.enabled)
+            activeFocusOnTab: visible
+            onVisibleChanged: if (visible && target) Qt.callLater(syncGeometry)
+            z: 2
+            function syncGeometry() {
+                if (!target) return
+                var point = target.mapToItem(parent, 0, 0)
+                x = point.x; y = point.y; width = target.width; height = target.height
+            }
+            onActiveFocusChanged: if (activeFocus) { syncGeometry(); settingsShell.rowFocused(this) }
+            Keys.onPressed: function(event) { event.accepted = settingsShell.handleRowKey(this, event) }
+            ConsoleFocus { focused: parent.activeFocus; radius: Style.px(6, settingsShell.Window.window) }
+            MouseArea { anchors.fill: parent; onClicked: { parent.forceActiveFocus(); settingsShell.optionsAction() } }
+        }
+    }
+    ConsoleValueEditor { id: valueEditor }
+    NavigableMessageDialog {
+        id: helpDialog
+        objectName: "settingsHelpDialog"
+        title: settingsShell.activeRow ? settingsShell.activeRow.settingsLabel : ""
+        text: settingsShell.activeRow ? settingsShell.activeRow.settingsHelp : ""
+        standardButtons: Dialog.Close
+        width: Math.min(Style.px(560, hostWindow), hostWindow ? hostWindow.width - Style.px(48, hostWindow) : 560)
+        onClosed: Qt.callLater(function() { if (settingsShell.activeRow) settingsShell.activeRow.forceActiveFocus() })
+    }
+    ConsoleBackdrop { anchors.fill: parent }
+    ListView {
+        id: categoryList
+        objectName: "settingsCategories"
+        anchors.left: parent.left; anchors.leftMargin: Style.px(64, settingsShell.Window.window)
+        anchors.top: parent.top; anchors.topMargin: Style.px(24, settingsShell.Window.window)
+        anchors.bottom: parent.bottom; anchors.bottomMargin: 16
+        width: Style.px(260, settingsShell.Window.window)
+        spacing: Style.px(4, settingsShell.Window.window); clip: true; focus: true
+        model: [qsTr("Video"), qsTr("Audio"), qsTr("Input & Controllers"), qsTr("Host"), qsTr("Interface"), qsTr("Diagnostics"), qsTr("Advanced"), qsTr("About")]
+        currentIndex: settingsShell.category
+        delegate: ConsoleListRow {
+            width: categoryList.width; height: Style.px(48, settingsShell.Window.window)
+            text: modelData; selected: settingsShell.category === index; textOnly: true; rail: true; textAlignment: Text.AlignLeft
+            Keys.onTabPressed: function(event) { categoryList.moveCategory(event.modifiers & Qt.ShiftModifier ? -1 : 1) }
+            Keys.onBacktabPressed: categoryList.moveCategory(-1)
+            Keys.onUpPressed: categoryList.moveCategory(-1)
+            Keys.onDownPressed: categoryList.moveCategory(1)
+            Keys.onRightPressed: settingsShell.focusContent()
+            Keys.onReturnPressed: settingsShell.focusContent()
+            Keys.onEnterPressed: settingsShell.focusContent()
+            Keys.onSpacePressed: settingsShell.focusContent()
+            onClicked: { settingsShell.category = index; categoryList.currentIndex = index; settingsShell.focusCategories() }
+        }
+        function moveCategory(delta) {
+            settingsShell.category = Math.max(0, Math.min(count - 1, settingsShell.category + delta))
+            currentIndex = settingsShell.category
+            positionViewAtIndex(currentIndex, ListView.Contain)
+        }
+        Keys.onUpPressed: moveCategory(-1)
+        Keys.onDownPressed: moveCategory(1)
+        Keys.onBacktabPressed: moveCategory(-1)
+        Keys.onTabPressed: function(event) { moveCategory(event.modifiers & Qt.ShiftModifier ? -1 : 1) }
+        Keys.onRightPressed: settingsShell.focusContent()
+        Keys.onReturnPressed: settingsShell.focusContent()
+        Keys.onEnterPressed: settingsShell.focusContent()
+        Keys.onSpacePressed: settingsShell.focusContent()
+    }
+    Flickable {
     id: settingsPage
     ComputerModel {
         id: calibrationHosts
@@ -1859,7 +2091,8 @@ Flickable {
                         ToolTip.delay: 1000
                         ToolTip.timeout: 10000
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Uses low-latency presentation on supported Windows 11 systems and SteamOS 3.10 or later in Gaming Mode. Your VRR timing profile still controls Moonlight's adaptive buffer.") + "\n\n" +
+                        ToolTip.text: qsTr("On supported systems, saves about 2 frames of presentation latency on average compared with standard VRR.") + "\n\n" +
+                                      qsTr("Uses low-latency presentation on supported Windows 11 systems and SteamOS 3.10 or later in Gaming Mode. Your VRR timing profile still controls Moonlight's adaptive buffer.") + "\n\n" +
                                       qsTr("Caps a 120 Hz display at 116 FPS when supported. Other setups use five-sixths of the refresh rate and keep their configured buffer.") +
                                       (fpsComboBox.fpsLimit > 0 ? "\n\n" + qsTr("Current frame rate limit: %1 FPS").arg(fpsComboBox.fpsLimit) : "")
                     }
