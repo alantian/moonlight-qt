@@ -236,6 +236,7 @@ public:
     Q_PROPERTY(bool reverseScrollDirection MEMBER reverseScrollDirection NOTIFY reverseScrollDirectionChanged)
     Q_PROPERTY(bool swapFaceButtons MEMBER swapFaceButtons NOTIFY swapFaceButtonsChanged)
     Q_PROPERTY(bool keepAwake MEMBER keepAwake NOTIFY keepAwakeChanged)
+    Q_PROPERTY(bool uiGamepadNavigation MEMBER uiGamepadNavigation NOTIFY uiGamepadNavigationChanged)
     Q_PROPERTY(bool autoReconnect MEMBER autoReconnect NOTIFY autoReconnectChanged)
     Q_PROPERTY(CaptureSysKeysMode captureSysKeysMode MEMBER captureSysKeysMode NOTIFY captureSysKeysModeChanged)
     Q_PROPERTY(bool steamControllerDriver MEMBER steamControllerDriver NOTIFY steamControllerChanged)
@@ -324,6 +325,7 @@ public:
     bool reverseScrollDirection;
     bool swapFaceButtons;
     bool keepAwake;
+    bool uiGamepadNavigation;
     bool autoReconnect;
     int packetSize;
     int pyroWavePaceMbps;
@@ -412,6 +414,7 @@ signals:
     void captureSysKeysModeChanged();
     void steamControllerChanged();
     void keepAwakeChanged();
+    void uiGamepadNavigationChanged();
     void autoReconnectChanged();
     void languageChanged();
     void rendererSelectionChanged();

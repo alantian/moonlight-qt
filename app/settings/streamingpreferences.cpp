@@ -90,6 +90,7 @@
 #define SER_STEAMCONTROLLERHAPTICPULSESCALE "steamcontrollerhapticpulsescale"
 #define SER_STEAMCONTROLLERHAPTICMASTERGAIN "steamcontrollerhapticmastergain"
 #define SER_KEEPAWAKE "keepawake"
+#define SER_UIGAMEPADNAV "uigamepadnav"
 #define SER_AUTORECONNECT "autoreconnect"
 #define SER_LANGUAGE "language"
 #define SER_RENDERER "renderer"
@@ -291,6 +292,7 @@ void StreamingPreferences::reload()
     reverseScrollDirection = settings.value(SER_REVERSESCROLL, false).toBool();
     swapFaceButtons = settings.value(SER_SWAPFACEBUTTONS, false).toBool();
     keepAwake = settings.value(SER_KEEPAWAKE, true).toBool();
+    uiGamepadNavigation = settings.value(SER_UIGAMEPADNAV, true).toBool();
     autoReconnect = settings.value(SER_AUTORECONNECT, true).toBool();
     enableHdr = settings.value(SER_HDR, false).toBool();
     requestHostVrr = settings.value(SER_REQUESTHOSTVRR, false).toBool();
@@ -568,6 +570,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_SWAPFACEBUTTONS, swapFaceButtons);
     settings.setValue(SER_CAPTURESYSKEYS, captureSysKeysMode);
     settings.setValue(SER_KEEPAWAKE, keepAwake);
+    settings.setValue(SER_UIGAMEPADNAV, uiGamepadNavigation);
     settings.setValue(SER_AUTORECONNECT, autoReconnect);
     settings.setValue(SER_STEAMCONTROLLERDRIVER, steamControllerDriver);
     settings.setValue(SER_STEAMCONTROLLERMOTION, steamControllerMotion);
