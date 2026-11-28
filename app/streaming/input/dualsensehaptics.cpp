@@ -280,6 +280,8 @@ struct Playback final : Backend {
         auto speakerLastNonzero = Clock::time_point{};
         auto speakerFirstNonzero = Clock::time_point{};
         bool speakerPrimed = false;
+        unsigned speakerSetupFailures = 0;
+        auto speakerSetupRetryAt = Clock::time_point{};
 #endif
         auto deadline = Clock::now();
         std::unique_lock<std::mutex> lock(mutex);
@@ -331,10 +333,15 @@ struct Playback final : Backend {
                 if (speakerFifo.size() > DualSenseBtAudio::inputFrames * 2 * 4)
                     speakerFifo.erase(speakerFifo.begin(), speakerFifo.end() - DualSenseBtAudio::inputFrames * 2);
             }
-            if (speaker && !speakerConfigured && speakerLastNonzero != Clock::time_point{}) {
+            if (speaker && !speakerConfigured && !speakerRejected &&
+                speakerLastNonzero != Clock::time_point{} &&
+                now - speakerLastNonzero <= std::chrono::milliseconds(80) &&
+                now >= speakerSetupRetryAt) {
                 // First audible speaker PCM: send the deferred silent setup
                 // report. Some HID stacks allow haptic reports but reject the
                 // larger audio report; fall back to haptics-only output then.
+                // Unlike the old connect-time probe this write competes with
+                // live haptics traffic, so retry transient failures first.
                 lock.unlock();
                 const std::array<int16_t, DualSenseBtAudio::inputFrames * 2> silence{};
                 std::array<uint8_t, DualSenseBtAudio::reportBytes> report{};
@@ -347,13 +354,18 @@ struct Playback final : Backend {
                     speakerConfigured = true;
                     SDL_LogInfo(SDL_LOG_CATEGORY_INPUT, "DualSense Bluetooth speaker audio session started");
                 } else {
-                    speakerRejected = true;
-                    speakerQueue.clear();
                     speakerFifo.clear();
                     speakerLastNonzero = {};
                     speakerFirstNonzero = {};
                     speakerPrimed = false;
-                    SDL_LogWarn(SDL_LOG_CATEGORY_INPUT, "DualSense rejected the Bluetooth speaker report; speaker audio disabled");
+                    if (++speakerSetupFailures >= 3) {
+                        speakerRejected = true;
+                        speakerQueue.clear();
+                        SDL_LogWarn(SDL_LOG_CATEGORY_INPUT, "DualSense rejected the Bluetooth speaker report; speaker audio disabled");
+                    } else {
+                        speakerSetupRetryAt = Clock::now() + std::chrono::seconds(1);
+                        SDL_LogWarn(SDL_LOG_CATEGORY_INPUT, "DualSense Bluetooth speaker setup report failed; retrying on later speaker PCM");
+                    }
                 }
             }
 #endif
