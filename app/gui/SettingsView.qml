@@ -1006,6 +1006,22 @@ Flickable {
                     ToolTip.text: qsTr("This will close the app or game you are streaming when you end your stream. You will lose any unsaved progress!")
                 }
 
+                CheckBox {
+                    id: requestHostVrrCheck
+                    width: parent.width
+                    text: qsTr("Request VRR from host")
+                    font.pointSize: 12
+                    checked: StreamingPreferences.requestHostVrr
+                    onCheckedChanged: {
+                        StreamingPreferences.requestHostVrr = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Asks hosts that support it (Vibeshine) to capture with variable refresh rate timing, which lowers latency when this display uses VRR (G-SYNC/FreeSync). Mainly affects host virtual displays. Ignored by other hosts.")
+                }
+
                 Label {
                     width: parent.width
                     id: clientNameTitle
