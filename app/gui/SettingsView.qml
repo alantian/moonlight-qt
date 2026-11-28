@@ -2995,7 +2995,7 @@ Flickable {
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Upscales the stream to the window size on the GPU when it is smaller than the display.") + "\n\n" +
                                   qsTr("Windows (D3D11): uses NVIDIA RTX Video Super Resolution or Intel Video Super Resolution for SDR streams. Enable RTX Video enhancement in the NVIDIA driver settings. Other GPUs, HDR and PyroWave streams are unaffected.") + "\n\n" +
-                                  qsTr("Linux (Vulkan renderer): uses a higher-quality EWA Lanczos upscaler.") + "\n\n" +
+                                  qsTr("Linux (Vulkan renderer): uses a higher-quality EWA Lanczos upscaler for SDR streams. HDR and PyroWave streams are unaffected.") + "\n\n" +
                                   qsTr("Uses more GPU power. Takes effect at the start of the next stream.")
                 }
 

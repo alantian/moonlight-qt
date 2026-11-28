@@ -784,10 +784,17 @@ bool PlVkRenderer::initialize(PDECODER_PARAMETERS params)
 {
     m_Window = params->window;
     m_MaxVideoFps = params->frameRate;
-    m_HighQualityUpscaling = params->enableVideoSuperResolution;
+    // Like the D3D11 path, VSR is limited to SDR non-PyroWave streams: HDR
+    // and the latency-critical PyroWave path keep the fast bilinear upscaler.
+    m_HighQualityUpscaling = params->enableVideoSuperResolution &&
+            !(params->videoFormat & (VIDEO_FORMAT_MASK_10BIT | VIDEO_FORMAT_MASK_PYROWAVE));
     if (m_HighQualityUpscaling) {
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                     "Video Super Resolution: using libplacebo EWA Lanczos (sharp) upscaling");
+    }
+    else if (params->enableVideoSuperResolution) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Video Super Resolution: not used for HDR or PyroWave streams");
     }
 
     unsigned int instanceExtensionCount = 0;
