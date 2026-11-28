@@ -834,6 +834,7 @@ int main(int argc, char *argv[])
     // launch argument) into the equivalent CLI invocation. If no deeplink is
     // present, this returns the original arguments unchanged.
     const QStringList cmdArgs = DeepLinkParser::rewriteArguments(launchArgs);
+    const bool fromDeepLink = (cmdArgs != launchArgs);
 
 #ifdef Q_OS_DARWIN
     // macOS defaults "Keyboard navigation" to text fields and lists only, which
@@ -1087,6 +1088,17 @@ int main(int argc, char *argv[])
             QString appName = streamParser.getAppName();
             auto launcher   = new CliStartStream::Launcher(host, appName, preferences, &app);
             engine.rootContext()->setContextProperty("launcher", launcher);
+
+            // Any web page can open a moonlight:// link, so a stream started
+            // from one must be confirmed by the user first. The values are
+            // HTML-escaped because the dialog label auto-detects rich text.
+            QString deepLinkConfirmText;
+            if (fromDeepLink) {
+                deepLinkConfirmText =
+                    QCoreApplication::translate("main", "A link wants to start streaming \"%1\" from host \"%2\". Start streaming?")
+                        .arg(appName.toHtmlEscaped(), host.toHtmlEscaped());
+            }
+            engine.rootContext()->setContextProperty("deepLinkConfirmText", deepLinkConfirmText);
             break;
         }
     case GlobalCommandLineParser::QuitRequested:

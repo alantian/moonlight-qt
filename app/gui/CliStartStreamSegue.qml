@@ -42,8 +42,24 @@ Item {
             launcher.sessionCreated.connect(onSessionCreated)
             launcher.failed.connect(onLaunchFailed)
             launcher.appQuitRequired.connect(onAppQuitRequired)
-            launcher.execute(ComputerManager)
+
+            // Streams requested by a moonlight:// link need explicit consent
+            if (deepLinkConfirmText) {
+                deepLinkConfirmDialog.open()
+            }
+            else {
+                launcher.execute(ComputerManager)
+            }
         }
+    }
+
+    NavigableMessageDialog {
+        id: deepLinkConfirmDialog
+        text: deepLinkConfirmText
+        standardButtons: Dialog.Yes | Dialog.No
+
+        onAccepted: launcher.execute(ComputerManager)
+        onRejected: Qt.quit()
     }
 
     Row {
