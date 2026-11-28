@@ -1,4 +1,5 @@
 #include "streamingpreferences.h"
+#include "streaming/video/pyrowave/pyrowavebitrate.h"
 #include "utils.h"
 
 #include <QSettings>
@@ -43,6 +44,7 @@
 #define SER_DUALSENSEHAPTICS "dualsensehaptics"
 #define SER_DEFAULTVER "defaultver"
 #define SER_PACKETSIZE "packetsize"
+#define SER_PYROWAVEPACE "pyrowavepacembps"
 #define SER_DETECTNETBLOCKING "detectnetblocking"
 #define SER_SHOWPERFOVERLAY "showperfoverlay"
 #define SER_SWAPMOUSEBUTTONS "swapmousebuttons"
@@ -151,6 +153,7 @@ void StreamingPreferences::reload()
     detectNetworkBlocking = settings.value(SER_DETECTNETBLOCKING, true).toBool();
     showPerformanceOverlay = settings.value(SER_SHOWPERFOVERLAY, false).toBool();
     packetSize = settings.value(SER_PACKETSIZE, 0).toInt();
+    pyroWavePaceMbps = settings.value(SER_PYROWAVEPACE, 0).toInt();
     swapMouseButtons = settings.value(SER_SWAPMOUSEBUTTONS, false).toBool();
     muteOnFocusLoss = settings.value(SER_MUTEONFOCUSLOSS, false).toBool();
     backgroundGamepad = settings.value(SER_BACKGROUNDGAMEPAD, false).toBool();
@@ -170,6 +173,9 @@ void StreamingPreferences::reload()
                                                   static_cast<int>(AudioConfig::AC_STEREO)).toInt());
     videoCodecConfig = static_cast<VideoCodecConfig>(settings.value(SER_VIDEOCFG,
                                                   static_cast<int>(VideoCodecConfig::VCC_AUTO)).toInt());
+    // Retired optional transports must not be restored by old settings.
+    settings.remove("pyrowavecompression");
+    settings.remove("pyrowavehybrid");
     videoDecoderSelection = static_cast<VideoDecoderSelection>(settings.value(SER_VIDEODEC,
                                                   static_cast<int>(VideoDecoderSelection::VDS_AUTO)).toInt());
     rendererSelection = static_cast<RendererSelection>(settings.value(SER_RENDERER,
@@ -355,6 +361,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_RICHPRESENCE, richPresence);
     settings.setValue(SER_GAMEPADMOUSE, gamepadMouse);
     settings.setValue(SER_PACKETSIZE, packetSize);
+    settings.setValue(SER_PYROWAVEPACE, pyroWavePaceMbps);
     settings.setValue(SER_DETECTNETBLOCKING, detectNetworkBlocking);
     settings.setValue(SER_SHOWPERFOVERLAY, showPerformanceOverlay);
     settings.setValue(SER_AUDIOCFG, static_cast<int>(audioConfig));
@@ -365,6 +372,8 @@ void StreamingPreferences::save()
     settings.setValue(SER_VIRTUALDISPLAYSCALE, virtualDisplayScale);
     settings.setValue(SER_YUV444, enableYUV444);
     settings.setValue(SER_VIDEOCFG, static_cast<int>(videoCodecConfig));
+    settings.remove("pyrowavecompression");
+    settings.remove("pyrowavehybrid");
     settings.setValue(SER_VIDEODEC, static_cast<int>(videoDecoderSelection));
     settings.setValue(SER_RENDERER, static_cast<int>(rendererSelection));
     settings.setValue(SER_WINDOWMODE, static_cast<int>(windowMode));
@@ -450,4 +459,10 @@ QString StreamingPreferences::getEffectiveClientName() const
 {
     QString name = clientName.trimmed();
     return name.isEmpty() ? getDefaultClientName() : name.left(64);
+}
+
+int StreamingPreferences::getDefaultPyroWaveBitrate(int width, int height, int fps, bool yuv444, bool hdr)
+{
+    // Match the author recommendation shown by calibration without running it.
+    return pyroWaveRecommendedKbps(width, height, fps, yuv444, hdr);
 }

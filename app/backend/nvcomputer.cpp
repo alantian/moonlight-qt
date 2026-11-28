@@ -23,6 +23,7 @@
 #define SER_SRVCERT "srvcert"
 #define SER_CUSTOMNAME "customname"
 #define SER_NVIDIASOFTWARE "nvidiasw"
+#define SER_PYROWAVE "pyrowave"
 
 NvComputer::NvComputer(QSettings& settings)
 {
@@ -40,6 +41,9 @@ NvComputer::NvComputer(QSettings& settings)
                                     settings.value(SER_MANUALPORT, QVariant(DEFAULT_HTTP_PORT)).toUInt());
     this->serverCert = QSslCertificate(settings.value(SER_SRVCERT).toByteArray());
     this->isNvidiaServerSoftware = settings.value(SER_NVIDIASOFTWARE).toBool();
+    // Remembered so Settings can offer PyroWave before the host is polled again.
+    // Launching always re-checks the live serverinfo and the RTSP handshake.
+    this->pyrowaveAdvertisedCached = settings.value(SER_PYROWAVE).toBool();
 
     int appCount = settings.beginReadArray(SER_APPLIST);
     this->appList.reserve(appCount);
@@ -96,6 +100,7 @@ void NvComputer::serialize(QSettings& settings, bool serializeApps) const
     settings.setValue(SER_MANUALPORT, manualAddress.port());
     settings.setValue(SER_SRVCERT, serverCert.toPem());
     settings.setValue(SER_NVIDIASOFTWARE, isNvidiaServerSoftware);
+    settings.setValue(SER_PYROWAVE, isPyroWaveKnownAdvertised());
 
     // Avoid deleting an existing applist if we couldn't get one
     if (!appList.isEmpty() && serializeApps) {
@@ -157,6 +162,20 @@ NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
     else {
         // Assume H.264 is always supported
         this->serverCodecModeSupport = SCM_H264;
+    }
+
+    bool validLink = false;
+    const auto hostLink = NvHTTP::getXmlString(serverInfo, "PyroWaveHostLinkMbps").toUInt(&validLink);
+    this->pyrowaveHostLinkMbps = validLink && hostLink <= 400000 ? hostLink : 0;
+    bool validCompressionVersion = false;
+    const auto compressionVersion = NvHTTP::getXmlString(serverInfo, "PyroWaveCompressionVersion").toUInt(&validCompressionVersion);
+    this->pyrowaveCompressionVersion = validCompressionVersion ? compressionVersion : 0;
+    for (const char* key : {"PyroWaveWireBudgetVersion", "PyroWaveHostLinkMbps",
+                            "PyroWaveUdpProbeVersion", "PyroWaveBandwidthProbeBytes"}) {
+        if (!NvHTTP::getXmlString(serverInfo, key).isEmpty()) {
+            this->pyrowaveServerInfo = true;
+            break;
+        }
     }
 
     QString maxLumaPixelsHEVC = NvHTTP::getXmlString(serverInfo, "MaxLumaPixelsHEVC");
@@ -588,6 +607,9 @@ bool NvComputer::update(const NvComputer& that)
     ASSIGN_IF_CHANGED(frameLimiterEnabled);
     ASSIGN_IF_CHANGED(virtualDisplayFrameLimiterEnabled);
     ASSIGN_IF_CHANGED(frameLimiterFpsLimitMilliHz);
+    ASSIGN_IF_CHANGED(pyrowaveHostLinkMbps);
+    ASSIGN_IF_CHANGED(pyrowaveCompressionVersion);
+    ASSIGN_IF_CHANGED(pyrowaveServerInfo);
     ASSIGN_IF_CHANGED(currentGameId);
     ASSIGN_IF_CHANGED(activeAddress);
     ASSIGN_IF_CHANGED(state);
@@ -606,6 +628,11 @@ bool NvComputer::update(const NvComputer& that)
     if (!that.appList.isEmpty()) {
         // updateAppList() handles merging client-side attributes
         updateAppList(that.appList);
+    }
+
+    if (state == CS_ONLINE && pyrowaveAdvertisedCached != isPyroWaveAdvertised()) {
+        pyrowaveAdvertisedCached = isPyroWaveAdvertised();
+        changed = true;
     }
 
     return changed;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <memory>
 #include <QQueue>
 #include <set>
 
@@ -8,10 +9,13 @@
 #include "decoder.h"
 #include "ffmpeg-renderers/renderer.h"
 #include "ffmpeg-renderers/pacer/pacer.h"
+#include "pyrowave/pyrowaveframing.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
 }
+
+class PyroWaveDecoder;
 
 class FFmpegVideoDecoder : public IVideoDecoder {
 public:
@@ -49,6 +53,13 @@ private:
                                 PDECODER_PARAMETERS params,
                                 TestMode testMode,
                                 bool useAlternateFrontend);
+
+    bool initializeAVCodecContext(const AVCodec* decoder,
+                                  enum AVPixelFormat requiredFormat,
+                                  PDECODER_PARAMETERS params,
+                                  TestMode testMode);
+
+    bool finishRenderInitialization(PDECODER_PARAMETERS params);
 
     void stringifyVideoStats(VIDEO_STATS& stats, char* output, int length);
 
@@ -94,6 +105,12 @@ private:
 
     void reset();
 
+    // PyroWave frames skip FFmpeg: a Vulkan decoder writes into surfaces owned
+    // by the renderer, and these two calls stand in for avcodec send/receive.
+    bool initializePyroWave(PDECODER_PARAMETERS params);
+    int sendPyroWaveFrame(int length, uint32_t rtpTimestamp);
+    int receiveFrame(AVFrame* frame);
+
     void writeBuffer(PLENTRY entry, int& offset);
 
     static
@@ -135,6 +152,27 @@ private:
 
     // Data buffers in the queued DU are not valid
     QQueue<DECODE_UNIT> m_FrameInfoQueue;
+
+#ifdef HAVE_PYROWAVE
+    std::unique_ptr<PyroWaveDecoder> m_PyroWave;
+#endif
+    bool m_PyroWaveActive = false;
+    QQueue<AVFrame*> m_PyroWaveOutput;
+    // The current frame's RTP packets, and which were lost
+    std::vector<PyroWaveFraming::Segment> m_PyroWavePackets;
+    // Leading packets of the current frame that hold its coarsest wavelet level
+    size_t m_PyroWaveCriticalPackets = 0;
+    uint32_t m_PyroWaveRejectedFrames = 0;
+    uint32_t m_PyroWavePartialFrames = 0;
+    uint64_t m_PyroWaveLastErrorLogUs = 0;
+    uint32_t m_PyroWaveStaleSkips = 0;
+    // The current run of skipped frames, logged once a frame is decoded again
+    uint32_t m_PyroWaveSkipRun = 0;
+    // Smoothed RTP interval of consecutive frames, the source's actual cadence.
+    uint64_t m_PyroWaveSourcePeriodUs = 0;
+    uint32_t m_PyroWaveLastRtp = 0;
+    int m_PyroWaveLastFrameNumber = -1;
+    uint64_t m_PyroWaveSkipRunWaitUs = 0;
 
     static const uint8_t k_H264TestFrame[];
     static const uint8_t k_HEVCMainTestFrame[];

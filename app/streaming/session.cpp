@@ -3,6 +3,7 @@
 #include "settings/streamingpreferences.h"
 #include "streaming/streamutils.h"
 #include "backend/richpresencemanager.h"
+#include "backend/networkbuffers.h"
 
 #include <Limelight.h>
 #include "SDL_compat.h"
@@ -83,6 +84,17 @@ void Session::clStageStarting(int stage)
 
 void Session::clStageFailed(int stage, int errorCode)
 {
+    // The launch format is locked to PyroWave alone (see initialize()), so a host
+    // whose DESCRIBE lacks the PyroWave markers fails the handshake instead of
+    // negotiating a stock codec at a PyroWave-sized bitrate.
+    if (stage == STAGE_RTSP_HANDSHAKE &&
+            (s_ActiveSession->m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) &&
+            !LiIsHostPyroWaveCapable()) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "RTSP handshake failed while requesting PyroWave only, and the host did not "
+                    "confirm PyroWave (DESCRIBE markers). If it persists, choose another video codec for this host.");
+    }
+
     // Perform the port test now, while we're on the async connection thread and not blocking the UI.
     unsigned int portFlags = LiGetPortFlagsFromStage(stage);
     s_ActiveSession->m_PortTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
@@ -356,6 +368,31 @@ int Session::drSetup(int videoFormat, int width, int height, int frameRate, void
 
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Video stream is %dx%dx%d (format 0x%x)",
                 width, height, frameRate, videoFormat);
+
+    // The RTSP handshake is done, so moonlight-common-c now knows whether the
+    // host really offered PyroWave (SCM bit plus DESCRIBE markers).
+    if (videoFormat & VIDEO_FORMAT_MASK_PYROWAVE) {
+        // The PyroWave bitstream has no version field; the host advertises the
+        // codec commit it encodes with and both ends must match.
+        const char* hostBitstream = LiGetHostPyroWaveBitstreamId();
+        if (hostBitstream == nullptr || hostBitstream[0] == 0) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                        "PyroWave host did not advertise its bitstream; this client decodes %s",
+                        PYROWAVE_BITSTREAM_ID);
+        }
+        else if (SDL_strcmp(hostBitstream, PYROWAVE_BITSTREAM_ID) != 0) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                        "PyroWave bitstream mismatch: host %s, client %s. Frames may not decode.",
+                        hostBitstream, PYROWAVE_BITSTREAM_ID);
+        }
+    }
+    else if (s_ActiveSession->m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "PyroWave was requested but %s; using format 0x%x instead",
+                    LiIsHostPyroWaveCapable() ? "the host chose another codec for this launch" :
+                                                "the host did not offer it during the RTSP handshake",
+                    videoFormat);
+    }
 
     return 0;
 }
@@ -868,6 +905,17 @@ bool Session::initialize(QQuickWindow* qtWindow)
         // straight to H.264 if the user asked for AV1 and the host doesn't support it.
         m_SupportedVideoFormats.removeByMask(~(VIDEO_FORMAT_MASK_AV1 | VIDEO_FORMAT_MASK_H265));
         break;
+    case StreamingPreferences::VCC_FORCE_PYROWAVE:
+        // PyroWave is only ever used on request, since it needs a wired link with
+        // hundreds of Mbps to spare. Retain a conventional HDR path when
+        // available, plus H.264 for SDR. Apply the user's HDR and chroma below.
+        m_SupportedVideoFormats.removeByMask(~(VIDEO_FORMAT_MASK_H264 |
+            ((VIDEO_FORMAT_MASK_H265 | VIDEO_FORMAT_MASK_AV1) & VIDEO_FORMAT_MASK_10BIT)));
+        m_SupportedVideoFormats.prepend(VIDEO_FORMAT_PYROWAVE);
+        m_SupportedVideoFormats.prepend(VIDEO_FORMAT_PYROWAVE_444);
+        m_SupportedVideoFormats.prepend(VIDEO_FORMAT_PYROWAVE_HDR10);
+        m_SupportedVideoFormats.prepend(VIDEO_FORMAT_PYROWAVE_HDR10_444);
+        break;
     }
 
     // NB: Since deprioritization puts codecs in reverse order (at the bottom of the list),
@@ -989,6 +1037,42 @@ bool Session::validateLaunch(SDL_Window* testWindow)
         emitLaunchWarning(tr("Your settings selection to force software decoding may cause poor streaming performance."));
     }
 
+    if (m_SupportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) {
+        // SCM_PYROWAVE alone is SCM_MPEG2 on upstream Sunshine; require an
+        // unambiguous PyroWave advertisement. moonlight-common-c additionally
+        // requires the PyroWave DESCRIBE markers before negotiating it.
+        if (!m_Computer->isPyroWaveAdvertised()) {
+            emitLaunchWarning(tr("Your host PC doesn't support PyroWave. Using a standard video codec instead."));
+            m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_PYROWAVE);
+        }
+        else if (getDecoderAvailability(testWindow,
+                                        StreamingPreferences::VDS_FORCE_HARDWARE,
+                                        m_SupportedVideoFormats.front(),
+                                        m_StreamConfig.width,
+                                        m_StreamConfig.height,
+                                        m_StreamConfig.fps) == DecoderAvailability::None) {
+            emitLaunchWarning(tr("This PC's GPU driver can't decode PyroWave. Using a standard video codec instead."));
+            m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_PYROWAVE);
+        }
+        else {
+            const int hostLinkMbps = int(m_Computer->pyrowaveHostLinkMbps);
+            if (hostLinkMbps > 0 && m_StreamConfig.bitrate > hostLinkMbps * 1000) {
+                emitLaunchWarning(tr("PyroWave is set to %1 Mbps, but the host's %2 Mbps wired link carries at most %3 Mbps including FEC and headers. Lower the bitrate or run calibration.")
+                                  .arg(m_StreamConfig.bitrate / 1000).arg(hostLinkMbps).arg(hostLinkMbps));
+            }
+            const int clientLinkMbps = NetworkBuffers::routedWiredLinkMbps(
+                QHostAddress(m_Computer->activeAddress.address()));
+            if (clientLinkMbps > 0 && m_StreamConfig.bitrate > clientLinkMbps * 1000) {
+                emitLaunchWarning(tr("PyroWave is set to %1 Mbps, but this PC's %2 Mbps wired link carries at most %3 Mbps including FEC and headers. Lower the bitrate or run calibration.")
+                                  .arg(m_StreamConfig.bitrate / 1000).arg(clientLinkMbps).arg(clientLinkMbps));
+            }
+            const QString bufferWarning = NetworkBuffers::launchWarning();
+            if (!bufferWarning.isEmpty()) {
+                emitLaunchWarning(bufferWarning);
+            }
+        }
+    }
+
     if (m_SupportedVideoFormats & VIDEO_FORMAT_MASK_AV1) {
         if (m_SupportedVideoFormats.maskByServerCodecModes(m_Computer->serverCodecModeSupport & SCM_MASK_AV1) == 0) {
             if (m_Preferences->videoCodecConfig == StreamingPreferences::VCC_FORCE_AV1) {
@@ -1086,7 +1170,7 @@ bool Session::validateLaunch(SDL_Window* testWindow)
             emitLaunchWarning(tr("This PC's GPU doesn't support 10-bit HEVC or AV1 decoding for HDR streaming."));
         }
         // Check that the server GPU supports HDR
-        else if (m_SupportedVideoFormats.maskByServerCodecModes(m_Computer->serverCodecModeSupport & SCM_MASK_10BIT) == 0) {
+        else if (m_SupportedVideoFormats.maskByServerCodecModes(m_Computer->serverCodecModeSupport & (SCM_MASK_10BIT | pyroWaveScmMask(SCM_PYROWAVE_HDR10 | SCM_PYROWAVE_HDR10_444))) == 0) {
             emitLaunchWarning(tr("Your host PC doesn't support HDR streaming."));
             m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_10BIT);
         }
@@ -1141,7 +1225,7 @@ bool Session::validateLaunch(SDL_Window* testWindow)
     }
 
     if (m_Preferences->enableYUV444) {
-        if (!(m_Computer->serverCodecModeSupport & SCM_MASK_YUV444)) {
+        if (!(m_Computer->serverCodecModeSupport & (SCM_MASK_YUV444 | pyroWaveScmMask(SCM_PYROWAVE_444 | SCM_PYROWAVE_HDR10_444)))) {
             emitLaunchWarning(tr("Your host PC doesn't support YUV 4:4:4 streaming."));
             m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_YUV444);
         }
@@ -1768,6 +1852,35 @@ bool Session::startConnectionAsync()
                                                                          m_StreamConfig.height,
                                                                          m_StreamConfig.fps,
                                                                          false);
+    }
+
+    // The bitrate setting is sized for PyroWave whenever PyroWave is the selected
+    // codec: its slider spans up to several Gbps and calibration writes link-sized
+    // values. Once capability checks have ruled PyroWave out for this launch, a
+    // conventional codec would be asked to fill that budget, so always fall back
+    // to the stock default here (custom or calibrated PyroWave values included).
+    if (m_Preferences->videoCodecConfig == StreamingPreferences::VCC_FORCE_PYROWAVE &&
+        !(m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE)) {
+        const int stockBitrate =
+            StreamingPreferences::getDefaultBitrate(m_StreamConfig.width,
+                                                    m_StreamConfig.height,
+                                                    m_StreamConfig.fps,
+                                                    (m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_YUV444) != 0);
+        if (m_StreamConfig.bitrate != stockBitrate) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "PyroWave is unavailable for this launch; using the standard default bitrate %d Kbps instead of %d Kbps",
+                        stockBitrate, m_StreamConfig.bitrate);
+            m_StreamConfig.bitrate = stockBitrate;
+        }
+    }
+
+    if (m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) {
+        m_StreamConfig.pyrowaveLinkMbps = NetworkBuffers::routedWiredLinkMbps(
+            QHostAddress(m_Computer->activeAddress.address()));
+        // Calibration's loss-free frame pace. Hosts without support ignore it.
+        m_StreamConfig.pyrowavePaceMbps = (std::max)(0, m_Preferences->pyroWavePaceMbps);
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "PyroWave pacing hints: link %d Mbps, calibrated pace %d Mbps",
+                    m_StreamConfig.pyrowaveLinkMbps, m_StreamConfig.pyrowavePaceMbps);
     }
 
     // common-c derives ML_FF_HAPTICS_PCM / ML_FF_CONTROLLER_SPEAKER_PCM from

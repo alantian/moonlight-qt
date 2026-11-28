@@ -50,7 +50,7 @@ win32 {
     }
 
     INCLUDEPATH += $$PWD/../libs/windows/include
-    LIBS += cfgmgr32.lib ws2_32.lib winmm.lib dxva2.lib ole32.lib gdi32.lib user32.lib d3d9.lib dwmapi.lib dbghelp.lib hid.lib
+    LIBS += cfgmgr32.lib ws2_32.lib iphlpapi.lib shell32.lib advapi32.lib winmm.lib dxva2.lib ole32.lib gdi32.lib user32.lib d3d9.lib dwmapi.lib dbghelp.lib hid.lib
 }
 macx:!disable-prebuilts {
     !exists($$PWD/../libs/mac) {
@@ -178,6 +178,7 @@ SOURCES += \
     backend/identitymanager.cpp \
     backend/nvcomputer.cpp \
     backend/nvhttp.cpp \
+    backend/pyrowaveudpprobe.cpp \
     backend/nvpairingmanager.cpp \
     backend/computermanager.cpp \
     backend/boxartmanager.cpp \
@@ -210,7 +211,9 @@ SOURCES += \
     settings/mappingmanager.cpp \
     gui/sdlgamepadkeynavigation.cpp \
     streaming/video/overlaymanager.cpp \
+    streaming/video/pyrowave/pyrowavecalibrator.cpp \
     backend/systemproperties.cpp \
+    backend/networkbuffers.cpp \
     wm.cpp
 
 HEADERS += \
@@ -231,6 +234,7 @@ HEADERS += \
     backend/nvhttp.h \
     backend/poweractions.h \
     backend/launchwarning.h \
+    backend/pyrowaveudpprobe.h \
     backend/nvpairingmanager.h \
     backend/computermanager.h \
     backend/boxartmanager.h \
@@ -244,9 +248,15 @@ HEADERS += \
     streaming/input/input.h \
     streaming/session.h \
     streaming/hostruntimecontrol.h \
+    streaming/video/pyrowave/pyrowavecalibrator.h \
+    streaming/video/pyrowave/pyrowavecalibrationpolicy.h \
+    streaming/video/pyrowave/pyrowavebandwidth.h \
+    streaming/video/pyrowave/pyrowavelinkpolicy.h \
+    streaming/video/pyrowave/pyrowavebitrate.h \
     streaming/audio/renderers/renderer.h \
     streaming/audio/renderers/sdl.h \
     gui/computermodel.h \
+    gui/onlinecomputerentries.h \
     gui/appmodel.h \
     streaming/video/decoder.h \
     streaming/bandwidth.h \
@@ -256,7 +266,8 @@ HEADERS += \
     settings/mappingmanager.h \
     gui/sdlgamepadkeynavigation.h \
     streaming/video/overlaymanager.h \
-    backend/systemproperties.h
+    backend/systemproperties.h \
+    backend/networkbuffers.h
 
 # Platform-specific renderers and decoders
 ffmpeg {
@@ -412,11 +423,14 @@ win32:!winrt {
     SOURCES += \
         streaming/video/ffmpeg-renderers/dxva2.cpp \
         streaming/video/ffmpeg-renderers/d3d11va.cpp \
+        streaming/video/ffmpeg-renderers/d3d11pyrowave.cpp \
         streaming/video/ffmpeg-renderers/pacer/dxvsyncsource.cpp
 
     HEADERS += \
         streaming/video/ffmpeg-renderers/dxva2.h \
         streaming/video/ffmpeg-renderers/d3d11va.h \
+        streaming/video/ffmpeg-renderers/d3d11pyrowave.h \
+        streaming/video/pyrowave/pyrowavesurfaces.h \
         streaming/video/ffmpeg-renderers/pacer/dxvsyncsource.h
 }
 macx {
@@ -462,6 +476,49 @@ wayland {
     DEFINES += HAS_WAYLAND
     SOURCES += streaming/video/ffmpeg-renderers/pacer/waylandvsyncsource.cpp
     HEADERS += streaming/video/ffmpeg-renderers/pacer/waylandvsyncsource.h
+}
+
+# PyroWave decoding runs on Vulkan. Windows shares D3D11 surfaces; Linux
+# presents the decoded planes through libplacebo. Nonary's macOS path (MoltenVK
+# images exported to Metal, sources listed below) presents through its Metal
+# VRR presenter, which is not ported, so macOS builds leave PyroWave off.
+win32:!winrt:contains(QT_ARCH, x86_64):!disable-pyrowave {
+    message(PyroWave decoder enabled)
+    CONFIG += pyrowave
+}
+linux:contains(QT_ARCH, x86_64):!disable-pyrowave:contains(CONFIG, libplacebo) {
+    message(PyroWave decoder enabled)
+    CONFIG += pyrowave
+}
+pyrowave {
+    include($$PWD/../pyrowave/compression/compression.pri)
+    DEFINES += HAVE_PYROWAVE
+
+    SOURCES += \
+        streaming/video/pyrowave/pyrowavedecoder.cpp \
+        streaming/video/pyrowave/pyrowaveframing.cpp
+    HEADERS += \
+        streaming/video/pyrowave/pyrowavedecoder.h \
+        streaming/video/pyrowave/pyrowaveframing.h \
+        streaming/video/pyrowave/pyrowavesurfaces.h
+    linux {
+        SOURCES += streaming/video/pyrowave/pyrowaveplacebo.cpp
+        HEADERS += streaming/video/pyrowave/pyrowaveplacebo.h
+    }
+    macx {
+        SOURCES += streaming/video/pyrowave/pyrowavemetal.mm \
+                   streaming/video/pyrowave/pyrowavemetalcalibrator.mm
+        HEADERS += streaming/video/pyrowave/pyrowavemetal.h \
+                   streaming/video/pyrowave/pyrowavemetalcalibrator.h
+    }
+
+    # Only pyrowave.h is included from the vendored tree
+    INCLUDEPATH += $$PWD/../pyrowave/pyrowave
+
+    win32:CONFIG(release, debug|release): LIBS += -L$$OUT_PWD/../pyrowave/release/ -lpyrowave
+    else:win32:CONFIG(debug, debug|release): LIBS += -L$$OUT_PWD/../pyrowave/debug/ -lpyrowave
+    else:unix: LIBS += -L$$OUT_PWD/../pyrowave/ -lpyrowave
+    win32: LIBS += -luser32
 }
 
 RESOURCES += \

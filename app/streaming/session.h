@@ -74,6 +74,10 @@ public:
             {SCM_AV1_MAIN10, VIDEO_FORMAT_AV1_MAIN10},
             {SCM_AV1_HIGH8_444, VIDEO_FORMAT_AV1_HIGH8_444},
             {SCM_AV1_HIGH10_444, VIDEO_FORMAT_AV1_HIGH10_444},
+            {SCM_PYROWAVE, VIDEO_FORMAT_PYROWAVE},
+            {SCM_PYROWAVE_444, VIDEO_FORMAT_PYROWAVE_444},
+            {SCM_PYROWAVE_HDR10, VIDEO_FORMAT_PYROWAVE_HDR10},
+            {SCM_PYROWAVE_HDR10_444, VIDEO_FORMAT_PYROWAVE_HDR10_444},
         };
 
         for (QMap<int, int>::const_iterator it = mapping.cbegin(); it != mapping.cend(); ++it) {
@@ -123,6 +127,12 @@ public:
         return m_OverlayManager;
     }
 
+    int streamColorRange() const
+    {
+        return m_StreamConfig.colorRange;
+    }
+
+
     void flushWindowEvents();
 
     // Vibeshine in-stream host controls (null outside of the streaming loop)
@@ -157,6 +167,15 @@ private:
     bool startConnectionAsync();
 
     bool validateLaunch(SDL_Window* testWindow);
+
+    // Upstream's SCM_MASK_10BIT/SCM_MASK_YUV444 exclude PyroWave because its
+    // bits are ambiguous with upstream codecs. Include them only while PyroWave
+    // is still a candidate for a host that unambiguously advertises it.
+    int pyroWaveScmMask(int scmBits) const
+    {
+        return (m_Computer->isPyroWaveAdvertised() &&
+                (m_SupportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE)) ? scmBits : 0;
+    }
 
     void emitLaunchWarning(QString text);
 

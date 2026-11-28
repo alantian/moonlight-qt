@@ -12,6 +12,17 @@ win32:!winrt {
     app.depends += AntiHooking
 }
 
+# PyroWave codec library (see pyrowave/VENDOR.txt). Must match the condition
+# in app/app.pro. Linux uses libplacebo. macOS is not enabled (see app/app.pro).
+win32:!winrt:contains(QT_ARCH, x86_64):!disable-pyrowave {
+    SUBDIRS += pyrowave
+    app.depends += pyrowave
+}
+linux:contains(QT_ARCH, x86_64):!disable-pyrowave:!disable-libplacebo:packagesExist(libplacebo) {
+    SUBDIRS += pyrowave
+    app.depends += pyrowave
+}
+
 # Support debug and release builds from command line for CI
 CONFIG += debug_and_release
 

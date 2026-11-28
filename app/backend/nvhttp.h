@@ -4,6 +4,9 @@
 #include "nvapp.h"
 #include "nvaddress.h"
 #include "launchwarning.h"
+#include "streaming/video/pyrowave/pyrowavelinkpolicy.h"
+#include <atomic>
+#include <functional>
 
 #include <Limelight.h>
 
@@ -121,6 +124,16 @@ public:
     QString
     getServerInfo(NvLogLevel logLevel, bool fastFail = false);
 
+    // Downloads a fixed-size probe from the paired host over pinned HTTPS.
+    // Returns measured Mbps, or throws on an unsupported/failed request.
+    int probePyroWaveDownloadMbps();
+
+    // With burstFps set (PyroWaveUdpProbeBurstVersion 1), the host sends the
+    // same packets as video frames at that cadence, paced at paceKbps in the
+    // stream's 1 ms groups. Only loss is meaningful for those probes.
+    PyroWaveLink::Result probePyroWaveUdp(int kbps, int packetSize, const std::atomic<bool>& cancelled,
+                                        bool useHandshake = true, int burstFps = 0, int paceKbps = 0);
+
     static
     void
     verifyResponseStatus(QString xml);
@@ -218,7 +231,8 @@ private:
                    bool powerAction = false,
                    QNetworkAccessManager::Operation operation = QNetworkAccessManager::GetOperation,
                    QSslCertificate pairedServerCert = QSslCertificate(),
-                   int* httpStatus = nullptr);
+                   int* httpStatus = nullptr,
+                   const std::function<QString(QNetworkReply*)>& receiveHeaders = {});
 
     NvAddress m_Address;
     QNetworkAccessManager* m_Nam;

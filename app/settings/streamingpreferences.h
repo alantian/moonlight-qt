@@ -14,6 +14,11 @@ public:
     Q_INVOKABLE static int
     getDefaultBitrate(int width, int height, int fps, bool yuv444);
 
+    // PyroWave needs roughly an order of magnitude more bandwidth than the
+    // other codecs; see docs/pyrowave-protocol.md.
+    Q_INVOKABLE static int
+    getDefaultPyroWaveBitrate(int width, int height, int fps, bool yuv444, bool hdr);
+
     Q_INVOKABLE void save();
 
     void reload();
@@ -32,7 +37,8 @@ public:
         VCC_FORCE_H264,
         VCC_FORCE_HEVC,
         VCC_FORCE_HEVC_HDR_DEPRECATED, // Kept for backwards compatibility
-        VCC_FORCE_AV1
+        VCC_FORCE_AV1,
+        VCC_FORCE_PYROWAVE
     };
     Q_ENUM(VideoCodecConfig)
 
@@ -131,6 +137,8 @@ public:
     Q_PROPERTY(int height MEMBER height NOTIFY displayModeChanged)
     Q_PROPERTY(int fps MEMBER fps NOTIFY displayModeChanged)
     Q_PROPERTY(int bitrateKbps MEMBER bitrateKbps NOTIFY bitrateChanged)
+    // Calibrated PyroWave frame pace (0 = let the host choose); see PyroWaveLink::searchPace.
+    Q_PROPERTY(int pyroWavePaceMbps MEMBER pyroWavePaceMbps NOTIFY bitrateChanged)
     Q_PROPERTY(bool unlockBitrate MEMBER unlockBitrate NOTIFY unlockBitrateChanged)
     Q_PROPERTY(bool autoAdjustBitrate MEMBER autoAdjustBitrate NOTIFY autoAdjustBitrateChanged)
     Q_PROPERTY(bool enableVsync MEMBER enableVsync NOTIFY enableVsyncChanged)
@@ -212,6 +220,7 @@ public:
     bool swapFaceButtons;
     bool keepAwake;
     int packetSize;
+    int pyroWavePaceMbps;
     AudioConfig audioConfig;
     VideoCodecConfig videoCodecConfig;
     bool enableHdr;

@@ -53,6 +53,8 @@
 #include "backend/systemproperties.h"
 #include "streaming/session.h"
 #include "settings/streamingpreferences.h"
+#include "streaming/video/pyrowave/pyrowavecalibrator.h"
+#include "backend/networkbuffers.h"
 #include "gui/sdlgamepadkeynavigation.h"
 
 #if defined(Q_OS_WIN32)
@@ -433,6 +435,13 @@ int main(int argc, char *argv[])
             fprintf(stdout, "\n%s\n", name);
             if (fwrite(contents.constData(), 1, size_t(contents.size()), stdout) != size_t(contents.size())) return 1;
         }
+        return fflush(stdout) == 0 ? 0 : 1;
+    }
+    if (argc == 2 && strcmp(argv[1], "--lz4-license") == 0) {
+        QFile file(QStringLiteral(":/licenses/LZ4.txt"));
+        if (!file.open(QIODevice::ReadOnly)) return 1;
+        const auto contents = file.readAll();
+        if (fwrite(contents.constData(), 1, size_t(contents.size()), stdout) != size_t(contents.size())) return 1;
         return fflush(stdout) == 0 ? 0 : 1;
     }
 
@@ -980,6 +989,16 @@ int main(int argc, char *argv[])
                                                    [](QQmlEngine* qmlEngine, QJSEngine*) -> QObject* {
                                                        return StreamingPreferences::get(qmlEngine);
                                                    });
+    qmlRegisterSingletonType<PyroWaveCalibrator>("PyroWaveCalibrator", 1, 0,
+                                                  "PyroWaveCalibrator",
+                                                  [](QQmlEngine*, QJSEngine*) -> QObject* {
+                                                      return new PyroWaveCalibrator();
+                                                  });
+    qmlRegisterSingletonType<NetworkBuffers>("NetworkBuffers", 1, 0,
+                                             "NetworkBuffers",
+                                             [](QQmlEngine*, QJSEngine*) -> QObject* {
+                                                 return new NetworkBuffers();
+                                             });
 
     // Create the identity manager on the main thread
     IdentityManager::get();
