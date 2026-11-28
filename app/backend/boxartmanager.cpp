@@ -3,6 +3,8 @@
 
 #include <QImageReader>
 #include <QImageWriter>
+#include <QCryptographicHash>
+#include <QFileInfo>
 
 BoxArtManager::BoxArtManager(QObject *parent) :
     QObject(parent),
@@ -20,7 +22,7 @@ BoxArtManager::BoxArtManager(QObject *parent) :
 }
 
 QString
-BoxArtManager::getFilePathForBoxArt(NvComputer* computer, int appId)
+BoxArtManager::getFilePathForBoxArt(NvComputer* computer, const NvApp& app)
 {
     QDir dir = m_BoxArtDir;
 
@@ -33,7 +35,14 @@ BoxArtManager::getFilePathForBoxArt(NvComputer* computer, int appId)
     dir.cd(computer->uuid);
 
     // Try to open the cached file
-    return dir.filePath(QString::number(appId) + ".png");
+    // Hosts that report an ArtVersion (Vibeshine) get it folded into the cache
+    // key so changed cover art is fetched again. Stock hosts keep "<id>.png".
+    QString fileName = QString::number(app.id);
+    if (!app.artVersion.isEmpty()) {
+        fileName += "_" + QString::fromLatin1(QCryptographicHash::hash(app.artVersion.toUtf8(),
+                                                                         QCryptographicHash::Sha1).toHex().left(16));
+    }
+    return dir.filePath(fileName + ".png");
 }
 
 class NetworkBoxArtLoadTask : public QObject, public QRunnable
@@ -56,10 +65,10 @@ signals:
 private:
     void run()
     {
-        QUrl image = m_Bam->loadBoxArtFromNetwork(m_Computer, m_App.id);
+        QUrl image = m_Bam->loadBoxArtFromNetwork(m_Computer, m_App);
         if (image.isEmpty()) {
             // Give it another shot if it fails once
-            image = m_Bam->loadBoxArtFromNetwork(m_Computer, m_App.id);
+            image = m_Bam->loadBoxArtFromNetwork(m_Computer, m_App);
         }
         emit boxArtFetchCompleted(m_Computer, m_App, image);
     }
@@ -72,7 +81,7 @@ private:
 QUrl BoxArtManager::loadBoxArt(NvComputer* computer, NvApp& app)
 {
     // Try to open the cached file if it exists and contains data
-    QFile cacheFile(getFilePathForBoxArt(computer, app.id));
+    QFile cacheFile(getFilePathForBoxArt(computer, app));
     if (cacheFile.exists() && cacheFile.size() > 0) {
         return QUrl::fromLocalFile(cacheFile.fileName());
     }
@@ -104,19 +113,30 @@ void BoxArtManager::handleBoxArtLoadComplete(NvComputer* computer, NvApp app, QU
     }
 }
 
-QUrl BoxArtManager::loadBoxArtFromNetwork(NvComputer* computer, int appId)
+QUrl BoxArtManager::loadBoxArtFromNetwork(NvComputer* computer, const NvApp& app)
 {
     NvHTTP http(computer);
 
-    QString cachePath = getFilePathForBoxArt(computer, appId);
+    QString cachePath = getFilePathForBoxArt(computer, app);
     QImage image;
     try {
-        image = http.getBoxArt(appId);
+        image = http.getBoxArt(app.id);
     } catch (...) {}
 
     // Cache the box art on disk if it loaded
     if (!image.isNull()) {
         if (image.save(cachePath)) {
+            // Drop stale copies cached under an older ArtVersion (or none)
+            QFileInfo cacheInfo(cachePath);
+            QDir cacheDir = cacheInfo.dir();
+            const QStringList stale = cacheDir.entryList({QString::number(app.id) + ".png",
+                                                          QString::number(app.id) + "_*.png"},
+                                                         QDir::Files);
+            for (const QString& file : stale) {
+                if (file != cacheInfo.fileName()) {
+                    cacheDir.remove(file);
+                }
+            }
             return QUrl::fromLocalFile(cachePath);
         }
         else {

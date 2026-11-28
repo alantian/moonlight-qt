@@ -34,10 +34,10 @@ private slots:
 
 private:
     QUrl
-    loadBoxArtFromNetwork(NvComputer* computer, int appId);
+    loadBoxArtFromNetwork(NvComputer* computer, const NvApp& app);
 
     QString
-    getFilePathForBoxArt(NvComputer* computer, int appId);
+    getFilePathForBoxArt(NvComputer* computer, const NvApp& app);
 
     QDir m_BoxArtDir;
     QThreadPool m_ThreadPool;

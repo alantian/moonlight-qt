@@ -119,6 +119,14 @@ public:
     };
     Q_ENUM(CaptureSysKeysMode);
 
+    enum VirtualDisplayMode
+    {
+        VDM_AUTO,   // Don't send virtualDisplay; inherit host policy
+        VDM_ALWAYS, // virtualDisplay=1
+        VDM_NEVER,  // virtualDisplay=0
+    };
+    Q_ENUM(VirtualDisplayMode);
+
     Q_PROPERTY(int width MEMBER width NOTIFY displayModeChanged)
     Q_PROPERTY(int height MEMBER height NOTIFY displayModeChanged)
     Q_PROPERTY(int fps MEMBER fps NOTIFY displayModeChanged)
@@ -157,8 +165,18 @@ public:
     Q_PROPERTY(bool keepAwake MEMBER keepAwake NOTIFY keepAwakeChanged)
     Q_PROPERTY(CaptureSysKeysMode captureSysKeysMode MEMBER captureSysKeysMode NOTIFY captureSysKeysModeChanged)
     Q_PROPERTY(Language language MEMBER language NOTIFY languageChanged);
+    Q_PROPERTY(bool requestHostVrr MEMBER requestHostVrr NOTIFY requestHostVrrChanged)
+    Q_PROPERTY(QString clientName MEMBER clientName NOTIFY clientNameChanged)
+    Q_PROPERTY(VirtualDisplayMode virtualDisplayMode MEMBER virtualDisplayMode NOTIFY virtualDisplayModeChanged)
+    Q_PROPERTY(int virtualDisplayScale MEMBER virtualDisplayScale NOTIFY virtualDisplayScaleChanged)
+    Q_PROPERTY(QString defaultClientName READ getDefaultClientName CONSTANT)
 
     Q_INVOKABLE bool retranslate();
+
+    // Name sent to the host as clientName on launch/resume
+    // (custom name if set, otherwise this device's hostname)
+    QString getEffectiveClientName() const;
+    static QString getDefaultClientName();
 
     // Directly accessible members for preferences
     int width;
@@ -200,6 +218,10 @@ public:
     Language language;
     CaptureSysKeysMode captureSysKeysMode;
     RendererSelection rendererSelection;
+    bool requestHostVrr;
+    QString clientName;
+    VirtualDisplayMode virtualDisplayMode;
+    int virtualDisplayScale;
 
 signals:
     void displayModeChanged();
@@ -238,6 +260,10 @@ signals:
     void keepAwakeChanged();
     void languageChanged();
     void rendererSelectionChanged();
+    void requestHostVrrChanged();
+    void clientNameChanged();
+    void virtualDisplayModeChanged();
+    void virtualDisplayScaleChanged();
 
 private:
     explicit StreamingPreferences(QQmlEngine *qmlEngine);

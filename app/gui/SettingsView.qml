@@ -1005,6 +1005,166 @@ Flickable {
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("This will close the app or game you are streaming when you end your stream. You will lose any unsaved progress!")
                 }
+
+                CheckBox {
+                    id: requestHostVrrCheck
+                    width: parent.width
+                    text: qsTr("Request VRR from host")
+                    font.pointSize: 12
+                    checked: StreamingPreferences.requestHostVrr
+                    onCheckedChanged: {
+                        StreamingPreferences.requestHostVrr = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Asks hosts that support it (Vibeshine) to capture with variable refresh rate timing, which lowers latency when this display uses VRR (G-SYNC/FreeSync). Mainly affects host virtual displays. Ignored by other hosts.")
+                }
+
+                Label {
+                    width: parent.width
+                    id: virtualDisplayTitle
+                    text: qsTr("Use a virtual display on the host")
+                    font.pointSize: 12
+                    wrapMode: Text.Wrap
+                }
+
+                AutoResizingComboBox {
+                    // ignore setting the index at first, and actually set it when the component is loaded
+                    Component.onCompleted: {
+                        var saved = StreamingPreferences.virtualDisplayMode
+
+                        currentIndex = 0
+                        for (var i = 0; i < virtualDisplayListModel.count; i++) {
+                            if (virtualDisplayListModel.get(i).val === saved) {
+                                currentIndex = i
+                                break
+                            }
+                        }
+
+                        activated(currentIndex)
+                    }
+
+                    id: virtualDisplayComboBox
+                    textRole: "text"
+                    model: ListModel {
+                        id: virtualDisplayListModel
+                        ListElement {
+                            text: qsTr("Automatic (host decides)")
+                            val: StreamingPreferences.VDM_AUTO
+                        }
+                        ListElement {
+                            text: qsTr("Always")
+                            val: StreamingPreferences.VDM_ALWAYS
+                        }
+                        ListElement {
+                            text: qsTr("Never")
+                            val: StreamingPreferences.VDM_NEVER
+                        }
+                    }
+                    // ::onActivated must be used, as it only listens for when the index is changed by a human
+                    onActivated : {
+                        StreamingPreferences.virtualDisplayMode = virtualDisplayListModel.get(currentIndex).val
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Only applies to hosts that support virtual displays (Vibeshine, Apollo). Other hosts always use their existing display.")
+                }
+
+                Label {
+                    width: parent.width
+                    id: virtualDisplayScaleTitle
+                    text: qsTr("Host display scale")
+                    font.pointSize: 12
+                    wrapMode: Text.Wrap
+                }
+
+                AutoResizingComboBox {
+                    // ignore setting the index at first, and actually set it when the component is loaded
+                    Component.onCompleted: {
+                        var saved = StreamingPreferences.virtualDisplayScale
+
+                        currentIndex = 0
+                        for (var i = 0; i < virtualDisplayScaleListModel.count; i++) {
+                            if (virtualDisplayScaleListModel.get(i).val === saved) {
+                                currentIndex = i
+                                break
+                            }
+                        }
+
+                        activated(currentIndex)
+                    }
+
+                    id: virtualDisplayScaleComboBox
+                    textRole: "text"
+                    model: ListModel {
+                        id: virtualDisplayScaleListModel
+                        ListElement {
+                            text: "100% " + qsTr("(Default)")
+                            val: 100
+                        }
+                        ListElement {
+                            text: "50%"
+                            val: 50
+                        }
+                        ListElement {
+                            text: "75%"
+                            val: 75
+                        }
+                        ListElement {
+                            text: "125%"
+                            val: 125
+                        }
+                        ListElement {
+                            text: "150%"
+                            val: 150
+                        }
+                        ListElement {
+                            text: "175%"
+                            val: 175
+                        }
+                        ListElement {
+                            text: "200%"
+                            val: 200
+                        }
+                    }
+                    // ::onActivated must be used, as it only listens for when the index is changed by a human
+                    onActivated : {
+                        StreamingPreferences.virtualDisplayScale = virtualDisplayScaleListModel.get(currentIndex).val
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Sets the host display resolution to this percentage of the stream resolution, while the stream itself keeps the selected resolution. Only applies to hosts that support virtual displays (Vibeshine, Apollo).")
+                }
+
+                Label {
+                    width: parent.width
+                    id: clientNameTitle
+                    text: qsTr("Client name")
+                    font.pointSize: 12
+                    wrapMode: Text.Wrap
+                }
+
+                TextField {
+                    id: clientNameField
+                    width: Math.min(parent.width, 400)
+                    maximumLength: 64
+                    placeholderText: StreamingPreferences.defaultClientName
+                    text: StreamingPreferences.clientName
+                    onTextChanged: {
+                        StreamingPreferences.clientName = text
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Name this device reports to the host when starting a stream. Hosts that support it (Vibeshine, Apollo) use it to identify the session and its virtual display. Leave empty to use this device's hostname.")
+                }
             }
         }
 

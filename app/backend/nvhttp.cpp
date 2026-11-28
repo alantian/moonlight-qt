@@ -3,6 +3,7 @@
 
 #include <QDebug>
 #include <QUuid>
+#include <QUrl>
 #include <QtNetwork/QNetworkReply>
 #include <QEventLoop>
 #include <QTimer>
@@ -204,9 +205,16 @@ NvHTTP::startApp(QString verb,
                  bool sops,
                  bool localAudio,
                  int gamepadMask,
+                 int playStationGamepadMask,
                  bool persistGameControllersOnDisconnect,
-                 QString& rtspSessionUrl)
+                 bool clientVrrRequested,
+                 QString clientName,
+                 int virtualDisplay,
+                 int scaleFactor,
+                 QString& rtspSessionUrl,
+                 LaunchWarning::Warning& launchWarning)
 {
+    launchWarning = {};
     int riKeyId;
 
     memcpy(&riKeyId, streamConfig->remoteInputAesIv, sizeof(riKeyId));
@@ -233,7 +241,20 @@ NvHTTP::startApp(QString verb,
                                    "&surroundAudioInfo="+QString::number(SURROUNDAUDIOINFO_FROM_AUDIO_CONFIGURATION(streamConfig->audioConfiguration))+
                                    "&remoteControllersBitmap="+QString::number(gamepadMask)+
                                    "&gcmap="+QString::number(gamepadMask)+
+                                   "&psmap="+QString::number(playStationGamepadMask)+
                                    "&gcpersist="+QString::number(persistGameControllersOnDisconnect ? 1 : 0)+
+                                   // Tells VRR-aware hosts that this client paces playback from
+                                   // RTP timestamps, so they can capture with precise frame timing
+                                   // (Vibeshine: 1000 Hz virtual display in its Automatic mode).
+                                   // Other hosts ignore unknown launch parameters.
+                                   (clientVrrRequested ? "&clientVrrRequested=1" : "")+
+                                   // Vibeshine/Apollo name the session (and any per-client virtual
+                                   // display) after this. Ignored by stock Sunshine and GFE.
+                                   (!clientName.isEmpty() ? "&clientName=" + QString::fromLatin1(QUrl::toPercentEncoding(clientName)) : QString())+
+                                   // Virtual display request (Vibeshine/Apollo). The caller only passes
+                                   // these when the host advertised VirtualDisplayCapable; < 0 / 0 = omit.
+                                   (virtualDisplay >= 0 ? "&virtualDisplay=" + QString::number(virtualDisplay ? 1 : 0) : QString())+
+                                   (scaleFactor > 0 ? "&scaleFactor=" + QString::number(scaleFactor) : QString())+
                                    LiGetLaunchUrlQueryParameters(),
                                    LAUNCH_TIMEOUT_MS);
 
@@ -243,6 +264,7 @@ NvHTTP::startApp(QString verb,
     verifyResponseStatus(response);
 
     rtspSessionUrl = getXmlString(response, "sessionUrl0");
+    launchWarning = LaunchWarning::parse(response);
 }
 
 void
@@ -341,6 +363,10 @@ NvHTTP::getAppList()
                 }
                 else if (XML_NAME_EQUALS(name, "IsAppCollectorGame")) {
                     apps.last().isAppCollectorGame = xmlReader.readElementText() == "1";
+                }
+                else if (XML_NAME_EQUALS(name, "ArtVersion")) {
+                    // Vibeshine extension used as part of the box art cache key
+                    apps.last().artVersion = xmlReader.readElementText();
                 }
             }
         }

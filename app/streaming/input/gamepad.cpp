@@ -1068,3 +1068,41 @@ int SdlInputHandler::getAttachedGamepadMask()
 
     return mask;
 }
+
+int SdlInputHandler::getAttachedPlayStationGamepadMask()
+{
+    int count = 0;
+    int mask = 0;
+    int numJoysticks = SDL_NumJoysticks();
+    for (int i = 0; i < numJoysticks; i++) {
+        if (!SDL_IsGameController(i)) {
+            continue;
+        }
+
+        char guidStr[33];
+        SDL_JoystickGetGUIDString(SDL_JoystickGetDeviceGUID(i),
+                                  guidStr, sizeof(guidStr));
+        if (m_IgnoreDeviceGuids.contains(guidStr, Qt::CaseInsensitive)) {
+            continue;
+        }
+
+        bool isPlayStationController;
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+        const auto type = SDL_GameControllerTypeForIndex(i);
+        isPlayStationController = type == SDL_CONTROLLER_TYPE_PS3 ||
+                                  type == SDL_CONTROLLER_TYPE_PS4;
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+        isPlayStationController = isPlayStationController ||
+                                  type == SDL_CONTROLLER_TYPE_PS5;
+#endif
+#else
+        isPlayStationController = SDL_JoystickGetDeviceVendor(i) == 0x054c;
+#endif
+        if (isPlayStationController && (!m_MultiController || count < MAX_GAMEPADS)) {
+            mask |= 1 << (m_MultiController ? count : 0);
+        }
+        count++;
+    }
+
+    return mask;
+}

@@ -3,6 +3,7 @@
 #include "identitymanager.h"
 #include "nvapp.h"
 #include "nvaddress.h"
+#include "launchwarning.h"
 
 #include <Limelight.h>
 
@@ -169,8 +170,14 @@ public:
              bool sops,
              bool localAudio,
              int gamepadMask,
+             int playStationGamepadMask,
              bool persistGameControllersOnDisconnect,
-             QString& rtspSessionUrl);
+             bool clientVrrRequested,
+             QString clientName,
+             int virtualDisplay,
+             int scaleFactor,
+             QString& rtspSessionUrl,
+             LaunchWarning::Warning& launchWarning);
 
     QVector<NvApp>
     getAppList();
