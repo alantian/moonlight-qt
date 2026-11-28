@@ -34,6 +34,10 @@ public:
     // Step the stream bitrate up (+1) or down (-1). Non-blocking.
     void requestBitrateStep(int direction);
 
+    // The stream was re-established (auto-reconnect): the host restarted it at
+    // the launch bitrate and the new video transport needs the metrics grace again.
+    void streamRestarted(int bitrateKbps);
+
     // Appends the latest host metrics text (if any) to the stats overlay buffer.
     // Safe to call from any thread.
     void appendHostStats(char* output, int length);

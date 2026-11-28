@@ -386,6 +386,17 @@ void HostRuntimeControl::requestBitrateStep(int direction)
     m_State->cv.notify_all();
 }
 
+void HostRuntimeControl::streamRestarted(int bitrateKbps)
+{
+    std::lock_guard<std::mutex> lock(m_State->lock);
+
+    m_State->currentBitrateKbps = m_State->requestedBitrateKbps = bitrateKbps;
+    m_State->bitratePending = false;
+    m_State->metricsStart = m_State->metricsNextPoll = Clock::now();
+    m_State->metricsBackoff = METRICS_MIN_POLL_INTERVAL;
+    m_State->cv.notify_all();
+}
+
 void HostRuntimeControl::appendHostStats(char* output, int length)
 {
     if (length <= 1) {

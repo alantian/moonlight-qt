@@ -2267,6 +2267,12 @@ bool Session::tryReconnect()
         // to mean a real termination rather than another reconnect.
         m_UnexpectedTermination = false;
 
+        // The host restarted the stream at the launch bitrate, so any runtime
+        // bitrate steps from before the drop no longer apply.
+        if (HostRuntimeControl* control = m_HostRuntimeControl.load()) {
+            control->streamRestarted(m_StreamConfig.bitrate);
+        }
+
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Reconnected");
         return true;
     }
