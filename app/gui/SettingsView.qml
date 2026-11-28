@@ -20,7 +20,7 @@ Flickable {
     }
     CalibrationHostSelection {
         id: calibrationSelection
-        hosts: calibrationHosts.onlineHosts
+        hosts: calibrationHosts.calibrationHosts
         testedUuid: calibrationDialog.testedHostUuid
         onTestedHostUnavailable: {
             calibrationDialog.hasStarted = false
