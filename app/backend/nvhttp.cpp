@@ -364,6 +364,10 @@ NvHTTP::getAppList()
                 else if (XML_NAME_EQUALS(name, "IsAppCollectorGame")) {
                     apps.last().isAppCollectorGame = xmlReader.readElementText() == "1";
                 }
+                else if (XML_NAME_EQUALS(name, "ArtVersion")) {
+                    // Vibeshine extension used as part of the box art cache key
+                    apps.last().artVersion = xmlReader.readElementText();
+                }
             }
         }
     }

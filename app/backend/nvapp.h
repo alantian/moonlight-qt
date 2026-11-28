@@ -15,7 +15,8 @@ public:
                 hdrSupported == other.hdrSupported &&
                 isAppCollectorGame == other.isAppCollectorGame &&
                 hidden == other.hidden &&
-                directLaunch == other.directLaunch;
+                directLaunch == other.directLaunch &&
+                artVersion == other.artVersion;
     }
 
     bool operator!=(const NvApp& other) const
@@ -39,6 +40,10 @@ public:
     bool isAppCollectorGame = false;
     bool hidden = false;
     bool directLaunch = false;
+
+    // Vibeshine extension: changes whenever the host's cover art changes.
+    // Empty on stock Sunshine/GFE.
+    QString artVersion;
 };
 
 Q_DECLARE_METATYPE(NvApp)
