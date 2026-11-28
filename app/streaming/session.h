@@ -125,6 +125,11 @@ public:
         return m_OverlayManager;
     }
 
+    int streamColorRange() const
+    {
+        return m_StreamConfig.colorRange;
+    }
+
     void flushWindowEvents();
 
     void setShouldExit(bool quitHostApp = false);
