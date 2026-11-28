@@ -28,6 +28,11 @@ public:
     Q_INVOKABLE void quitRunningApp();
     Q_INVOKABLE bool isExecuted() const;
 
+    // For untrusted callers (moonlight:// links): only stream to a host that
+    // is already known and paired locally, and never add or contact any
+    // other host.
+    void setRequirePairedHost(bool require);
+
 signals:
     void searchingComputer();
     void searchingApp();

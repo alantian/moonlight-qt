@@ -14,6 +14,10 @@ public:
 
     void start(int timeout);
 
+    // Returns the known (persisted) computer matching the given name, UUID or
+    // address without any network activity, or nullptr.
+    static NvComputer* findKnownComputer(ComputerManager *manager, const QString& computerName);
+
 signals:
     void computerFound(NvComputer *computer);
     void errorTimeout();
@@ -23,6 +27,7 @@ private slots:
     void onTimeout();
 
 private:
+    static bool matchComputer(NvComputer *computer, const QString& computerName);
     bool matchComputer(NvComputer *computer) const;
     NvComputer* findMatchingComputer() const;
     bool isOnline(NvComputer *computer) const;

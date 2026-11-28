@@ -1094,6 +1094,7 @@ int main(int argc, char *argv[])
             // HTML-escaped because the dialog label auto-detects rich text.
             QString deepLinkConfirmText;
             if (fromDeepLink) {
+                launcher->setRequirePairedHost(true);
                 deepLinkConfirmText =
                     QCoreApplication::translate("main", "A link wants to start streaming \"%1\" from host \"%2\". Start streaming?")
                         .arg(appName.toHtmlEscaped(), host.toHtmlEscaped());
