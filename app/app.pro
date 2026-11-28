@@ -184,6 +184,7 @@ SOURCES += \
     backend/boxartmanager.cpp \
     backend/richpresencemanager.cpp \
     cli/commandlineparser.cpp \
+    cli/deeplinkparser.cpp \
     cli/listapps.cpp \
     cli/quitstream.cpp \
     cli/startstream.cpp \
@@ -240,6 +241,7 @@ HEADERS += \
     backend/boxartmanager.h \
     backend/richpresencemanager.h \
     cli/commandlineparser.h \
+    cli/deeplinkparser.h \
     cli/listapps.h \
     cli/quitstream.h \
     cli/startstream.h \
@@ -247,6 +249,7 @@ HEADERS += \
     streaming/input/dualsensehaptics.h \
     streaming/input/input.h \
     streaming/session.h \
+    streaming/videocallbacks.h \
     streaming/hostruntimecontrol.h \
     streaming/video/pyrowave/pyrowavecalibrator.h \
     streaming/video/pyrowave/pyrowavecalibrationpolicy.h \

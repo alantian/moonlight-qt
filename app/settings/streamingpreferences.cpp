@@ -54,6 +54,7 @@
 #define SER_SWAPFACEBUTTONS "swapfacebuttons"
 #define SER_CAPTURESYSKEYS "capturesyskeys"
 #define SER_KEEPAWAKE "keepawake"
+#define SER_AUTORECONNECT "autoreconnect"
 #define SER_LANGUAGE "language"
 #define SER_RENDERER "renderer"
 #define SER_REQUESTHOSTVRR "requesthostvrr"
@@ -161,6 +162,7 @@ void StreamingPreferences::reload()
     reverseScrollDirection = settings.value(SER_REVERSESCROLL, false).toBool();
     swapFaceButtons = settings.value(SER_SWAPFACEBUTTONS, false).toBool();
     keepAwake = settings.value(SER_KEEPAWAKE, true).toBool();
+    autoReconnect = settings.value(SER_AUTORECONNECT, true).toBool();
     enableHdr = settings.value(SER_HDR, false).toBool();
     requestHostVrr = settings.value(SER_REQUESTHOSTVRR, false).toBool();
     clientName = settings.value(SER_CLIENTNAME, QString()).toString();
@@ -388,6 +390,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_SWAPFACEBUTTONS, swapFaceButtons);
     settings.setValue(SER_CAPTURESYSKEYS, captureSysKeysMode);
     settings.setValue(SER_KEEPAWAKE, keepAwake);
+    settings.setValue(SER_AUTORECONNECT, autoReconnect);
 }
 
 int StreamingPreferences::getDefaultBitrate(int width, int height, int fps, bool yuv444)

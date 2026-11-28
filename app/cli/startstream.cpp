@@ -2,9 +2,11 @@
 #include "backend/computermanager.h"
 #include "backend/computerseeker.h"
 #include "streaming/session.h"
+#include "backend/nvcomputer.h"
 
 #include <QCoreApplication>
 #include <QTimer>
+#include <QReadLocker>
 
 #define COMPUTER_SEEK_TIMEOUT 30000
 #define APP_SEEK_TIMEOUT 10000
@@ -58,8 +60,32 @@ public:
         // Occurs when CliStartStreamSegue becomes visible and the UI calls launcher's execute()
         case Event::Executed:
             if (m_State == StateInit) {
-                m_State = StateSeekComputer;
                 m_ComputerManager = event.computerManager;
+
+                if (m_RequirePairedHost) {
+                    // A paired host has the server certificate pinned during
+                    // pairing. Resolve it locally before any network activity
+                    // and seek it by UUID so ComputerSeeker never adds (and
+                    // contacts) an arbitrary host from the link.
+                    NvComputer* known = ComputerSeeker::findKnownComputer(m_ComputerManager, m_ComputerName);
+                    bool paired = false;
+                    QString uuid;
+                    if (known != nullptr) {
+                        QReadLocker lock(&known->lock);
+                        paired = !known->serverCert.isNull() && !known->uuid.isEmpty();
+                        uuid = known->uuid;
+                    }
+                    if (!paired) {
+                        m_State = StateFailure;
+                        emit q->failed(QObject::tr("Computer %1 has not been paired. "
+                                                   "Please open Moonlight to pair before streaming.")
+                                       .arg(m_ComputerName));
+                        break;
+                    }
+                    m_ComputerName = uuid;
+                }
+
+                m_State = StateSeekComputer;
 
                 m_ComputerSeeker = new ComputerSeeker(m_ComputerManager, m_ComputerName, q);
                 q->connect(m_ComputerSeeker, &ComputerSeeker::computerFound,
@@ -179,6 +205,7 @@ public:
     NvComputer *m_Computer;
     State m_State;
     QTimer *m_TimeoutTimer;
+    bool m_RequirePairedHost = false;
 };
 
 Launcher::Launcher(QString computer, QString app,
@@ -207,6 +234,12 @@ void Launcher::execute(ComputerManager *manager)
     Event event(Event::Executed);
     event.computerManager = manager;
     d->handleEvent(event);
+}
+
+void Launcher::setRequirePairedHost(bool require)
+{
+    Q_D(Launcher);
+    d->m_RequirePairedHost = require;
 }
 
 void Launcher::quitRunningApp()

@@ -49,7 +49,12 @@ void ComputerSeeker::onComputerUpdated(NvComputer *computer)
 
 bool ComputerSeeker::matchComputer(NvComputer *computer) const
 {
-    QString value = m_ComputerName.toLower();
+    return matchComputer(computer, m_ComputerName);
+}
+
+bool ComputerSeeker::matchComputer(NvComputer *computer, const QString& computerName)
+{
+    QString value = computerName.toLower();
 
     if (computer->name.toLower() == value || computer->uuid.toLower() == value) {
         return true;
@@ -67,9 +72,14 @@ bool ComputerSeeker::matchComputer(NvComputer *computer) const
 
 NvComputer* ComputerSeeker::findMatchingComputer() const
 {
-    const auto computers = m_ComputerManager->getComputers();
+    return findKnownComputer(m_ComputerManager, m_ComputerName);
+}
+
+NvComputer* ComputerSeeker::findKnownComputer(ComputerManager *manager, const QString& computerName)
+{
+    const auto computers = manager->getComputers();
     for (NvComputer* computer : computers) {
-        if (this->matchComputer(computer)) {
+        if (matchComputer(computer, computerName)) {
             return computer;
         }
     }

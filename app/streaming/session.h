@@ -122,6 +122,15 @@ public:
         return s_ActiveSession;
     }
 
+    // Pull renderers receive decode units without drSubmitDecodeUnit(), so
+    // they report the first one here. Auto-reconnect depends on it.
+    static void markVideoReceived()
+    {
+        if (s_ActiveSession != nullptr) {
+            s_ActiveSession->m_HasReceivedVideo = true;
+        }
+    }
+
     Overlay::OverlayManager& getOverlayManager()
     {
         return m_OverlayManager;
@@ -165,6 +174,18 @@ private:
     void exec();
 
     bool startConnectionAsync();
+
+    // Attempt to silently re-establish a streaming session after an
+    // unexpected network interruption. Returns true if streaming resumed.
+    bool tryReconnect();
+    void renderReconnectOverlay(const QString& text);
+    void destroyReconnectOverlay();
+
+    // Fresh remote input AES key/IV (per session and per reconnect attempt)
+    void regenerateRemoteInputKey();
+
+    // Emit the appropriate error dialog for a connection termination code.
+    void displayTerminationError(int errorCode);
 
     bool validateLaunch(SDL_Window* testWindow);
 
@@ -293,6 +314,18 @@ private:
     int m_VirtualDisplayScaleFactor;
     QString m_HostLaunchWarning;
     bool m_ShouldExit;
+
+    // Graceful reconnect state
+    bool m_ConnectionInterrupted;        // set by clConnectionTerminated for recoverable errors
+    bool m_SuppressConnectionErrorDialog; // suppress error dialogs during reconnect attempts
+    bool m_Reconnecting;                 // forces /resume while tryReconnect() runs
+    SDL_Renderer* m_ReconnectRenderer;   // temporary renderer for the reconnect overlay
+    bool m_ReconnectRendererFailed;
+    QByteArray m_ReconnectFontData;
+    // True after the first decode unit of the current connection. Set on the
+    // decoder thread (push or pull renderer), read on the connection thread.
+    std::atomic<bool> m_HasReceivedVideo;
+    int m_LastTerminationErrorCode;      // stored to show final error if reconnect gives up
 
     bool m_AsyncConnectionSuccess;
     int m_PortTestResults;
