@@ -1988,7 +1988,8 @@ Flickable {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 5000
                     ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Asks hosts that support it (Vibeshine) to capture with variable refresh rate timing, which lowers latency when this display uses VRR (G-SYNC/FreeSync). Mainly affects host virtual displays. Ignored by other hosts.")
+                    ToolTip.text: qsTr("Asks hosts that support it (Vibeshine) to capture with variable refresh rate timing, which lowers latency when this display uses VRR (G-SYNC/FreeSync). Mainly affects host virtual displays. Ignored by other hosts.") + "\n\n" +
+                                  qsTr("Always requested while the VRR option under Video Settings is active for a stream.")
                 }
 
                 Label {

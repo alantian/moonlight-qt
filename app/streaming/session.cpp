@@ -1966,7 +1966,10 @@ bool Session::startConnectionAsync()
                       m_InputHandler->getAttachedGamepadMask(),
                       m_InputHandler->getAttachedPlayStationGamepadMask(),
                       !m_Preferences->multiController,
-                      m_Preferences->requestHostVrr,
+                      // Nonary sends this whenever its VRR pacer is active; keep
+                      // the separate setting for hosts with a VRR display path
+                      // but a client presenting at a fixed rate.
+                      m_Preferences->requestHostVrr || m_PresentationSettings.enableVrr,
                       m_Preferences->getEffectiveClientName(),
                       m_VirtualDisplayRequest,
                       m_VirtualDisplayScaleFactor,
