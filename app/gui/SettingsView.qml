@@ -1809,6 +1809,93 @@ Flickable {
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Frame pacing reduces micro-stutter by delaying frames that come in too early")
                     }
+
+                    CheckBox {
+                        id: vrrCheck
+                        hoverEnabled: true
+                        text: qsTr("VRR")
+                        font.pointSize: 12
+                        enabled: StreamingPreferences.enableVsync
+                        checked: StreamingPreferences.enableVrr
+                        onToggled: {
+                            StreamingPreferences.enableVrr = checked
+                        }
+
+                        ToolTip.delay: 1000
+                        ToolTip.timeout: 10000
+                        ToolTip.visible: hovered
+                        ToolTip.text: enabled ?
+                                          qsTr("Paces frames for a variable refresh rate (G-SYNC/FreeSync) display: each frame is presented when it is due instead of on a fixed V-sync, using an adaptive buffer.") + "\n\n" +
+                                          qsTr("Only used when the display's refresh rate is above the stream frame rate; streams run in borderless fullscreen while it is active. Otherwise Moonlight's normal frame pacing is used.") :
+                                          qsTr("VRR requires V-Sync. Enable V-Sync to change this setting.")
+                    }
+                }
+
+                CheckBox {
+                    id: ultraLowLatencyVrrCheck
+                    width: parent.width
+                    hoverEnabled: true
+                    text: qsTr("Ultra Low Latency VRR")
+                    font.pointSize: 12
+                    visible: StreamingPreferences.enableVrr
+                    enabled: StreamingPreferences.enableVsync && StreamingPreferences.enableVrr
+                    checked: StreamingPreferences.ultraLowLatencyVrr
+                    onToggled: StreamingPreferences.ultraLowLatencyVrr = checked
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 10000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("On supported systems, saves about 2 frames of presentation latency on average compared with standard VRR.") + "\n\n" +
+                                  qsTr("Uses low-latency presentation on supported Windows 11 systems and SteamOS 3.10 or later in Gaming Mode. Your VRR timing profile still controls Moonlight's adaptive buffer.") + "\n\n" +
+                                  qsTr("Caps a 120 Hz display at 116 FPS when supported. Other setups use five-sixths of the refresh rate and keep their configured buffer.")
+                }
+
+                VrrTimingSettings {
+                    width: parent.width
+                    visible: StreamingPreferences.enableVrr
+                    enabled: StreamingPreferences.enableVsync && StreamingPreferences.enableVrr
+                    bufferPerMille: StreamingPreferences.vrrBufferPerMille
+                    targetHundredths: StreamingPreferences.vrrTargetHundredths
+                    historySeconds: StreamingPreferences.vrrHistorySeconds
+                    toleranceUs: StreamingPreferences.vrrToleranceUs
+                    onPresetPicked: function(mode) { StreamingPreferences.applyVrrPreset(mode) }
+                    onBufferEdited: function(value) { StreamingPreferences.vrrBufferPerMille = value }
+                    onTargetEdited: function(value) { StreamingPreferences.vrrTargetHundredths = value }
+                    onHistoryEdited: function(value) { StreamingPreferences.vrrHistorySeconds = value }
+                    onToleranceEdited: function(value) { StreamingPreferences.vrrToleranceUs = value }
+                }
+
+                CheckBox {
+                    width: parent.width
+                    hoverEnabled: true
+                    text: qsTr("Reduce judder")
+                    font.pointSize: 12
+                    visible: StreamingPreferences.enableVrr
+                    enabled: StreamingPreferences.enableVsync && StreamingPreferences.enableVrr
+                    checked: StreamingPreferences.smoothVrrFrameTiming
+                    onCheckedChanged: StreamingPreferences.smoothVrrFrameTiming = checked
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 10000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Adjusts when frames are shown to smooth small variations in frame timing. This can add a small amount of delay.") + "\n\n" +
+                                  qsTr("Reconnect the stream after changing this setting.")
+                }
+
+                CheckBox {
+                    width: parent.width
+                    hoverEnabled: true
+                    text: qsTr("High-performance GPU power while streaming")
+                    font.pointSize: 12
+                    visible: Qt.platform.os === "linux" && StreamingPreferences.enableVrr
+                    checked: StreamingPreferences.highPerformanceGpuPower
+                    onCheckedChanged: StreamingPreferences.highPerformanceGpuPower = checked
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 10000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Holds an AMD GPU at its high-performance clocks for the whole stream so it cannot drop its clocks between frames, which can delay when the display shows a frame that was ready on time. Uses more power and reduces battery life. Has no effect if GPU clocks are already set manually.") + "\n\n" +
+                                  qsTr("Takes effect at the start of the next stream.")
                 }
 
                 CheckBox {
@@ -1839,6 +1926,65 @@ Flickable {
                                       qsTr("The stream will be HDR-capable, but some games may require an HDR monitor on your host PC to enable HDR mode.")
                                     :
                                       qsTr("HDR streaming is not supported on this PC.")
+                }
+            }
+        }
+
+        GroupBox {
+            id: vrrDiagnosticsGroupBox
+            width: (parent.width - (parent.leftPadding + parent.rightPadding))
+            padding: 12
+            title: "<font color=\"skyblue\">" + qsTr("VRR diagnostics") + "</font>"
+            font.pointSize: 12
+            visible: StreamingPreferences.enableVrr || StreamingPreferences.traceVrrFrames
+
+            Column {
+                anchors.fill: parent
+                spacing: 8
+
+                CheckBox {
+                    id: traceVrrFramesCheckBox
+                    width: parent.width
+                    text: qsTr("Trace VRR frames for debugging")
+                    font.pointSize: 12
+                    checked: StreamingPreferences.traceVrrFrames
+                    onCheckedChanged: StreamingPreferences.traceVrrFrames = checked
+                }
+
+                Label {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: qsTr("Saves frame traces and session logs to the vrr-diagnostics folder on your Desktop, with a separate folder for each stream. Does not change your VRR timing settings.") + " " +
+                          qsTr("Enable VRR and reconnect the stream to start recording. Tracing can use substantial disk space and add diagnostic overhead. Uncheck this after debugging.")
+                }
+
+                Row {
+                    spacing: 5
+
+                    Button {
+                        text: StreamingPreferences.exportingDiagnostics ? qsTr("Exporting...") : qsTr("Export latest recording (ZIP)")
+                        enabled: !StreamingPreferences.exportingDiagnostics
+                        onClicked: StreamingPreferences.exportLatestDiagnostics()
+                    }
+
+                    Button {
+                        text: qsTr("Open diagnostics folder")
+                        onClicked: StreamingPreferences.openDiagnosticsFolder()
+                    }
+                }
+
+                Label {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: qsTr("Disconnect before exporting. Logs contain hardware and connection details; review them before sharing. Nothing is uploaded automatically.")
+                }
+
+                Label {
+                    width: parent.width
+                    wrapMode: Text.WrapAnywhere
+                    textFormat: Text.PlainText
+                    visible: text.length > 0
+                    text: StreamingPreferences.diagnosticsStatus
                 }
             }
         }
@@ -2393,6 +2539,18 @@ Flickable {
                 }
 
                 CheckBox {
+                    id: hideVrrBufferWarningsCheck
+                    width: parent.width
+                    text: qsTr("Hide VRR buffer limit warnings")
+                    font.pointSize: 12
+                    visible: StreamingPreferences.enableVrr
+                    checked: StreamingPreferences.hideVrrBufferWarnings
+                    onCheckedChanged: {
+                        StreamingPreferences.hideVrrBufferWarnings = checked
+                    }
+                }
+
+                CheckBox {
                     id: configurationWarningsCheck
                     width: parent.width
                     text: qsTr("Show configuration warnings")
@@ -2871,6 +3029,23 @@ Flickable {
                                   qsTr("You can toggle it at any time while streaming using Ctrl+Alt+Shift+S or Select+L1+R1+X.") + "\n\n" +
                                   qsTr("Vibeshine hosts with hardware metrics enabled also report their CPU/GPU/encoder load here.") + "\n\n" +
                                   qsTr("The performance overlay is not supported on Steam Link or Raspberry Pi.")
+                }
+
+                CheckBox {
+                    id: showFrametimeGraph
+                    width: parent.width
+                    text: qsTr("Show frametime graph while streaming")
+                    font.pointSize: 12
+                    checked: StreamingPreferences.showFrametimeGraph
+                    onCheckedChanged: {
+                        StreamingPreferences.showFrametimeGraph = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 10000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Shows planned, submitted and displayed frame intervals in separate lanes during VRR streaming, so you can see where a stutter starts. Variation under 1 ms is drawn flat.") + "\n\n" +
+                                  qsTr("You can toggle it at any time while streaming using Ctrl+Alt+Shift+F or Select+L1+R1+Y (Triangle).")
                 }
             }
         }
