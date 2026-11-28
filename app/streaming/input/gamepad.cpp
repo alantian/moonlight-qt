@@ -901,63 +901,52 @@ void SdlInputHandler::handleJoystickArrivalEvent(SDL_JoyDeviceEvent* event)
     }
 }
 
-void SdlInputHandler::rumble(unsigned short controllerNumber, unsigned short lowFreqMotor, unsigned short highFreqMotor)
+GamepadState* SdlInputHandler::findOutputStateForPlayer(uint16_t controllerNumber)
 {
-    // Native waveform playback takes precedence over legacy rumble.
-    if (DualSenseHaptics::playing(controllerNumber)) return;
-    // Make sure the controller number is within our supported count
-    if (controllerNumber >= MAX_GAMEPADS) {
-        return;
-    }
-
-#if SDL_VERSION_ATLEAST(2, 0, 9)
-    // Host controllerNumber is the player index, not the SDL slot. In
-    // single-controller mode the Deck occupies slot 0 and DualSense slot 1
-    // while both report player 0, so indexing by slot would rumble the Deck.
-    bool preferPs5 = false;
-    for (int i = 0; i < MAX_GAMEPADS; i++) {
-        if (m_GamepadState[i].controller != nullptr &&
-            m_GamepadState[i].index == (short)controllerNumber &&
-            SDL_GameControllerGetType(m_GamepadState[i].controller) == SDL_CONTROLLER_TYPE_PS5) {
-            preferPs5 = true;
-            break;
-        }
-    }
-
-    bool routed = false;
+    // The host addresses output (rumble, LEDs, motion, adaptive triggers) by
+    // player index, not SDL slot. In multi-controller mode they are the same.
+    // In single-controller mode every pad is player 0; like upstream, send the
+    // output to exactly one of them (otherwise e.g. two gyros would be enabled
+    // and interleaved). Prefer the pad with native DualSense haptics, then a
+    // DualSense (merged Steam Deck + DualSense), then the lowest slot.
+    GamepadState* first = nullptr;
+    GamepadState* ps5 = nullptr;
     for (int i = 0; i < MAX_GAMEPADS; i++) {
         GamepadState* state = &m_GamepadState[i];
         if (state->controller == nullptr || state->index != (short)controllerNumber) {
             continue;
         }
-        if (preferPs5 && SDL_GameControllerGetType(state->controller) != SDL_CONTROLLER_TYPE_PS5) {
-            continue;
+        if (state->hapticsAttached) {
+            return state;
         }
-
-        routed = true;
-        if (DualSenseHaptics::playing(controllerNumber)) continue;
-        const int rc = SDL_GameControllerRumble(state->controller, lowFreqMotor, highFreqMotor, 30000);
-
-        static uint32_t lastRumbleLogMs;
-        const uint32_t now = SDL_GetTicks();
-        if (rc != 0 || lastRumbleLogMs == 0 || SDL_TICKS_PASSED(now, lastRumbleLogMs + 2000)) {
-            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                        "Rumble player %d slot %d %s motors %u/%u rc %d%s",
-                        controllerNumber,
-                        i,
-                        SDL_GameControllerName(state->controller),
-                        lowFreqMotor,
-                        highFreqMotor,
-                        rc,
-                        rc != 0 ? SDL_GetError() : "");
-            lastRumbleLogMs = now;
+        if (first == nullptr) {
+            first = state;
         }
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+        if (ps5 == nullptr && SDL_GameControllerGetType(state->controller) == SDL_CONTROLLER_TYPE_PS5) {
+            ps5 = state;
+        }
+#endif
+    }
+    return ps5 != nullptr ? ps5 : first;
+}
+
+void SdlInputHandler::rumble(unsigned short controllerNumber, unsigned short lowFreqMotor, unsigned short highFreqMotor)
+{
+    // Make sure the controller number is within our supported count
+    if (controllerNumber >= MAX_GAMEPADS) {
+        return;
     }
 
-    if (!routed && (lowFreqMotor | highFreqMotor) != 0) {
-        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                    "Rumble for player %d had no matching gamepad",
-                    controllerNumber);
+    // Native waveform playback takes precedence over legacy rumble.
+    if (DualSenseHaptics::playing(controllerNumber)) {
+        return;
+    }
+
+#if SDL_VERSION_ATLEAST(2, 0, 9)
+    GamepadState* state = findOutputStateForPlayer(controllerNumber);
+    if (state != nullptr) {
+        SDL_GameControllerRumble(state->controller, lowFreqMotor, highFreqMotor, 30000);
     }
 #else
     // Check if the controller supports haptics (and if the controller exists at all)
@@ -1015,17 +1004,9 @@ void SdlInputHandler::rumbleTriggers(uint16_t controllerNumber, uint16_t leftTri
     }
 
 #if SDL_VERSION_ATLEAST(2, 0, 14)
-    for (int i = 0; i < MAX_GAMEPADS; i++) {
-        GamepadState* state = &m_GamepadState[i];
-        if (state->controller == nullptr || state->index != (short)controllerNumber) {
-            continue;
-        }
-        const int rc = SDL_GameControllerRumbleTriggers(state->controller, leftTrigger, rightTrigger, 30000);
-        if (rc != 0) {
-            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                        "Trigger rumble player %d slot %d rc %d: %s",
-                        controllerNumber, i, rc, SDL_GetError());
-        }
+    GamepadState* state = findOutputStateForPlayer(controllerNumber);
+    if (state != nullptr) {
+        SDL_GameControllerRumbleTriggers(state->controller, leftTrigger, rightTrigger, 30000);
     }
 #endif
 }
@@ -1047,13 +1028,10 @@ void SdlInputHandler::setMotionEventState(uint16_t controllerNumber, uint8_t mot
     }
 
 #if SDL_VERSION_ATLEAST(2, 0, 14)
-    for (int i = 0; i < MAX_GAMEPADS; i++) {
-        GamepadState* state = &m_GamepadState[i];
-        if (state->controller == nullptr || state->index != (short)controllerNumber) {
-            continue;
-        }
-
+    GamepadState* state = findOutputStateForPlayer(controllerNumber);
+    if (state != nullptr) {
         uint32_t reportPeriodMs = reportRateHz ? SDL_max(1000U / reportRateHz, 1U) : 0;
+
         switch (motionType) {
         case LI_MOTION_TYPE_ACCEL:
             state->accelReportPeriodMs = reportPeriodMs;
@@ -1077,11 +1055,8 @@ void SdlInputHandler::setControllerLED(uint16_t controllerNumber, uint8_t r, uin
     }
 
 #if SDL_VERSION_ATLEAST(2, 0, 14)
-    for (int i = 0; i < MAX_GAMEPADS; i++) {
-        GamepadState* state = &m_GamepadState[i];
-        if (state->controller == nullptr || state->index != (short)controllerNumber) {
-            continue;
-        }
+    GamepadState* state = findOutputStateForPlayer(controllerNumber);
+    if (state != nullptr) {
         SDL_GameControllerSetLED(state->controller, r, g, b);
     }
 #endif
@@ -1091,31 +1066,9 @@ void SdlInputHandler::setAdaptiveTriggers(uint16_t controllerNumber, DualSenseOu
 {
 #if SDL_VERSION_ATLEAST(2, 0, 16)
     if (controllerNumber < MAX_GAMEPADS && report != nullptr) {
-        bool sent = false;
-        for (int i = 0; i < MAX_GAMEPADS; i++) {
-            GamepadState* state = &m_GamepadState[i];
-            if (state->controller == nullptr ||
-                state->index != (short)controllerNumber ||
-                SDL_GameControllerGetType(state->controller) != SDL_CONTROLLER_TYPE_PS5) {
-                continue;
-            }
-
-            const int rc = SDL_GameControllerSendEffect(state->controller, report, sizeof(*report));
-            sent = true;
-            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                        "Adaptive triggers player %d slot %d flags 0x%x types %u/%u rc %d%s",
-                        controllerNumber,
-                        i,
-                        report->validFlag0,
-                        report->leftTriggerEffectType,
-                        report->rightTriggerEffectType,
-                        rc,
-                        rc != 0 ? SDL_GetError() : "");
-        }
-        if (!sent) {
-            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                        "Adaptive triggers for player %d had no PS5 gamepad",
-                        controllerNumber);
+        GamepadState* state = findOutputStateForPlayer(controllerNumber);
+        if (state != nullptr && SDL_GameControllerGetType(state->controller) == SDL_CONTROLLER_TYPE_PS5) {
+            SDL_GameControllerSendEffect(state->controller, report, sizeof(*report));
         }
     }
 #endif

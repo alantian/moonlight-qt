@@ -156,6 +156,8 @@ private:
 
     uint8_t moonlightControllerType(SDL_GameController* controller);
 
+    GamepadState* findOutputStateForPlayer(uint16_t controllerNumber);
+
     void sendControllerArrival(GamepadState* state);
 
     void sendGamepadState(GamepadState* state);
