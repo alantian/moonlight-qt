@@ -2393,8 +2393,6 @@ void Session::exec()
 
 DispatchDeferredCleanup:
     m_HostLaunchWarning.clear();
-    delete m_HostRuntimeControl;
-    m_HostRuntimeControl = nullptr;
     // Switch back to synchronous logging mode
     StreamUtils::exitAsyncLoggingMode();
 
@@ -2423,6 +2421,10 @@ DispatchDeferredCleanup:
     delete m_VideoDecoder;
     m_VideoDecoder = nullptr;
     SDL_UnlockMutex(m_DecoderLock);
+
+    // Destroy the host runtime controls after the decoder, since the
+    // decoder reads host metrics from it for the stats overlay.
+    delete m_HostRuntimeControl.exchange(nullptr);
 
     // Propagate state changes from the SDL window back to the Qt window
     //

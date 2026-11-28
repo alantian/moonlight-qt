@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QSemaphore>
+#include <atomic>
 #include <QQuickWindow>
 
 #include <Limelight.h>
@@ -127,7 +128,7 @@ public:
     // Vibeshine in-stream host controls (null outside of the streaming loop)
     HostRuntimeControl* getHostRuntimeControl()
     {
-        return m_HostRuntimeControl;
+        return m_HostRuntimeControl.load();
     }
 
     void setShouldExit(bool quitHostApp = false);
@@ -290,7 +291,7 @@ private:
     Uint32 m_DropAudioEndTime;
 
     Overlay::OverlayManager m_OverlayManager;
-    HostRuntimeControl* m_HostRuntimeControl;
+    std::atomic<HostRuntimeControl*> m_HostRuntimeControl;
 
     static CONNECTION_LISTENER_CALLBACKS k_ConnCallbacks;
     static Session* s_ActiveSession;

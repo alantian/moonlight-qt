@@ -2145,6 +2145,14 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
             stringifyVideoStats(lastTwoWndStats,
                                 Session::get()->getOverlayManager().getOverlayText(Overlay::OverlayDebug),
                                 Session::get()->getOverlayManager().getOverlayMaxTextLength());
+
+            // Append Vibeshine host hardware metrics, if available
+            if (HostRuntimeControl* hostControl = Session::get()->getHostRuntimeControl()) {
+                char* overlayText = Session::get()->getOverlayManager().getOverlayText(Overlay::OverlayDebug);
+                int used = (int)strlen(overlayText);
+                hostControl->appendHostStats(&overlayText[used],
+                                             Session::get()->getOverlayManager().getOverlayMaxTextLength() - used);
+            }
             Session::get()->getOverlayManager().setOverlayTextUpdated(Overlay::OverlayDebug);
         }
 

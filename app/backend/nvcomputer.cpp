@@ -178,6 +178,7 @@ NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
     this->virtualDisplayHdrCapable = this->virtualDisplayCapable && xmlFlag("VirtualDisplayHDRCapable");
 
     this->sleepActionSupportedAndAllowed = PowerActions::advertised(serverInfo);
+    this->hardwareMetricsVersion = NvHTTP::getXmlString(serverInfo, "HardwareMetricsVersion").toInt();
 
     this->displayModes = NvHTTP::getDisplayModeList(serverInfo);
     std::stable_sort(this->displayModes.begin(), this->displayModes.end(),
@@ -577,6 +578,7 @@ bool NvComputer::update(const NvComputer& that)
     ASSIGN_IF_CHANGED(pairState);
     ASSIGN_IF_CHANGED(serverCodecModeSupport);
     ASSIGN_IF_CHANGED(sleepActionSupportedAndAllowed);
+    ASSIGN_IF_CHANGED(hardwareMetricsVersion);
     ASSIGN_IF_CHANGED(currentGameId);
     ASSIGN_IF_CHANGED(activeAddress);
     ASSIGN_IF_CHANGED(state);

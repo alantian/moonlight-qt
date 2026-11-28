@@ -106,6 +106,8 @@ public:
     bool virtualDisplayHdrCapable;
     // Optional /serverinfo extension; absent fields never imply integration.
     bool sleepActionSupportedAndAllowed = false;
+    // Vibeshine HardwareMetricsVersion (only non-zero over paired HTTPS when enabled)
+    int hardwareMetricsVersion = 0;
 
     // Persisted traits
     NvAddress localAddress;

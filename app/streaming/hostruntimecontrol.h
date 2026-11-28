@@ -15,6 +15,9 @@ namespace Overlay { class OverlayManager; }
 // Talks to Vibeshine's optional in-stream HTTPS endpoints from a background
 // thread, so the SDL/UI thread never blocks on the network:
 //  - runtime bitrate changes (GET /bitrate), gated by /api/abr/capabilities
+//  - host hardware metrics (GET /api/hardware-metrics), gated by the
+//    HardwareMetricsVersion=1 serverinfo field, polled only while the
+//    performance overlay is visible
 //
 // Every feature is detected first; on stock Sunshine/GFE nothing is sent
 // beyond a single capability probe when the user asks for it.
@@ -30,6 +33,10 @@ public:
 
     // Step the stream bitrate up (+1) or down (-1). Non-blocking.
     void requestBitrateStep(int direction);
+
+    // Appends the latest host metrics text (if any) to the stats overlay buffer.
+    // Safe to call from any thread.
+    void appendHostStats(char* output, int length);
 
     struct State;
 

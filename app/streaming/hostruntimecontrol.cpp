@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QStringList>
 #include <QThread>
 
 #include <chrono>
@@ -21,6 +22,13 @@ using Clock = std::chrono::steady_clock;
 #define BITRATE_TOAST_DURATION std::chrono::seconds(3)
 #define MIN_RUNTIME_BITRATE_KBPS 500
 #define MAX_RUNTIME_BITRATE_KBPS 500000
+
+// Hardware metrics: low poll rate, never faster than the host's interval_ms
+#define METRICS_MIN_POLL_INTERVAL std::chrono::milliseconds(2000)
+#define METRICS_MAX_BACKOFF std::chrono::milliseconds(30000)
+#define METRICS_OVERLAY_CHECK_INTERVAL std::chrono::milliseconds(1000)
+// The host answers 409 until our video transport is RUNNING
+#define METRICS_STARTUP_GRACE std::chrono::seconds(15)
 
 struct HostRuntimeControl::State
 {
@@ -43,6 +51,13 @@ struct HostRuntimeControl::State
     int currentBitrateKbps = 0;
     int requestedBitrateKbps = 0;
     bool bitratePending = false;
+
+    // Hardware metrics
+    bool metricsEnabled = false;
+    Clock::time_point metricsStart;
+    Clock::time_point metricsNextPoll;
+    std::chrono::milliseconds metricsBackoff = METRICS_MIN_POLL_INTERVAL;
+    QByteArray metricsText;
 
     // Status toast
     bool toastVisible = false;
@@ -148,6 +163,106 @@ static void handleBitrateRequest(HostRuntimeControl::State& state, std::unique_l
     }
 }
 
+static QString formatHardwareMetrics(const QJsonObject& root)
+{
+    QStringList lines;
+
+    QJsonObject cpu = root.value("cpu").toObject();
+    if (cpu.contains("cpu_usage_percent")) {
+        lines.append(QString("Host CPU usage: %1%").arg(cpu.value("cpu_usage_percent").toDouble(), 0, 'f', 0));
+    }
+
+    const QJsonArray gpus = root.value("gpus").toArray();
+    for (const QJsonValue& gpuValue : gpus) {
+        QJsonObject gpu = gpuValue.toObject();
+        QJsonObject m = gpu.value("metrics").toObject();
+        QStringList parts;
+
+        if (m.contains("gpu_usage_percent")) {
+            parts.append(QString("%1% load").arg(m.value("gpu_usage_percent").toDouble(), 0, 'f', 0));
+        }
+        if (m.contains("gpu_encoder_percent")) {
+            parts.append(QString("%1% encoder").arg(m.value("gpu_encoder_percent").toDouble(), 0, 'f', 0));
+        }
+        if (m.contains("gpu_temperature_c")) {
+            parts.append(QString("%1 °C").arg(m.value("gpu_temperature_c").toDouble(), 0, 'f', 0));
+        }
+        if (m.contains("gpu_vram_used_mb")) {
+            QString vram = QString("VRAM %1 MB").arg(m.value("gpu_vram_used_mb").toDouble(), 0, 'f', 0);
+            if (m.contains("gpu_vram_usage_percent")) {
+                vram += QString(" (%1%)").arg(m.value("gpu_vram_usage_percent").toDouble(), 0, 'f', 0);
+            }
+            parts.append(vram);
+        }
+        else if (m.contains("gpu_vram_usage_percent")) {
+            parts.append(QString("VRAM %1%").arg(m.value("gpu_vram_usage_percent").toDouble(), 0, 'f', 0));
+        }
+
+        if (!parts.isEmpty()) {
+            QString name = gpu.value("name").toString().left(40);
+            lines.append(QString("Host GPU%1: %2")
+                             .arg(name.isEmpty() ? QString() : " (" + name + ")",
+                                  parts.join(", ")));
+        }
+    }
+
+    return lines.join('\n');
+}
+
+static void handleMetricsPoll(HostRuntimeControl::State& state, std::unique_lock<std::mutex>& lock, NvHTTP& http)
+{
+    // Only poll while somebody is looking at the stats overlay
+    if (state.overlay == nullptr || !state.overlay->isOverlayEnabled(Overlay::OverlayDebug)) {
+        state.metricsNextPoll = Clock::now() + METRICS_OVERLAY_CHECK_INTERVAL;
+        return;
+    }
+
+    lock.unlock();
+
+    int status = 0;
+    QByteArray body;
+    try {
+        body = http.getJsonApi("api/hardware-metrics", HOST_RUNTIME_REQUEST_TIMEOUT_MS, status);
+    } catch (const std::exception& e) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Host hardware metrics request failed: %s",
+                    e.what());
+    }
+
+    QString text;
+    std::chrono::milliseconds interval = METRICS_MIN_POLL_INTERVAL;
+    if (status == 200) {
+        QJsonObject root = QJsonDocument::fromJson(body).object();
+        if (root.value("version").toInt() == 1) {
+            text = formatHardwareMetrics(root);
+            interval = qMax(interval, std::chrono::milliseconds(root.value("interval_ms").toInt()));
+        }
+    }
+
+    lock.lock();
+
+    if (status == 200) {
+        state.metricsText = text.toUtf8();
+        state.metricsBackoff = METRICS_MIN_POLL_INTERVAL;
+        state.metricsNextPoll = Clock::now() + interval;
+    }
+    else if (status == 403 ||
+             (status == 409 && Clock::now() - state.metricsStart > METRICS_STARTUP_GRACE)) {
+        // Disabled, not authorized, or no running video for us: stop for this session
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Host hardware metrics unavailable (HTTP %d); polling stopped",
+                    status);
+        state.metricsText.clear();
+        state.metricsEnabled = false;
+    }
+    else {
+        // 409 during stream startup, 503 busy, or a transport error: back off
+        state.metricsText.clear();
+        state.metricsNextPoll = Clock::now() + state.metricsBackoff;
+        state.metricsBackoff = qMin(state.metricsBackoff * 2, METRICS_MAX_BACKOFF);
+    }
+}
+
 static void runWorker(std::shared_ptr<HostRuntimeControl::State> state)
 {
     NvHTTP http(state->address, state->httpsPort, state->serverCert, state->useTrueUid);
@@ -155,8 +270,15 @@ static void runWorker(std::shared_ptr<HostRuntimeControl::State> state)
     std::unique_lock<std::mutex> lock(state->lock);
     for (;;) {
         auto wakeCondition = [&state] { return state->stopping || state->bitratePending; };
-        if (state->toastVisible) {
-            state->cv.wait_until(lock, state->toastExpiry, wakeCondition);
+        if (state->toastVisible || state->metricsEnabled) {
+            Clock::time_point deadline = Clock::time_point::max();
+            if (state->toastVisible) {
+                deadline = qMin(deadline, state->toastExpiry);
+            }
+            if (state->metricsEnabled) {
+                deadline = qMin(deadline, state->metricsNextPoll);
+            }
+            state->cv.wait_until(lock, deadline, wakeCondition);
         }
         else {
             state->cv.wait(lock, wakeCondition);
@@ -171,6 +293,9 @@ static void runWorker(std::shared_ptr<HostRuntimeControl::State> state)
         if (state->bitratePending) {
             handleBitrateRequest(*state, lock, http);
         }
+        else if (state->metricsEnabled && Clock::now() >= state->metricsNextPoll) {
+            handleMetricsPoll(*state, lock, http);
+        }
     }
 }
 
@@ -184,7 +309,9 @@ HostRuntimeControl::HostRuntimeControl(NvComputer* computer, Overlay::OverlayMan
         m_State->httpsPort = computer->activeHttpsPort;
         m_State->serverCert = computer->serverCert;
         m_State->useTrueUid = !computer->isNvidiaServerSoftware;
+        m_State->metricsEnabled = computer->hardwareMetricsVersion == 1;
     }
+    m_State->metricsStart = m_State->metricsNextPoll = Clock::now();
     m_State->overlay = &overlayManager;
     m_State->currentBitrateKbps = m_State->requestedBitrateKbps = initialBitrateKbps;
 
@@ -192,6 +319,7 @@ HostRuntimeControl::HostRuntimeControl(NvComputer* computer, Overlay::OverlayMan
     if (computer->isNvidiaServerSoftware || m_State->serverCert.isNull()) {
         m_Thread = nullptr;
         m_State->runtimeBitrate = State::Support::Unsupported;
+        m_State->metricsEnabled = false;
         return;
     }
 
@@ -238,4 +366,19 @@ void HostRuntimeControl::requestBitrateStep(int direction)
     m_State->bitratePending = true;
     m_State->showToast(QObject::tr("Bitrate: %1 Mbps…").arg(formatMbps(next)));
     m_State->cv.notify_all();
+}
+
+void HostRuntimeControl::appendHostStats(char* output, int length)
+{
+    if (length <= 1) {
+        return;
+    }
+
+    std::lock_guard<std::mutex> lock(m_State->lock);
+    if (m_State->metricsText.isEmpty()) {
+        return;
+    }
+
+    // Truncation is fine here; snprintf always terminates the string
+    snprintf(output, length, "%s\n", m_State->metricsText.constData());
 }
