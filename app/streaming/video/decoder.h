@@ -108,6 +108,9 @@ typedef struct _DECODER_PARAMETERS {
     // the session was not qualified for VRR; Pacer must not substitute a
     // legacy 60 Hz fallback when this path is requested.
     int vrrDisplayRefreshHz;
+    // Opt-in GPU upscaling (NVIDIA RTX VSR / Intel VPE on D3D11VA,
+    // high-quality libplacebo upscaler on Vulkan). Default off.
+    bool enableVideoSuperResolution = false;
     bool testOnly;
 } DECODER_PARAMETERS, *PDECODER_PARAMETERS;
 

@@ -2978,6 +2978,28 @@ Flickable {
                 }
 
                 CheckBox {
+                    id: videoSuperResolutionCheck
+                    width: parent.width
+                    hoverEnabled: true
+                    text: qsTr("Video Super Resolution (GPU upscaling)")
+                    font.pointSize: 12
+                    visible: Qt.platform.os === "windows" || Qt.platform.os === "linux"
+                    enabled: StreamingPreferences.videoDecoderSelection !== StreamingPreferences.VDS_FORCE_SOFTWARE
+                    checked: StreamingPreferences.videoSuperResolution
+                    onCheckedChanged: {
+                        StreamingPreferences.videoSuperResolution = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 10000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Upscales the stream to the window size on the GPU when it is smaller than the display.") + "\n\n" +
+                                  qsTr("Windows (D3D11): uses NVIDIA RTX Video Super Resolution or Intel Video Super Resolution for SDR streams. Enable RTX Video enhancement in the NVIDIA driver settings. Other GPUs, HDR and PyroWave streams are unaffected.") + "\n\n" +
+                                  qsTr("Linux (Vulkan renderer): uses a higher-quality EWA Lanczos upscaler.") + "\n\n" +
+                                  qsTr("Uses more GPU power. Takes effect at the start of the next stream.")
+                }
+
+                CheckBox {
                     id: unlockBitrate
                     width: parent.width
                     text: qsTr("Unlock bitrate limit (Experimental)")
