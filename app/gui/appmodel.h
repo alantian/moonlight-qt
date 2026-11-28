@@ -46,6 +46,10 @@ public:
     // User-facing label for an app (friendly names for Vibeshine host controls)
     static QString displayName(const NvApp& app);
 
+    // Vibeshine canary: start another Remote Monitor screen in a separate
+    // Moonlight process (one stream per process), keeping this window free.
+    Q_INVOKABLE bool launchExtraMonitorScreen(int appIndex);
+
     Q_INVOKABLE void setAppHidden(int appIndex, bool hidden);
 
     Q_INVOKABLE void setAppDirectLaunch(int appIndex, bool directLaunch);
@@ -75,10 +79,16 @@ private:
 
     bool isAppCurrentlyVisible(const NvApp& app);
 
+    static bool isMonitorOwnerList(const QVector<NvApp>& appList);
+
+    bool isExtraMonitorScreenTile(const NvApp& app) const;
+
     NvComputer* m_Computer;
     BoxArtManager m_BoxArtManager;
     ComputerManager* m_ComputerManager;
     QVector<NvApp> m_VisibleApps, m_AllApps;
     int m_CurrentGameId;
     bool m_ShowHiddenGames;
+    // The host projected the Remote Monitor owner's catalogue to us
+    bool m_MonitorOwner = false;
 };

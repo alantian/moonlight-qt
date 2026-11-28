@@ -255,6 +255,22 @@ CenteredGridView {
                 return
             }
 
+            if (model.hostControl === "addMonitorScreen") {
+                // Vibeshine canary: another screen for the same pairing runs as
+                // its own stream process, so this window stays usable.
+                if (!quitExistingApp) {
+                    // Never spawn processes from Direct Launch
+                    return
+                }
+                var started = appModel.launchExtraMonitorScreen(index)
+                hostActionDialog.title = model.name
+                hostActionDialog.showResult(started ?
+                                                qsTr("Starting another monitor screen in a new Moonlight window.") :
+                                                qsTr("Could not start another Moonlight window for the extra monitor screen."),
+                                            started)
+                return
+            }
+
             if (model.hostControl !== "") {
                 // Vibeshine Remote Monitor/Input, Resume and the running-game copy
                 // join beside the running game, so never ask to quit it.

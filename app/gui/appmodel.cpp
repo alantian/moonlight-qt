@@ -1,5 +1,9 @@
 #include "appmodel.h"
 
+#include <QCoreApplication>
+#include <QDebug>
+#include <QProcess>
+
 AppModel::AppModel(QObject *parent)
     : QAbstractListModel(parent)
 {
@@ -81,6 +85,9 @@ QVariant AppModel::data(const QModelIndex &index, int role) const
     switch (role)
     {
     case NameRole:
+        if (isExtraMonitorScreenTile(app)) {
+            return tr("Add another monitor screen");
+        }
         return displayName(app);
     case RunningRole:
         return m_Computer->currentGameId == app.id;
@@ -102,7 +109,9 @@ QVariant AppModel::data(const QModelIndex &index, int role) const
         case NvApp::HostControl::DisconnectMonitor: return QStringLiteral("disconnectMonitor");
         case NvApp::HostControl::DisconnectInput:   return QStringLiteral("disconnectInput");
         case NvApp::HostControl::Terminate:         return QStringLiteral("terminate");
-        case NvApp::HostControl::RemoteMonitor:     return QStringLiteral("remoteMonitor");
+        case NvApp::HostControl::RemoteMonitor:
+            return isExtraMonitorScreenTile(app) ? QStringLiteral("addMonitorScreen") :
+                                                   QStringLiteral("remoteMonitor");
         case NvApp::HostControl::RemoteInput:       return QStringLiteral("remoteInput");
         case NvApp::HostControl::RunningGame:       return QStringLiteral("runningGame");
         }
@@ -214,9 +223,64 @@ QVector<NvApp> AppModel::getVisibleApps(const QVector<NvApp>& appList)
     return visibleApps;
 }
 
+bool AppModel::isMonitorOwnerList(const QVector<NvApp>& appList)
+{
+    // Vibeshine shows a Remote Monitor owner only Resume + Disconnect Monitor
+    // (master), and since canary 51d06a012 also the Remote Monitor tile, which
+    // then adds another screen for the same pairing. Master never lists both.
+    bool disconnectMonitor = false, remoteMonitor = false;
+    for (const NvApp& app : appList) {
+        switch (app.hostControl()) {
+        case NvApp::HostControl::DisconnectMonitor:
+            disconnectMonitor = true;
+            break;
+        case NvApp::HostControl::RemoteMonitor:
+            remoteMonitor = true;
+            break;
+        default:
+            break;
+        }
+    }
+    return disconnectMonitor && remoteMonitor;
+}
+
+bool AppModel::isExtraMonitorScreenTile(const NvApp& app) const
+{
+    return m_MonitorOwner && app.hostControl() == NvApp::HostControl::RemoteMonitor;
+}
+
+bool AppModel::launchExtraMonitorScreen(int appIndex)
+{
+    Q_ASSERT(appIndex >= 0 && appIndex < m_VisibleApps.count());
+    const NvApp& app = m_VisibleApps.at(appIndex);
+    if (!isExtraMonitorScreenTile(app)) {
+        return false;
+    }
+
+    QString computerUuid;
+    {
+        QReadLocker lock(&m_Computer->lock);
+        computerUuid = m_Computer->uuid;
+    }
+
+    // "moonlight stream <host uuid> <app>": the CLI resolves the host by UUID
+    // and the synthetic tile by its host-provided name. Each process runs one
+    // stream; the host gives every new /launch rikey its own screen.
+    QStringList args { QStringLiteral("stream"), computerUuid, app.name };
+    bool ok = QProcess::startDetached(QCoreApplication::applicationFilePath(), args);
+    if (!ok) {
+        qWarning() << "Failed to start another Moonlight process for an extra Remote Monitor screen";
+    }
+    return ok;
+}
+
 void AppModel::updateAppList(QVector<NvApp> newList)
 {
     m_AllApps = newList;
+
+    bool monitorOwner = isMonitorOwnerList(newList);
+    bool monitorOwnerChanged = monitorOwner != m_MonitorOwner;
+    m_MonitorOwner = monitorOwner;
 
     QVector<NvApp> newVisibleList = getVisibleApps(newList);
 
@@ -272,6 +336,11 @@ void AppModel::updateAppList(QVector<NvApp> newList)
     }
 
     Q_ASSERT(newVisibleList == m_VisibleApps);
+
+    // The Remote Monitor tile's label/action depends on the whole list
+    if (monitorOwnerChanged && !m_VisibleApps.isEmpty()) {
+        emit dataChanged(createIndex(0, 0), createIndex(m_VisibleApps.count() - 1, 0));
+    }
 }
 
 void AppModel::setAppHidden(int appIndex, bool hidden)

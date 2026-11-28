@@ -2370,6 +2370,16 @@ bool Session::startConnectionAsync()
             }
             return false;
         }
+        if ((e.getStatusCode() == 409 || e.getStatusCode() == 403) &&
+                m_App.isHostControl() && *e.getStatusMessage() != '\0') {
+            // Vibeshine Remote Monitor admission (e.g. "The running Remote Monitor
+            // client does not support multiple screens."): the host's text is the
+            // explanation, show it as-is.
+            if (!m_SuppressConnectionErrorDialog) {
+                emit displayLaunchError(QString::fromUtf8(e.getStatusMessage()));
+            }
+            return false;
+        }
         if (!m_SuppressConnectionErrorDialog) {
             emit displayLaunchError(tr("Host returned error: %1").arg(e.toQString()));
         }
