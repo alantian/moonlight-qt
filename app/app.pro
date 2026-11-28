@@ -465,8 +465,9 @@ wayland {
 }
 
 # PyroWave decoding runs on Vulkan. Windows shares D3D11 surfaces; Linux
-# presents the decoded planes through libplacebo. macOS exports MoltenVK images
-# as Metal textures so decoding and presentation share the same GPU planes.
+# presents the decoded planes through libplacebo. Nonary's macOS path (MoltenVK
+# images exported to Metal, sources listed below) presents through its Metal
+# VRR presenter, which is not ported, so macOS builds leave PyroWave off.
 win32:!winrt:contains(QT_ARCH, x86_64):!disable-pyrowave {
     message(PyroWave decoder enabled)
     CONFIG += pyrowave
