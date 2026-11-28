@@ -203,7 +203,8 @@ FocusScope {
         text: settingsShell.activeRow ? settingsShell.activeRow.settingsHelp : ""
         standardButtons: Dialog.Close
         width: Math.min(Style.px(560, hostWindow), hostWindow ? hostWindow.width - Style.px(48, hostWindow) : 560)
-        onClosed: Qt.callLater(function() { if (settingsShell.activeRow) settingsShell.activeRow.forceActiveFocus() })
+        height: hostWindow ? Math.min(implicitHeight, Math.max(0, hostWindow.height - Style.px(48, hostWindow))) : implicitHeight
+        onClosed: Qt.callLater(function() { var rows = settingsShell.settingsFocusItems(); if (rows.indexOf(subject) >= 0) settingsShell.focusRow(subject); else settingsShell.focusContent() })
     }
     ConsoleBackdrop { anchors.fill: parent }
     ListView {
@@ -245,6 +246,47 @@ FocusScope {
     }
     Flickable {
     id: settingsPage
+    visible: !settingsShell.searching || settingsShell.indexing
+    HoverHandler {
+        onPointChanged: {
+            if (!hovered || helpDialog.visible) return
+            // A Flickable attaches declarative pointer handlers to its content item.
+            var viewportPoint = parent.mapToItem(settingsPage, point.position.x, point.position.y)
+            if (!settingsPage.contains(viewportPoint)) {
+                settingsShell.hoverRow = null
+                return
+            }
+            for (var i = 0; i < settingsShell.categoryRows.length; ++i) {
+                var row = settingsShell.categoryRows[i]
+                if (row.visible && row.contains(settingsPage.mapToItem(row, viewportPoint.x, viewportPoint.y))) {
+                    settingsShell.hoverRow = row
+                    return
+                }
+            }
+            settingsShell.hoverRow = null
+        }
+        onHoveredChanged: if (!hovered) settingsShell.hoverRow = null
+    }
+    onWidthChanged: Qt.callLater(settingsShell.reflowAndReveal)
+    onHeightChanged: Qt.callLater(settingsShell.reflowAndReveal)
+    onContentHeightChanged: Qt.callLater(settingsShell.desktopPreferences ? settingsShell.reflowAndReveal : settingsShell.reflowRows)
+    anchors.left: categoryList.right; anchors.leftMargin: settingsShell.desktopPreferences ? 28 : Style.px(40, settingsShell.Window.window)
+    width: settingsShell.desktopPreferences ? form.x + form.width - x - 20 : Math.min(Style.px(760, settingsShell.Window.window), settingsShell.width - x - Style.px(64, settingsShell.Window.window))
+    anchors.top: parent.top; anchors.topMargin: settingsShell.desktopPreferences ? formHeader.y + formHeader.height + 18 : Style.px(24, settingsShell.Window.window)
+    anchors.bottom: settingsShell.desktopPreferences ? parent.bottom : helpPanel.top
+    anchors.bottomMargin: settingsShell.desktopPreferences ? form.y + 12 : 0
+    clip: true
+    Keys.onTabPressed: function(event) { event.accepted = settingsShell.navigateSettings(event.modifiers & Qt.ShiftModifier ? -1 : 1) }
+    Keys.onBacktabPressed: function(event) { event.accepted = settingsShell.navigateSettings(-1) }
+    Keys.onUpPressed: function(event) { event.accepted = settingsShell.navigateSettings(-1) }
+    Keys.onDownPressed: function(event) { event.accepted = settingsShell.navigateSettings(1) }
+    Keys.onLeftPressed: settingsShell.focusCategories()
+    Keys.onMenuPressed: settingsShell.optionsAction()
+    Keys.onEscapePressed: function(event) {
+        if (typeof window !== "undefined" && typeof window.popupHasFocus === "function" && window.popupHasFocus()) { event.accepted = false; return }
+        categoryList.forceActiveFocus()
+    }
+    Keys.onBackPressed: categoryList.forceActiveFocus()
     ComputerModel {
         id: calibrationHosts
         Component.onCompleted: initialize(ComputerManager)
