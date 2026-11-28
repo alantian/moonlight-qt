@@ -727,7 +727,13 @@ public:
             return result;
         }
         const uint64_t beforeUpdate = LiGetMicroseconds();
-        if (!updateColorSpaceForFrame(frame) || !updateVideoRegionSizeForFrame(frame)) {
+        // setHdrMode() replaces the HDR metadata that updateColorSpaceForFrame()
+        // reads, under the render lock on the main thread. Fixed pacing calls
+        // renderFrame() under that lock; take it here for the VRR worker too.
+        acquireRenderLock();
+        const bool colorSpaceUpdated = updateColorSpaceForFrame(frame);
+        releaseRenderLock();
+        if (!colorSpaceUpdated || !updateVideoRegionSizeForFrame(frame)) {
             SDL_Event event{};
             event.type = SDL_RENDER_DEVICE_RESET;
             SDL_PushEvent(&event);
