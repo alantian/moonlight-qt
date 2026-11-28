@@ -791,8 +791,11 @@ void SdlInputHandler::handleControllerDeviceEvent(SDL_ControllerDeviceEvent* eve
             SDL_free((void*)mapping);
         }
 
-        state->hapticsAttached = DualSenseHaptics::attach(state->index, state->controller);
-        state->speakerPcmAttached =
+        // Only open the pad's HID/audio endpoints when the user wants native
+        // DualSense haptics; otherwise no PCM capabilities are advertised.
+        state->hapticsAttached = m_DualSenseHaptics &&
+            DualSenseHaptics::attach(state->index, state->controller);
+        state->speakerPcmAttached = state->hapticsAttached &&
             DualSenseHaptics::speakerReady(state->index);
 
         // Add this gamepad to the gamepad mask

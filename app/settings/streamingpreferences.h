@@ -160,6 +160,7 @@ public:
     Q_PROPERTY(bool swapMouseButtons MEMBER swapMouseButtons NOTIFY mouseButtonsChanged)
     Q_PROPERTY(bool muteOnFocusLoss MEMBER muteOnFocusLoss NOTIFY muteOnFocusLossChanged)
     Q_PROPERTY(bool backgroundGamepad MEMBER backgroundGamepad NOTIFY backgroundGamepadChanged)
+    Q_PROPERTY(bool dualSenseHaptics MEMBER dualSenseHaptics NOTIFY dualSenseHapticsChanged)
     Q_PROPERTY(bool reverseScrollDirection MEMBER reverseScrollDirection NOTIFY reverseScrollDirectionChanged)
     Q_PROPERTY(bool swapFaceButtons MEMBER swapFaceButtons NOTIFY swapFaceButtonsChanged)
     Q_PROPERTY(bool keepAwake MEMBER keepAwake NOTIFY keepAwakeChanged)
@@ -203,6 +204,10 @@ public:
     bool swapMouseButtons;
     bool muteOnFocusLoss;
     bool backgroundGamepad;
+    // Vibeshine DualSense waveform haptics (0x5601) and speaker PCM (0x5602).
+    // Only controls whether this client offers the capabilities; hosts that
+    // don't know them ignore the flags.
+    bool dualSenseHaptics;
     bool reverseScrollDirection;
     bool swapFaceButtons;
     bool keepAwake;
@@ -254,6 +259,7 @@ signals:
     void mouseButtonsChanged();
     void muteOnFocusLossChanged();
     void backgroundGamepadChanged();
+    void dualSenseHapticsChanged();
     void reverseScrollDirectionChanged();
     void swapFaceButtonsChanged();
     void captureSysKeysModeChanged();

@@ -1769,16 +1769,25 @@ bool Session::startConnectionAsync()
                                                                          false);
     }
 
+    // common-c derives ML_FF_HAPTICS_PCM / ML_FF_CONTROLLER_SPEAKER_PCM from
+    // whether these callbacks are set, so leaving them null when the user has
+    // disabled DualSense haptics keeps the session identical to stock.
+    CONNECTION_LISTENER_CALLBACKS connCallbacks = k_ConnCallbacks;
+    ConnListenerControllerSpeakerPcm speakerPcmCallback = nullptr;
+#if (defined(Q_OS_WIN) || defined(Q_OS_LINUX)) && SDL_VERSION_ATLEAST(2, 24, 0)
+    speakerPcmCallback = DualSenseHaptics::receiveSpeaker;
+#endif
+    if (!m_Preferences->dualSenseHaptics) {
+        connCallbacks.controllerHaptics = nullptr;
+        speakerPcmCallback = nullptr;
+    }
+
     int err = LiStartConnectionWithSpeakerPcm(&hostInfo, &m_StreamConfig,
-                                              &k_ConnCallbacks,
+                                              &connCallbacks,
                                               &m_VideoCallbacks,
                                               &m_AudioCallbacks,
                                               NULL, 0, NULL, 0,
-#if (defined(Q_OS_WIN) || defined(Q_OS_LINUX)) && SDL_VERSION_ATLEAST(2, 24, 0)
-                                              DualSenseHaptics::receiveSpeaker);
-#else
-                                              nullptr);
-#endif
+                                              speakerPcmCallback);
     if (err != 0) {
         // We already displayed an error dialog in the stage failure
         // listener.
