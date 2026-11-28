@@ -245,11 +245,12 @@ CenteredGridView {
                     return
                 }
                 if (model.hostControl === "terminate") {
-                    terminateDialog.appIndex = index
+                    terminateDialog.appId = model.appid
+                    terminateDialog.appUuid = model.appUuid
                     terminateDialog.open()
                 }
                 else {
-                    hostActionDialog.start(model.name, index, false)
+                    hostActionDialog.start(model.name, model.appid, model.appUuid, false)
                 }
                 return
             }
@@ -438,19 +439,20 @@ CenteredGridView {
 
     NavigableMessageDialog {
         id: terminateDialog
-        property int appIndex: 0
+        property int appId: 0
+        property string appUuid: ""
         title: qsTr("Terminate stream")
         text: qsTr("Close the active stream and its app on the host? Remote Monitor and Remote Input clients stay connected.")
         standardButtons: Dialog.Yes | Dialog.No
 
-        onAccepted: hostActionDialog.start(title, appIndex, true)
+        onAccepted: hostActionDialog.start(title, appId, appUuid, true)
     }
 
     NavigableMessageDialog {
         id: hostActionDialog
         property bool pending: false
 
-        function start(actionName, appIndex, autoConfirm)
+        function start(actionName, appId, appUuid, autoConfirm)
         {
             title = actionName
             text = qsTr("Waiting for the host...")
@@ -459,7 +461,7 @@ CenteredGridView {
             standardButtons = Dialog.NoButton
             pending = true
             open()
-            appModel.performHostAction(appIndex, autoConfirm)
+            appModel.performHostAction(appId, appUuid, autoConfirm)
         }
 
         function showResult(message, success)

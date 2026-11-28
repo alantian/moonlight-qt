@@ -109,6 +109,8 @@ QVariant AppModel::data(const QModelIndex &index, int role) const
         return QString();
     case HostActionRole:
         return app.isHostAction();
+    case AppUuidRole:
+        return app.uuid;
     default:
         return QVariant();
     }
@@ -127,6 +129,7 @@ QHash<int, QByteArray> AppModel::roleNames() const
     names[AppCollectorGameRole] = "appCollectorGame";
     names[HostControlRole] = "hostControl";
     names[HostActionRole] = "hostAction";
+    names[AppUuidRole] = "appUuid";
 
     return names;
 }
@@ -160,13 +163,19 @@ QString AppModel::displayName(const NvApp& app)
     return app.name;
 }
 
-void AppModel::performHostAction(int appIndex, bool autoConfirm)
+void AppModel::performHostAction(int appId, QString appUuid, bool autoConfirm)
 {
-    Q_ASSERT(appIndex >= 0 && appIndex < m_VisibleApps.count());
-    const NvApp& app = m_VisibleApps.at(appIndex);
-    Q_ASSERT(app.isHostAction());
+    // Look the tile up again: the list may have been refreshed (and rows
+    // shifted) while a confirmation dialog was open. Never send a stale
+    // index's app, which could launch a regular game.
+    for (const NvApp& app : std::as_const(m_VisibleApps)) {
+        if (app.id == appId && app.uuid == appUuid && app.isHostAction()) {
+            m_ComputerManager->performHostAction(m_Computer, app, autoConfirm);
+            return;
+        }
+    }
 
-    m_ComputerManager->performHostAction(m_Computer, app, autoConfirm);
+    emit hostActionCompleted(tr("This action is no longer offered by the host."), false);
 }
 
 void AppModel::handleHostActionCompleted(QString uuid, QString message, bool success)

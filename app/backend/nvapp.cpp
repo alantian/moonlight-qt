@@ -72,6 +72,11 @@ bool NvApp::lessThan(const NvApp& app1, const NvApp& app2)
         return rank1 < rank2;
     }
 
+    if (rank1 == 0) {
+        // Regular apps: unchanged stock ordering (users pad names to order them)
+        return app1.name.toLower() < app2.name.toLower();
+    }
+
     // The host pads control titles with leading spaces to rank them in
     // clients that sort by name; ignore that padding.
     return app1.name.trimmed().toLower() < app2.name.trimmed().toLower();
