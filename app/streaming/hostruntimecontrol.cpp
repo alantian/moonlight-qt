@@ -9,6 +9,7 @@
 #include <QJsonObject>
 #include <QStringList>
 #include <QThread>
+#include <QCoreApplication>
 
 #include <chrono>
 #include <condition_variable>
@@ -345,7 +346,18 @@ HostRuntimeControl::~HostRuntimeControl()
     m_State->cv.notify_all();
 
     // The thread deletes itself when finished. We don't join it here because
-    // that would stall the UI thread on an in-flight request.
+    // that would stall the UI thread on an in-flight request. However, if the
+    // app quits while a request is still running, give the worker a bounded
+    // chance to finish so it doesn't run Qt networking code during static
+    // teardown. NvHTTP aborts in-flight requests on aboutToQuit() too. Using
+    // the thread as the context object auto-disconnects once it is deleted.
+    if (m_Thread != nullptr) {
+        QThread* thread = m_Thread;
+        QObject::connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit,
+                         thread, [thread] {
+            thread->wait(HOST_RUNTIME_REQUEST_TIMEOUT_MS + 1000);
+        });
+    }
 }
 
 void HostRuntimeControl::requestBitrateStep(int direction)
