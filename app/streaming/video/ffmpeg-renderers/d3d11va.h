@@ -132,6 +132,15 @@ private:
     bool checkDecoderSupport(IDXGIAdapter* adapter);
     bool createDeviceByAdapterIndex(int adapterIndex, bool* adapterNotFound = nullptr);
     bool setupSharedDevice(IDXGIAdapter1* adapter);
+
+    // Video Super Resolution: NVIDIA RTX VSR / Intel VPE scaling through the
+    // D3D11 video processor (opt-in, SDR 4:2:0 D3D11VA streams only)
+    bool setupVideoSuperResolution();
+    bool setupVsrFrameResources();
+    bool setupVsrOutputResources();
+    bool setVsrVendorExtension(bool enable);
+    void disableVideoSuperResolution(const char* reason);
+    void applyVsrState(AVFrame* frame);
     bool createSharedFencePair(UINT64 initialValue,
                                ID3D11Device5* dev1, ID3D11Device5* dev2,
                                Microsoft::WRL::ComPtr<ID3D11Fence>& dev1Fence,
@@ -305,6 +314,22 @@ private:
     Microsoft::WRL::ComPtr<ID3D11PixelShader> m_OverlayPixelShader;
 
     AVBufferRef* m_HwDeviceContext;
+
+    // Video Super Resolution state. When m_VsrActive, m_VideoTexture is the
+    // video processor input and m_VsrOutputTexture (aspect-fit window size,
+    // RGBA) is what the final quad samples.
+    UINT m_RenderAdapterVendorId = 0;
+    bool m_VsrActive = false;
+    // Video processor stream/output state must be (re)applied on the render thread
+    bool m_VsrStateDirty = false;
+    Microsoft::WRL::ComPtr<ID3D11VideoDevice> m_VsrVideoDevice;
+    Microsoft::WRL::ComPtr<ID3D11VideoContext1> m_VsrVideoContext;
+    Microsoft::WRL::ComPtr<ID3D11VideoProcessorEnumerator> m_VsrEnumerator;
+    Microsoft::WRL::ComPtr<ID3D11VideoProcessor> m_VsrProcessor;
+    Microsoft::WRL::ComPtr<ID3D11VideoProcessorInputView> m_VsrInputView;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> m_VsrOutputTexture;
+    Microsoft::WRL::ComPtr<ID3D11VideoProcessorOutputView> m_VsrOutputView;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> m_VsrOutputSrv;
 
     // PyroWave: planes written by the Vulkan decoder (null for other codecs)
     LUID m_RenderAdapterLuid = {};

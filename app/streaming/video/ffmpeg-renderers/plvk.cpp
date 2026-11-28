@@ -769,10 +769,33 @@ bool PlVkRenderer::supportsUltraLowLatencyOnWindow(SDL_Window* window, int refre
 }
 #endif
 
+pl_render_params PlVkRenderer::videoRenderParams() const
+{
+    pl_render_params params = pl_render_fast_params;
+    if (m_HighQualityUpscaling) {
+        // Only the upscaler changes: downscaling, debanding, peak detection
+        // and the rest of the fast path stay as they are.
+        params.upscaler = &pl_filter_ewa_lanczossharp;
+    }
+    return params;
+}
+
 bool PlVkRenderer::initialize(PDECODER_PARAMETERS params)
 {
     m_Window = params->window;
     m_MaxVideoFps = params->frameRate;
+    // Like the D3D11 path, VSR is limited to SDR non-PyroWave streams: HDR
+    // and the latency-critical PyroWave path keep the fast bilinear upscaler.
+    m_HighQualityUpscaling = params->enableVideoSuperResolution &&
+            !(params->videoFormat & (VIDEO_FORMAT_MASK_10BIT | VIDEO_FORMAT_MASK_PYROWAVE));
+    if (m_HighQualityUpscaling) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Video Super Resolution: using libplacebo EWA Lanczos (sharp) upscaling");
+    }
+    else if (params->enableVideoSuperResolution) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Video Super Resolution: not used for HDR or PyroWave streams");
+    }
 
     unsigned int instanceExtensionCount = 0;
     if (!SDL_Vulkan_GetInstanceExtensions(params->window, &instanceExtensionCount, nullptr)) {
@@ -2266,7 +2289,7 @@ void PlVkRenderer::prepareImage(const std::shared_ptr<PreparedImage>& image)
         image->sourceColor = source.color;
         pl_frame_from_swapchain(&target, &image->target);
         rendered = renderMappedImage(m_PreparationRenderer, source, target,
-                                     pl_render_fast_params);
+                                     videoRenderParams());
         pl_gpu_flush(m_Vulkan->gpu);
     }
     image->timing.renderEndUs = LiGetMicroseconds();
@@ -3066,7 +3089,7 @@ void PlVkRenderer::renderFrame(AVFrame *frame)
 #endif
 
     // Render the video image and overlays into the swapchain buffer
-    auto renderParams = pl_render_fast_params;
+    auto renderParams = videoRenderParams();
     if (m_GpuTrace && m_VrrPreparingFrame) {
         renderParams.info_callback = gpuRenderInfo;
         renderParams.info_priv = this;

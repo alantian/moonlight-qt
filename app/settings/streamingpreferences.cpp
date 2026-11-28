@@ -52,6 +52,7 @@
 #define SER_ABSTOUCHMODE "abstouchmode"
 #define SER_STARTWINDOWED "startwindowed"
 #define SER_FRAMEPACING "framepacing"
+#define SER_VIDEOSUPERRESOLUTION "videosuperresolution"
 #define SER_CONNWARNINGS "connwarnings"
 #define SER_HIDEVRRBUFFERWARNINGS "hidevrrbufferwarnings"
 #define SER_CONFWARNINGS "confwarnings"
@@ -236,6 +237,7 @@ void StreamingPreferences::reload()
     absoluteMouseMode = settings.value(SER_ABSMOUSEMODE, false).toBool();
     absoluteTouchMode = settings.value(SER_ABSTOUCHMODE, true).toBool();
     framePacing = settings.value(SER_FRAMEPACING, false).toBool();
+    videoSuperResolution = settings.value(SER_VIDEOSUPERRESOLUTION, false).toBool();
     connectionWarnings = settings.value(SER_CONNWARNINGS, true).toBool();
     hideVrrBufferWarnings = settings.value(SER_HIDEVRRBUFFERWARNINGS, false).toBool();
     configurationWarnings = settings.value(SER_CONFWARNINGS, true).toBool();
@@ -465,6 +467,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_ABSMOUSEMODE, absoluteMouseMode);
     settings.setValue(SER_ABSTOUCHMODE, absoluteTouchMode);
     settings.setValue(SER_FRAMEPACING, framePacing);
+    settings.setValue(SER_VIDEOSUPERRESOLUTION, videoSuperResolution);
     settings.setValue(SER_CONNWARNINGS, connectionWarnings);
     settings.setValue(SER_HIDEVRRBUFFERWARNINGS, hideVrrBufferWarnings);
     settings.setValue(SER_CONFWARNINGS, configurationWarnings);

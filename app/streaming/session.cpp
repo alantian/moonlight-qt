@@ -383,7 +383,8 @@ bool Session::chooseDecoder(StreamingPreferences::VideoDecoderSelection vds,
                             bool enableVrr, bool preferVrrRenderer, int vrrDisplayRefreshHz,
                             [[maybe_unused]] bool* effectiveVrr, bool smoothVrrFrameTiming,
                             bool gamescopeMailbox, int vrrLatencyMode, bool gamescopeRepaint,
-                            VrrTimingOptions vrrTimingOptions, bool ultraLowLatencyVrr)
+                            VrrTimingOptions vrrTimingOptions, bool ultraLowLatencyVrr,
+                            bool enableVideoSuperResolution)
 {
     DECODER_PARAMETERS params = {};
 
@@ -411,6 +412,7 @@ bool Session::chooseDecoder(StreamingPreferences::VideoDecoderSelection vds,
     params.gamescopeRepaint = gamescopeRepaint;
     params.smoothVrrFrameTiming = smoothVrrFrameTiming;
     params.vrrDisplayRefreshHz = vrrDisplayRefreshHz;
+    params.enableVideoSuperResolution = enableVideoSuperResolution && !testOnly;
     params.testOnly = testOnly;
     params.vds = vds;
     params.renderer = renderer;
@@ -831,6 +833,7 @@ void Session::snapshotPresentationSettings(SDL_Window* window)
     m_PresentationSettings.gamescopeRepaint = false; // Retired repaint experiment.
     m_PresentationSettings.gamescopeMailbox = false; // Retired Mailbox experiment.
     m_PresentationSettings.smoothVrrFrameTiming = m_Preferences->smoothVrrFrameTiming;
+    m_PresentationSettings.videoSuperResolution = m_Preferences->videoSuperResolution;
 
     if (requestedVrr) {
         bool hasAdaptiveDisplay = true;
@@ -3175,7 +3178,8 @@ void Session::exec()
                                m_PresentationSettings.vrrLatencyMode,
                                m_PresentationSettings.gamescopeRepaint,
                                m_PresentationSettings.vrrTimingOptions,
-                               m_PresentationSettings.enableVrr && m_PresentationSettings.ultraLowLatencyVrr)) {
+                               m_PresentationSettings.enableVrr && m_PresentationSettings.ultraLowLatencyVrr,
+                               m_PresentationSettings.videoSuperResolution)) {
                 SDL_UnlockMutex(m_DecoderLock);
                 SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                              "Failed to recreate decoder after reset");

@@ -122,6 +122,10 @@ private:
     static void gpuRenderInfo(void* opaque, const pl_render_info* info);
     bool renderMappedImage(pl_renderer renderer, const pl_frame& source,
                            pl_frame target, const pl_render_params& params);
+    // pl_render_fast_params, plus the high-quality upscaler when the
+    // opt-in Video Super Resolution setting is enabled.
+    pl_render_params videoRenderParams() const;
+    bool m_HighQualityUpscaling = false;
     std::unique_ptr<GpuTrace> m_GpuTrace;
     int64_t m_GpuTracePts = -1;
     uint64_t m_GpuTraceOutputUs = 0;

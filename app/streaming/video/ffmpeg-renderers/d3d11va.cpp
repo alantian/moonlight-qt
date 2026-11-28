@@ -299,6 +299,15 @@ D3D11VARenderer::~D3D11VARenderer()
 
     m_VideoTexture.Reset();
 
+    m_VsrOutputSrv.Reset();
+    m_VsrOutputView.Reset();
+    m_VsrOutputTexture.Reset();
+    m_VsrInputView.Reset();
+    m_VsrProcessor.Reset();
+    m_VsrEnumerator.Reset();
+    m_VsrVideoContext.Reset();
+    m_VsrVideoDevice.Reset();
+
     for (auto& buffer : m_OverlayVertexBuffers) {
         buffer.Reset();
     }
@@ -713,6 +722,7 @@ bool D3D11VARenderer::createDeviceByAdapterIndex(int adapterIndex, bool* adapter
     }
 
     m_RenderAdapterIndex = adapterIndex;
+    m_RenderAdapterVendorId = adapterDesc.VendorId;
     m_VrrRenderAdapterLuidValid = true;
     m_VrrRenderAdapterLuid = packLuid(adapterDesc.AdapterLuid);
     success = true;
@@ -1023,6 +1033,11 @@ bool D3D11VARenderer::initialize(PDECODER_PARAMETERS params)
         }
     }
 
+    if (m_DecoderParams.enableVideoSuperResolution) {
+        // Opt-in and best effort: failure leaves the normal render path untouched
+        setupVideoSuperResolution();
+    }
+
     if (!setupRenderingResources()) {
         return false;
     }
@@ -1176,7 +1191,9 @@ void D3D11VARenderer::bindVideoVertexBuffer(bool frameChanged, AVFrame* frame)
         // no padding and no FFmpeg frames context.
         float uMax = 1.0f;
         float vMax = 1.0f;
-        if (frame->hw_frames_ctx != nullptr) {
+        // The VSR output texture is exactly the aspect-fit output size with
+        // no padding, so it is sampled in full.
+        if (frame->hw_frames_ctx != nullptr && !m_VsrActive) {
             auto framesContext = (AVHWFramesContext*)frame->hw_frames_ctx->data;
             uMax = (float)frame->width / framesContext->width;
             vMax = (float)frame->height / framesContext->height;
@@ -1702,15 +1719,49 @@ bool D3D11VARenderer::renderVideo(AVFrame* frame, uint64_t decodeBoundary)
 
     bool frameChanged = hasFrameFormatChanged(frame);
 
+    if (m_VsrActive && !m_VsrOutputView && !setupVsrOutputResources()) {
+        disableVideoSuperResolution("failed to create the output texture");
+    }
+
+    if (m_VsrActive) {
+        // Scale (and convert to RGB) with the GPU vendor's super resolution
+        // video processor. m_VideoTexture holds the copied decoder output.
+        if (frameChanged || m_VsrStateDirty) {
+            applyVsrState(frame);
+        }
+
+        D3D11_VIDEO_PROCESSOR_STREAM stream = {};
+        stream.Enable = TRUE;
+        stream.pInputSurface = m_VsrInputView.Get();
+        HRESULT hr = m_VsrVideoContext->VideoProcessorBlt(m_VsrProcessor.Get(), m_VsrOutputView.Get(),
+                                                          0, 1, &stream);
+        if (FAILED(hr)) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "ID3D11VideoContext::VideoProcessorBlt() failed: %x",
+                         hr);
+            // Fall back to the normal shader path for this and later frames
+            disableVideoSuperResolution("video processor blit failed");
+        }
+    }
+
     // Bind our vertex buffer
     bindVideoVertexBuffer(frameChanged, frame);
 
-    // Bind our CSC shader (and constant buffer, if required)
+    // Bind our CSC shader (and constant buffer, if required). This also runs
+    // with VSR so the CSC constants are current if VSR is later disabled.
     bindColorConversion(frameChanged, frame);
 
     // Bind SRVs for this frame
-    ID3D11ShaderResourceView* frameSrvs[] = { m_VideoTextureResourceViews[srvIndex][0].Get(), m_VideoTextureResourceViews[srvIndex][1].Get() };
-    m_RenderDeviceContext->PSSetShaderResources(0, 2, frameSrvs);
+    if (m_VsrActive) {
+        // The video processor already produced RGB; just sample it
+        m_RenderDeviceContext->PSSetShader(m_OverlayPixelShader.Get(), nullptr, 0);
+        ID3D11ShaderResourceView* vsrSrv = m_VsrOutputSrv.Get();
+        m_RenderDeviceContext->PSSetShaderResources(0, 1, &vsrSrv);
+    }
+    else {
+        ID3D11ShaderResourceView* frameSrvs[] = { m_VideoTextureResourceViews[srvIndex][0].Get(), m_VideoTextureResourceViews[srvIndex][1].Get() };
+        m_RenderDeviceContext->PSSetShaderResources(0, 2, frameSrvs);
+    }
 
     // Draw the video
     m_RenderDeviceContext->DrawIndexed(6, 0, 0);
@@ -2004,6 +2055,11 @@ bool D3D11VARenderer::notifyWindowChanged(PWINDOW_STATE_CHANGE_INFO stateInfo)
         if (!setupSwapchainDependentResources()) {
             unlockPresentation();
             return false;
+        }
+
+        // The VSR output texture is sized to the window
+        if (m_VsrActive && !setupVsrOutputResources()) {
+            disableVideoSuperResolution("failed to resize the output texture");
         }
 
         // A same-monitor mode switch can arrive only as SIZE_CHANGED while
@@ -4191,6 +4247,11 @@ bool D3D11VARenderer::setupFrameRenderingResources(AVHWFramesContext* framesCont
         if (!setupVideoTexture(framesContext)) {
             return false;
         }
+
+        // With VSR, that texture is also the video processor input
+        if (m_VsrActive && !setupVsrFrameResources()) {
+            disableVideoSuperResolution("failed to create video processor views");
+        }
     }
 
     return true;
@@ -4230,7 +4291,20 @@ bool D3D11VARenderer::setupVideoTexture(AVHWFramesContext* framesContext)
     texDesc.CPUAccessFlags = 0;
     texDesc.MiscFlags = 0;
 
-    hr = m_RenderDevice->CreateTexture2D(&texDesc, nullptr, &m_VideoTexture);
+    if (m_VsrActive) {
+        // Video processor input surfaces need the render target bind flag
+        texDesc.BindFlags |= D3D11_BIND_RENDER_TARGET;
+        hr = m_RenderDevice->CreateTexture2D(&texDesc, nullptr, m_VideoTexture.ReleaseAndGetAddressOf());
+        if (FAILED(hr)) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                        "ID3D11Device::CreateTexture2D() (VSR input) failed: %x",
+                        hr);
+            disableVideoSuperResolution("the decoder format cannot be a video processor input");
+            texDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        }
+    }
+
+    hr = m_VsrActive ? S_OK : m_RenderDevice->CreateTexture2D(&texDesc, nullptr, m_VideoTexture.ReleaseAndGetAddressOf());
     if (FAILED(hr)) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "ID3D11Device::CreateTexture2D() failed: %x",
@@ -4327,4 +4401,383 @@ QString D3D11VARenderer::getCalibrationIdentity()
         .arg(m_CompositionPresenter.active() ? "composition" : "dxgi")
         .arg(1).arg(m_CompositionPresenter.active() ? 1 : 0) +
         (m_DxgiWaitableActive ? QString("|waitable=2") : QString());
+}
+
+// Video Super Resolution
+//
+// Ported from qiin2333/moonlight-qt (originally by Bruno MARTIN): the decoded
+// frame is copied into m_VideoTexture as usual, then the D3D11 video processor
+// converts it to RGB and scales it to the aspect-fit output size with the
+// GPU vendor's super resolution extension enabled. The final quad samples
+// that RGB texture 1:1 with the overlay shader.
+//
+// Only NVIDIA (RTX Video Super Resolution) and Intel (VPE super resolution)
+// expose this through D3D11 video processor extensions. AMD needs the AMF SDK,
+// which this tree does not ship. HDR, 4:4:4 and PyroWave streams keep the
+// normal shader path.
+
+static const UINT k_VendorIdNvidia = 0x10DE;
+static const UINT k_VendorIdIntel = 0x8086;
+
+bool D3D11VARenderer::setupVideoSuperResolution()
+{
+    SDL_assert(!m_VsrActive);
+
+    if (isPyroWave()) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Video Super Resolution: not used for PyroWave streams");
+        return false;
+    }
+    if (m_DecoderParams.videoFormat & (VIDEO_FORMAT_MASK_10BIT | VIDEO_FORMAT_MASK_YUV444)) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Video Super Resolution: only used for SDR 4:2:0 streams");
+        return false;
+    }
+    if (m_RenderAdapterVendorId != k_VendorIdNvidia && m_RenderAdapterVendorId != k_VendorIdIntel) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Video Super Resolution: unsupported GPU vendor %04x (NVIDIA or Intel required)",
+                    m_RenderAdapterVendorId);
+        return false;
+    }
+
+    HRESULT hr = m_RenderDevice.As(&m_VsrVideoDevice);
+    if (FAILED(hr)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Video Super Resolution: ID3D11Device::QueryInterface(ID3D11VideoDevice) failed: %x",
+                    hr);
+        disableVideoSuperResolution("no video device");
+        return false;
+    }
+
+    hr = m_RenderDeviceContext.As(&m_VsrVideoContext);
+    if (FAILED(hr)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Video Super Resolution: ID3D11DeviceContext::QueryInterface(ID3D11VideoContext1) failed: %x",
+                    hr);
+        disableVideoSuperResolution("no video context");
+        return false;
+    }
+
+    D3D11_VIDEO_PROCESSOR_CONTENT_DESC contentDesc = {};
+    contentDesc.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+    contentDesc.InputFrameRate.Numerator = m_DecoderParams.frameRate;
+    contentDesc.InputFrameRate.Denominator = 1;
+    contentDesc.InputWidth = m_DecoderParams.width;
+    contentDesc.InputHeight = m_DecoderParams.height;
+    contentDesc.OutputFrameRate.Numerator = m_DecoderParams.frameRate;
+    contentDesc.OutputFrameRate.Denominator = 1;
+    contentDesc.OutputWidth = m_DisplayWidth;
+    contentDesc.OutputHeight = m_DisplayHeight;
+    contentDesc.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
+
+    hr = m_VsrVideoDevice->CreateVideoProcessorEnumerator(&contentDesc, &m_VsrEnumerator);
+    if (FAILED(hr)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Video Super Resolution: CreateVideoProcessorEnumerator() failed: %x",
+                    hr);
+        disableVideoSuperResolution("no video processor enumerator");
+        return false;
+    }
+
+    hr = m_VsrVideoDevice->CreateVideoProcessor(m_VsrEnumerator.Get(), 0, &m_VsrProcessor);
+    if (FAILED(hr)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Video Super Resolution: CreateVideoProcessor() failed: %x",
+                    hr);
+        disableVideoSuperResolution("no video processor");
+        return false;
+    }
+
+    // Probe the vendor extension now. This runs before decoding or rendering
+    // starts, so the immediate context is not shared with another thread yet.
+    if (!setVsrVendorExtension(true)) {
+        disableVideoSuperResolution("the driver rejected the super resolution extension");
+        return false;
+    }
+
+    // VSR reads a private copy of each frame, so binding decoder output
+    // textures directly is not possible.
+    if (m_BindDecoderOutputTextures) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Video Super Resolution: using copy instead of bind for decoder textures");
+        m_BindDecoderOutputTextures = false;
+    }
+
+    m_VsrActive = true;
+    m_VsrStateDirty = true;
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "Video Super Resolution: %s enabled",
+                m_RenderAdapterVendorId == k_VendorIdNvidia ? "NVIDIA RTX VSR" : "Intel VPE");
+    return true;
+}
+
+bool D3D11VARenderer::setVsrVendorExtension(bool enable)
+{
+    HRESULT hr;
+
+    if (m_RenderAdapterVendorId == k_VendorIdNvidia) {
+        // NVIDIA RTX Video Super Resolution
+        static const GUID kNvidiaPpeInterface =
+            { 0xd43ce1b3, 0x1f4b, 0x48ac, { 0xba, 0xee, 0xc3, 0xc2, 0x53, 0x75, 0xe6, 0xf7 } };
+        struct {
+            UINT version;
+            UINT method;
+            UINT enable;
+        } streamExtension = { 0x1 /* version 1 */, 0x2 /* super resolution */, enable ? 1u : 0u };
+
+        hr = m_VsrVideoContext->VideoProcessorSetStreamExtension(m_VsrProcessor.Get(), 0, &kNvidiaPpeInterface,
+                                                                 sizeof(streamExtension), &streamExtension);
+        if (FAILED(hr)) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                        "NVIDIA RTX Video Super Resolution extension failed: %x",
+                        hr);
+            return false;
+        }
+        return true;
+    }
+    else if (m_RenderAdapterVendorId == k_VendorIdIntel) {
+        // Intel Video Processing Extension (VPE) super resolution scaling
+        static const GUID kIntelVpeInterface =
+            { 0xedd1d4b9, 0x8659, 0x4cbc, { 0xa4, 0xd6, 0x98, 0x31, 0xa2, 0x16, 0x3a, 0xc3 } };
+        const UINT kIntelVpeFnVersion = 0x01;
+        const UINT kIntelVpeFnMode = 0x20;
+        const UINT kIntelVpeFnScaling = 0x37;
+        const UINT kIntelVpeVersion3 = 0x0003;
+        const UINT kIntelVpeModeNone = 0x0;
+        const UINT kIntelVpeModePreproc = 0x01;
+        const UINT kIntelVpeScalingDefault = 0x0;
+        const UINT kIntelVpeScalingSuperResolution = 0x2;
+
+        UINT param = 0;
+        struct {
+            UINT function;
+            void* param;
+        } extension = { 0, &param };
+
+        extension.function = kIntelVpeFnVersion;
+        param = kIntelVpeVersion3;
+        hr = m_VsrVideoContext->VideoProcessorSetOutputExtension(m_VsrProcessor.Get(), &kIntelVpeInterface,
+                                                                 sizeof(extension), &extension);
+        if (FAILED(hr)) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                        "Intel VPE version extension failed: %x",
+                        hr);
+            return false;
+        }
+
+        extension.function = kIntelVpeFnMode;
+        param = enable ? kIntelVpeModePreproc : kIntelVpeModeNone;
+        hr = m_VsrVideoContext->VideoProcessorSetOutputExtension(m_VsrProcessor.Get(), &kIntelVpeInterface,
+                                                                 sizeof(extension), &extension);
+        if (FAILED(hr)) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                        "Intel VPE mode extension failed: %x",
+                        hr);
+            return false;
+        }
+
+        extension.function = kIntelVpeFnScaling;
+        param = enable ? kIntelVpeScalingSuperResolution : kIntelVpeScalingDefault;
+        hr = m_VsrVideoContext->VideoProcessorSetStreamExtension(m_VsrProcessor.Get(), 0, &kIntelVpeInterface,
+                                                                 sizeof(extension), &extension);
+        if (FAILED(hr)) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                        "Intel Video Super Resolution extension failed: %x",
+                        hr);
+            return false;
+        }
+        return true;
+    }
+
+    return false;
+}
+
+bool D3D11VARenderer::setupVsrFrameResources()
+{
+    SDL_assert(m_VsrActive);
+    SDL_assert(m_VideoTexture);
+
+    UINT formatSupport = 0;
+    HRESULT hr = m_VsrEnumerator->CheckVideoProcessorFormat(m_TextureFormat, &formatSupport);
+    if (FAILED(hr) || !(formatSupport & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Video Super Resolution: input format %d unsupported by the video processor (hr: %x)",
+                    (int)m_TextureFormat, hr);
+        return false;
+    }
+
+    formatSupport = 0;
+    hr = m_VsrEnumerator->CheckVideoProcessorFormat(DXGI_FORMAT_R8G8B8A8_UNORM, &formatSupport);
+    if (FAILED(hr) || !(formatSupport & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Video Super Resolution: RGBA output unsupported by the video processor (hr: %x)",
+                    hr);
+        return false;
+    }
+
+    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC inputViewDesc = {};
+    inputViewDesc.FourCC = 0;
+    inputViewDesc.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+    inputViewDesc.Texture2D.MipSlice = 0;
+    inputViewDesc.Texture2D.ArraySlice = 0;
+    hr = m_VsrVideoDevice->CreateVideoProcessorInputView(m_VideoTexture.Get(), m_VsrEnumerator.Get(),
+                                                         &inputViewDesc, m_VsrInputView.ReleaseAndGetAddressOf());
+    if (FAILED(hr)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Video Super Resolution: CreateVideoProcessorInputView() failed: %x",
+                    hr);
+        return false;
+    }
+
+    // The output texture is created on the render thread (renderVideo() and
+    // notifyWindowChanged(), both under the presentation lock). This runs on
+    // the decoder thread from get_format, which can overlap a window resize.
+    m_VsrStateDirty = true;
+    return true;
+}
+
+bool D3D11VARenderer::setupVsrOutputResources()
+{
+    SDL_assert(m_VsrActive);
+
+    // Scale into the aspect-fit rectangle, so the final quad samples 1:1
+    SDL_Rect src, dst;
+    src.x = src.y = 0;
+    src.w = m_DecoderParams.width;
+    src.h = m_DecoderParams.height;
+    dst.x = dst.y = 0;
+    dst.w = m_DisplayWidth;
+    dst.h = m_DisplayHeight;
+    StreamUtils::scaleSourceToDestinationSurface(&src, &dst);
+    if (dst.w <= 0 || dst.h <= 0) {
+        // Minimized or degenerate window. Keep the existing output, or use
+        // a placeholder until the next resize provides a real size.
+        if (m_VsrOutputTexture) {
+            return true;
+        }
+        dst.w = SDL_max(dst.w, 1);
+        dst.h = SDL_max(dst.h, 1);
+    }
+
+    D3D11_TEXTURE2D_DESC texDesc = {};
+    texDesc.Width = (UINT)dst.w;
+    texDesc.Height = (UINT)dst.h;
+    texDesc.MipLevels = 1;
+    texDesc.ArraySize = 1;
+    texDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    texDesc.SampleDesc.Quality = 0;
+    texDesc.SampleDesc.Count = 1;
+    texDesc.Usage = D3D11_USAGE_DEFAULT;
+    texDesc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    texDesc.CPUAccessFlags = 0;
+    texDesc.MiscFlags = 0;
+
+    HRESULT hr = m_RenderDevice->CreateTexture2D(&texDesc, nullptr, m_VsrOutputTexture.ReleaseAndGetAddressOf());
+    if (FAILED(hr)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Video Super Resolution: ID3D11Device::CreateTexture2D() (output) failed: %x",
+                    hr);
+        return false;
+    }
+
+    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC outputViewDesc = {};
+    outputViewDesc.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+    outputViewDesc.Texture2D.MipSlice = 0;
+    hr = m_VsrVideoDevice->CreateVideoProcessorOutputView(m_VsrOutputTexture.Get(), m_VsrEnumerator.Get(),
+                                                          &outputViewDesc, m_VsrOutputView.ReleaseAndGetAddressOf());
+    if (FAILED(hr)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Video Super Resolution: CreateVideoProcessorOutputView() failed: %x",
+                    hr);
+        return false;
+    }
+
+    hr = m_RenderDevice->CreateShaderResourceView(m_VsrOutputTexture.Get(), nullptr, m_VsrOutputSrv.ReleaseAndGetAddressOf());
+    if (FAILED(hr)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Video Super Resolution: ID3D11Device::CreateShaderResourceView() (output) failed: %x",
+                    hr);
+        return false;
+    }
+
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "Video Super Resolution: %dx%d -> %dx%d",
+                m_DecoderParams.width, m_DecoderParams.height, dst.w, dst.h);
+
+    // The stream and target rectangles follow the new output size
+    m_VsrStateDirty = true;
+    return true;
+}
+
+void D3D11VARenderer::applyVsrState(AVFrame* frame)
+{
+    SDL_assert(m_VsrActive);
+
+    D3D11_TEXTURE2D_DESC outputDesc;
+    m_VsrOutputTexture->GetDesc(&outputDesc);
+
+    RECT sourceRect = { 0, 0, frame->width, frame->height };
+    RECT outputRect = { 0, 0, (LONG)outputDesc.Width, (LONG)outputDesc.Height };
+
+    m_VsrVideoContext->VideoProcessorSetStreamFrameFormat(m_VsrProcessor.Get(), 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
+    m_VsrVideoContext->VideoProcessorSetStreamOutputRate(m_VsrProcessor.Get(), 0, D3D11_VIDEO_PROCESSOR_OUTPUT_RATE_NORMAL,
+                                                         FALSE, nullptr);
+    m_VsrVideoContext->VideoProcessorSetStreamSourceRect(m_VsrProcessor.Get(), 0, TRUE, &sourceRect);
+    m_VsrVideoContext->VideoProcessorSetStreamDestRect(m_VsrProcessor.Get(), 0, TRUE, &outputRect);
+    m_VsrVideoContext->VideoProcessorSetOutputTargetRect(m_VsrProcessor.Get(), TRUE, &outputRect);
+
+    D3D11_VIDEO_COLOR backgroundColor = {};
+    backgroundColor.RGBA.A = 1.0f;
+    m_VsrVideoContext->VideoProcessorSetOutputBackgroundColor(m_VsrProcessor.Get(), FALSE, &backgroundColor);
+
+    // Newer NVIDIA drivers only apply VSR for YCbCr input and RGB output
+    // color spaces, so describe the frame precisely instead of using RGB.
+    const bool fullRange = isFrameFullRange(frame);
+    DXGI_COLOR_SPACE_TYPE inputColorSpace;
+    switch (getFrameColorspace(frame)) {
+    case COLORSPACE_REC_601:
+        inputColorSpace = fullRange ? DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P601 :
+                                      DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P601;
+        break;
+    case COLORSPACE_REC_2020:
+        inputColorSpace = fullRange ? DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P2020 :
+                                      DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P2020;
+        break;
+    case COLORSPACE_REC_709:
+    default:
+        inputColorSpace = fullRange ? DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P709 :
+                                      DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709;
+        break;
+    }
+    m_VsrVideoContext->VideoProcessorSetStreamColorSpace1(m_VsrProcessor.Get(), 0, inputColorSpace);
+
+    // Matches the SDR swapchain color space
+    m_VsrVideoContext->VideoProcessorSetOutputColorSpace1(m_VsrProcessor.Get(), DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+
+    // Re-assert the extension after the stream state changed, as qiin2333 does
+    setVsrVendorExtension(true);
+
+    m_VsrStateDirty = false;
+}
+
+void D3D11VARenderer::disableVideoSuperResolution(const char* reason)
+{
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                "Video Super Resolution disabled: %s",
+                reason);
+
+    m_VsrActive = false;
+    m_VsrStateDirty = false;
+    m_VsrOutputSrv.Reset();
+    m_VsrOutputView.Reset();
+    m_VsrOutputTexture.Reset();
+    m_VsrInputView.Reset();
+    m_VsrProcessor.Reset();
+    m_VsrEnumerator.Reset();
+    m_VsrVideoContext.Reset();
+    m_VsrVideoDevice.Reset();
+
+    // The normal path samples the padded decoder texture, which needs other
+    // texture coordinates than the VSR output.
+    m_VideoVertexBuffer.Reset();
 }
