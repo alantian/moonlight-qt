@@ -177,6 +177,17 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
         updateKeyboardGrabState();
         break;
 
+    case KeyComboBitrateUp:
+    case KeyComboBitrateDown:
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Detected bitrate %s combo",
+                    combo == KeyComboBitrateUp ? "up" : "down");
+
+        if (HostRuntimeControl* control = Session::get()->getHostRuntimeControl()) {
+            control->requestBitrateStep(combo == KeyComboBitrateUp ? 1 : -1);
+        }
+        break;
+
     default:
         Q_UNREACHABLE();
     }

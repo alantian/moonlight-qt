@@ -165,6 +165,17 @@ public:
     void
     quitApp();
 
+    // Vibeshine runtime bitrate (GET /bitrate?bitrate=<kbps>). Returns the bitrate
+    // the host applied (it clamps to its configured maximum). Throws on failure.
+    int
+    setRuntimeBitrate(int bitrateKbps, int timeoutMs);
+
+    // GET a paired-HTTPS JSON API (e.g. Vibeshine's /api/abr/capabilities or
+    // /api/hardware-metrics). HTTP error statuses are returned in httpStatus
+    // together with the body instead of throwing; transport errors still throw.
+    QByteArray
+    getJsonApi(QString command, int timeoutMs, int& httpStatus);
+
     void
     startApp(QString verb,
              bool isGfe,
@@ -206,7 +217,8 @@ private:
                    NvLogLevel logLevel,
                    bool powerAction = false,
                    QNetworkAccessManager::Operation operation = QNetworkAccessManager::GetOperation,
-                   QSslCertificate pairedServerCert = QSslCertificate());
+                   QSslCertificate pairedServerCert = QSslCertificate(),
+                   int* httpStatus = nullptr);
 
     NvAddress m_Address;
     QNetworkAccessManager* m_Nam;

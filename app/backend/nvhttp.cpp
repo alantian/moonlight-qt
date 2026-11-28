@@ -291,6 +291,44 @@ NvHTTP::quitApp()
     }
 }
 
+int
+NvHTTP::setRuntimeBitrate(int bitrateKbps, int timeoutMs)
+{
+    QString response =
+            openConnectionToString(m_BaseUrlHttps,
+                                   "bitrate",
+                                   "bitrate=" + QString::number(bitrateKbps),
+                                   timeoutMs,
+                                   NvLogLevel::NVLL_ERROR);
+
+    // Throws if the host rejected the change (e.g. 404 when we have no active session)
+    verifyResponseStatus(response);
+
+    bool ok = false;
+    int applied = getXmlString(response, "bitrate").toInt(&ok);
+    if (!ok || applied <= 0) {
+        throw GfeHttpResponseException(500, "Host did not report the applied bitrate");
+    }
+
+    return applied;
+}
+
+QByteArray
+NvHTTP::getJsonApi(QString command, int timeoutMs, int& httpStatus)
+{
+    httpStatus = 0;
+    QNetworkReply* reply = openConnection(m_BaseUrlHttps, command, nullptr, timeoutMs,
+                                          NvLogLevel::NVLL_ERROR, false,
+                                          QNetworkAccessManager::GetOperation,
+                                          QSslCertificate(), &httpStatus);
+    if (httpStatus == 0) {
+        httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    }
+    QByteArray body = reply->readAll();
+    delete reply;
+    return body;
+}
+
 QVector<NvDisplayMode>
 NvHTTP::getDisplayModeList(QString serverInfo)
 {
@@ -538,7 +576,8 @@ NvHTTP::openConnection(QUrl baseUrl,
                        NvLogLevel logLevel,
                        bool powerAction,
                        QNetworkAccessManager::Operation operation,
-                       QSslCertificate pairedServerCert)
+                       QSslCertificate pairedServerCert,
+                       int* httpStatus)
 {
     // Port must be set
     Q_ASSERT(baseUrl.port(0) != 0);
@@ -694,6 +733,14 @@ NvHTTP::openConnection(QUrl baseUrl,
             delete reply;
             if (status >= 400) throw GfeHttpResponseException(status, tr("The host refused sleep. Check permission and end all host sessions before confirming again."));
             throw QtNetworkReplyException(error, tr("The sleep request was not acknowledged. No automatic retry will occur."));
+        }
+        if (httpStatus != nullptr) {
+            // The caller wants HTTP error responses (and their bodies) itself
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            if (status >= 400) {
+                *httpStatus = status;
+                return reply;
+            }
         }
         if (logLevel >= NvLogLevel::NVLL_ERROR) {
             qWarning() << command << "request failed with error:" << reply->error();

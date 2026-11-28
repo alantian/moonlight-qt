@@ -170,6 +170,8 @@ private:
         KeyComboTogglePointerRegionLock,
         KeyComboQuitAndExit,
         KeyComboToggleKeyboardGrab,
+        KeyComboBitrateUp,
+        KeyComboBitrateDown,
         KeyComboMax
     };
 

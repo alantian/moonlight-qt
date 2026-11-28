@@ -677,7 +677,8 @@ Flickable {
                 Label {
                     width: parent.width
                     id: bitrateDesc
-                    text: qsTr("Lower the bitrate on slower connections. Raise the bitrate to increase image quality.")
+                    text: qsTr("Lower the bitrate on slower connections. Raise the bitrate to increase image quality.") + "\n" +
+                          qsTr("On hosts that support it (Vibeshine), use Ctrl+Alt+Shift+Up/Down to change the bitrate while streaming.")
                     font.pointSize: 9
                     wrapMode: Text.Wrap
                 }

@@ -587,7 +587,8 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_OpusDecoder(nullptr),
       m_AudioRenderer(nullptr),
       m_AudioSampleCount(0),
-      m_DropAudioEndTime(0)
+      m_DropAudioEndTime(0),
+      m_HostRuntimeControl(nullptr)
 {
 }
 
@@ -2038,6 +2039,10 @@ void Session::exec()
         m_HostLaunchWarning.clear();
     }
 
+    // Optional Vibeshine in-stream controls (runtime bitrate, host metrics).
+    // All network I/O happens on its own thread.
+    m_HostRuntimeControl = new HostRuntimeControl(m_Computer, m_OverlayManager, m_StreamConfig.bitrate);
+
     for (;;) {
         if (hostWarningVisible && std::chrono::steady_clock::now() >= hostWarningExpiresAt) {
             m_OverlayManager.setOverlayState(Overlay::OverlayStatusUpdate, false);
@@ -2388,6 +2393,8 @@ void Session::exec()
 
 DispatchDeferredCleanup:
     m_HostLaunchWarning.clear();
+    delete m_HostRuntimeControl;
+    m_HostRuntimeControl = nullptr;
     // Switch back to synchronous logging mode
     StreamUtils::exitAsyncLoggingMode();
 
