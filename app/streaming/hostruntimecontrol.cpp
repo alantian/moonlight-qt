@@ -188,7 +188,7 @@ static QString formatHardwareMetrics(const QJsonObject& root)
             parts.append(QString("%1% encoder").arg(m.value("gpu_encoder_percent").toDouble(), 0, 'f', 0));
         }
         if (m.contains("gpu_temperature_c")) {
-            parts.append(QString("%1 °C").arg(m.value("gpu_temperature_c").toDouble(), 0, 'f', 0));
+            parts.append(QString("%1 C").arg(m.value("gpu_temperature_c").toDouble(), 0, 'f', 0));
         }
         if (m.contains("gpu_vram_used_mb")) {
             QString vram = QString("VRAM %1 MB").arg(m.value("gpu_vram_used_mb").toDouble(), 0, 'f', 0);
@@ -371,7 +371,7 @@ void HostRuntimeControl::requestBitrateStep(int direction)
 
     m_State->requestedBitrateKbps = next;
     m_State->bitratePending = true;
-    m_State->showToast(QObject::tr("Bitrate: %1 Mbps…").arg(formatMbps(next)));
+    m_State->showToast(QObject::tr("Bitrate: %1 Mbps...").arg(formatMbps(next)));
     m_State->cv.notify_all();
 }
 
@@ -393,6 +393,9 @@ void HostRuntimeControl::appendHostStats(char* output, int length)
         return;
     }
 
-    // Truncation is fine here; snprintf always terminates the string
-    snprintf(output, length, "%s\n", text.constData());
+    // The stats overlay buffer is fixed-size and may already be mostly full.
+    // Truncate on a UTF-8 boundary (host GPU names may be non-ASCII) so we
+    // never hand a split multi-byte sequence to the TTF renderer.
+    text += '\n';
+    SDL_utf8strlcpy(output, text.constData(), (size_t)length);
 }
