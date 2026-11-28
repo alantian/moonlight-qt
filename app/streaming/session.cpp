@@ -130,11 +130,11 @@ void Session::clStageFailed(int stage, int errorCode)
     if (stage == STAGE_RTSP_HANDSHAKE && errorCode == 400 &&
             !s_ActiveSession->m_Computer->isNvidiaServerSoftware) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                    "RTSP handshake rejected with 400; on Vibeshine hosts this usually means the "
+                    "RTSP handshake rejected with 400; on Vibeshine hosts this may mean the "
                     "requested bitrate/FPS exceeds the host's video pacing limit");
-        hint = tr("The host refused the stream settings. If the host has a video pacing limit, "
-                  "the requested bitrate or frame rate (plus FEC overhead) exceeds it. "
-                  "Lower the bitrate or frame rate and try again.");
+        hint = tr("The host refused the stream settings. This may be because the requested "
+                  "bitrate or frame rate (plus FEC overhead) exceeds the host's video pacing limit. "
+                  "If so, lowering the bitrate or frame rate may help.");
     }
 
     emit s_ActiveSession->stageFailed(QString::fromLocal8Bit(LiGetStageName(stage)), errorCode, QString(failingPorts), hint);
