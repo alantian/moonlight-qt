@@ -16,6 +16,7 @@ public:
                             PyroWaveVulkanSurface& surface) override;
     bool releasePyroWaveSurface(const PyroWaveVulkanSurface& surface, bool decoded,
                                AVFrame* frame) override;
+    void retirePyroWaveSurfaces() override;
     bool ownsFrame(const AVFrame* frame) const;
     bool mapFrame(const AVFrame* frame, void* textures[3]) const;
     // Waits only for this frame; no renderer/pool/queue lock is held.

@@ -287,6 +287,7 @@ HEADERS += \
     streaming/video/overlaymanager.h \
     streaming/video/clientpacingwarning.h \
     streaming/video/pyrowave/pyrowavepacketlosswarning.h \
+    streaming/video/pyrowave/pyrowavehostsize.h \
     backend/systemproperties.h \
     backend/networkbuffers.h \
     windowsvblankvirtualization.h

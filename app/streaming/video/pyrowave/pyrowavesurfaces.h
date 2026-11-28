@@ -45,6 +45,12 @@ public:
     // decode fence; the renderer signals the release fence.
     virtual uintptr_t exportPyroWaveDecodeFence() = 0;
     virtual uintptr_t exportPyroWaveReleaseFence() = 0;
+
+    // Replaces every surface with one of a new size (same chroma and depth),
+    // for a host that streams a smaller size than negotiated. Only called while
+    // no frame references any surface and the decoder has dropped its imports;
+    // the decoder then exports the new surfaces again. The fences are kept.
+    virtual bool resizePyroWaveSurfaces(int width, int height) = 0;
 };
 
 // Owned by each PyroWave AVFrame through frame->buf[0]. Freeing the last
@@ -136,5 +142,10 @@ public:
     // otherwise the surface goes straight back to the pool.
     virtual bool releasePyroWaveSurface(const PyroWaveVulkanSurface& surface, bool decoded,
                                         AVFrame* frame) = 0;
+
+    // The decoder destroyed the views it cached of the lent planes because the
+    // stream changed size. Pools that never replace an image under the decoder
+    // may now do so: free surfaces at once, busy ones when their frame is freed.
+    virtual void retirePyroWaveSurfaces() {}
 };
 #endif

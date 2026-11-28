@@ -141,13 +141,18 @@ bool checkSequenceHeader(uint32_t word0, uint32_t word1, const StreamGeometry& g
         error = "unsupported sequence header code " + std::to_string(code);
         return false;
     }
-    if (width != geometry.width || height != geometry.height) {
-        error = "sequence header size " + std::to_string(width) + "x" + std::to_string(height) +
-                " differs from the stream";
-        return false;
-    }
-    if (chroma444 != geometry.chroma444) {
-        error = "sequence header chroma subsampling differs from the stream";
+    if (width != geometry.width || height != geometry.height || chroma444 != geometry.chroma444) {
+        // Reported separately so the decoder can follow a host that streams a
+        // smaller size than negotiated (Sunshine's max_stream_resolution).
+        frame.geometryMismatch = true;
+        frame.announcedGeometry = { width, height, chroma444 };
+        if (chroma444 != geometry.chroma444) {
+            error = "sequence header chroma subsampling differs from the stream";
+        }
+        else {
+            error = "sequence header size " + std::to_string(width) + "x" + std::to_string(height) +
+                    " differs from the stream";
+        }
         return false;
     }
     if (totalBlocks > maxBlocks) {

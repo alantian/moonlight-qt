@@ -6,6 +6,7 @@
 
 #include <optional>
 #include "utils.h"
+#include <QCoreApplication>
 #include "streaming/session.h"
 #include "diagnostics/gputrace.h"
 
@@ -426,6 +427,7 @@ void FFmpegVideoDecoder::reset()
     }
 #endif
     m_PyroWaveActive = false;
+    m_PyroWaveSizeReported = false;
     m_PyroWaveRejectedFrames = 0;
     m_PyroWavePartialFrames = 0;
     m_PyroWaveHeldDecodes = 0;
@@ -1374,8 +1376,8 @@ void FFmpegVideoDecoder::stringifyVideoStatsBody(VIDEO_STATS& stats, char* outpu
                            "Bitrate: %.1f Mbps, Peak (%us): %.1f\n"
 #endif
                            ,
-                           m_VideoDecoderCtx != nullptr ? m_VideoDecoderCtx->width : m_OriginalVideoWidth,
-                           m_VideoDecoderCtx != nullptr ? m_VideoDecoderCtx->height : m_OriginalVideoHeight,
+                           m_VideoDecoderCtx != nullptr ? m_VideoDecoderCtx->width : pyroWaveStreamWidth(),
+                           m_VideoDecoderCtx != nullptr ? m_VideoDecoderCtx->height : pyroWaveStreamHeight(),
                            stats.totalFps,
                            codecString
 #ifdef DISPLAY_BITRATE
@@ -2581,6 +2583,36 @@ int FFmpegVideoDecoder::sendPyroWaveFrame(int length, uint32_t rtpTimestamp)
         trace->record({"pyrowave_context_wait", rtpTimestamp, 0, beginUs, endUs, uint64_t(decoded),
             int64_t(diagnostics.contextWaitUs)});
     }
+
+    // The host may stream a smaller size than negotiated (Sunshine's
+    // max_stream_resolution). The decoder follows it when it can.
+    switch (m_PyroWave->takeGeometryEvent()) {
+    case PyroWaveDecoder::GeometryEvent::Resized:
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "PyroWave now decoding %dx%d (negotiated %dx%d); scaling to the window",
+                    m_PyroWave->width(), m_PyroWave->height(),
+                    m_PyroWave->negotiatedWidth(), m_PyroWave->negotiatedHeight());
+        m_PyroWaveSizeReported = false;
+        // Frames are independent, but start the new size from a clean frame
+        LiRequestIdrFrame();
+        break;
+    case PyroWaveDecoder::GeometryEvent::Unsupported:
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "PyroWave cannot follow the host's stream size: %s",
+                     m_PyroWave->lastError().c_str());
+        if (!m_TestOnly && Session::get() != nullptr) {
+            Session::get()->stopWithVideoError(
+                QCoreApplication::translate("FFmpegVideoDecoder",
+                    "The host is sending PyroWave video at a size this client cannot decode (%1).\n\n"
+                    "If the host limits the stream resolution (Sunshine's max_stream_resolution setting), "
+                    "lower the streaming resolution in Moonlight to that limit or raise the limit on the host.")
+                    .arg(QString::fromStdString(m_PyroWave->lastError())));
+        }
+        break;
+    case PyroWaveDecoder::GeometryEvent::NoChange:
+        break;
+    }
+
     if (!decoded) {
         av_frame_free(&frame);
         m_PyroWaveRejectedFrames++;
@@ -2601,6 +2633,13 @@ int FFmpegVideoDecoder::sendPyroWaveFrame(int length, uint32_t rtpTimestamp)
         m_PyroWavePartialFrames++;
     }
 
+    if (!m_PyroWaveSizeReported && !m_TestOnly && Session::get() != nullptr) {
+        m_PyroWaveSizeReported = true;
+        Session::get()->notePyroWaveStreamSize(m_PyroWave->width(), m_PyroWave->height(),
+                                               (m_VideoFormat & VIDEO_FORMAT_MASK_YUV444) != 0,
+                                               (m_VideoFormat & VIDEO_FORMAT_MASK_10BIT) != 0);
+    }
+
     // Colour follows the negotiation; PyroWave carries none in its bitstream
     frame->color_range = Session::get() && Session::get()->streamColorRange() == COLOR_RANGE_FULL ?
         AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
@@ -2617,6 +2656,26 @@ int FFmpegVideoDecoder::sendPyroWaveFrame(int length, uint32_t rtpTimestamp)
     Q_UNUSED(rtpTimestamp);
     return DR_OK;
 #endif
+}
+
+int FFmpegVideoDecoder::pyroWaveStreamWidth() const
+{
+#ifdef HAVE_PYROWAVE
+    if (m_PyroWave && m_PyroWave->width() > 0) {
+        return m_PyroWave->width();
+    }
+#endif
+    return m_OriginalVideoWidth;
+}
+
+int FFmpegVideoDecoder::pyroWaveStreamHeight() const
+{
+#ifdef HAVE_PYROWAVE
+    if (m_PyroWave && m_PyroWave->height() > 0) {
+        return m_PyroWave->height();
+    }
+#endif
+    return m_OriginalVideoHeight;
 }
 
 int FFmpegVideoDecoder::receiveFrame(AVFrame* frame)

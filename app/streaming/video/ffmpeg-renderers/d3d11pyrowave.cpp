@@ -11,42 +11,14 @@ bool D3D11PyroWaveSurfaces::initialize(ID3D11Device5* device, const LUID& adapte
 {
     HRESULT hr;
 
+    m_Device = device;
+    m_Chroma444 = chroma444;
     m_AdapterLuid = adapterLuid;
     m_PlaneFormat = tenBit ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R8_UNORM;
 
-    const UINT chromaWidth = chroma444 ? width : (width + 1) / 2;
-    const UINT chromaHeight = chroma444 ? height : (height + 1) / 2;
-
     m_Surfaces.resize(k_SurfaceCount);
-    for (auto& surface : m_Surfaces) {
-        for (int plane = 0; plane < 3; plane++) {
-            D3D11_TEXTURE2D_DESC desc = {};
-            desc.Width = plane == 0 ? width : chromaWidth;
-            desc.Height = plane == 0 ? height : chromaHeight;
-            desc.MipLevels = 1;
-            desc.ArraySize = 1;
-            desc.Format = m_PlaneFormat;
-            desc.SampleDesc.Count = 1;
-            desc.Usage = D3D11_USAGE_DEFAULT;
-            // Vulkan writes the planes as storage images, which needs UAV support
-            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
-            desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
-
-            hr = device->CreateTexture2D(&desc, nullptr, &surface.planes[plane]);
-            if (FAILED(hr)) {
-                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                             "PyroWave: creating a %ux%u plane texture failed: %x",
-                             desc.Width, desc.Height, hr);
-                return false;
-            }
-
-            hr = device->CreateShaderResourceView(surface.planes[plane].Get(), nullptr, &surface.views[plane]);
-            if (FAILED(hr)) {
-                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                             "PyroWave: creating a plane SRV failed: %x", hr);
-                return false;
-            }
-        }
+    if (!createSurfaces(width, height)) {
+        return false;
     }
 
     hr = device->CreateFence(0, D3D11_FENCE_FLAG_SHARED, IID_PPV_ARGS(&m_DecodeFence));
@@ -60,6 +32,62 @@ bool D3D11PyroWaveSurfaces::initialize(ID3D11Device5* device, const LUID& adapte
     }
 
     return true;
+}
+
+bool D3D11PyroWaveSurfaces::createSurfaces(int width, int height)
+{
+    HRESULT hr;
+    const UINT chromaWidth = m_Chroma444 ? width : (width + 1) / 2;
+    const UINT chromaHeight = m_Chroma444 ? height : (height + 1) / 2;
+
+    // Replaced in place: the vector never reallocates, and no frame references
+    // a surface while this runs (see IPyroWaveSurfacePool::resizePyroWaveSurfaces()).
+    for (auto& surface : m_Surfaces) {
+        surface = Surface();
+        for (int plane = 0; plane < 3; plane++) {
+            D3D11_TEXTURE2D_DESC desc = {};
+            desc.Width = plane == 0 ? width : chromaWidth;
+            desc.Height = plane == 0 ? height : chromaHeight;
+            desc.MipLevels = 1;
+            desc.ArraySize = 1;
+            desc.Format = m_PlaneFormat;
+            desc.SampleDesc.Count = 1;
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            // Vulkan writes the planes as storage images, which needs UAV support
+            desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+            desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
+
+            hr = m_Device->CreateTexture2D(&desc, nullptr, &surface.planes[plane]);
+            if (FAILED(hr)) {
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                             "PyroWave: creating a %ux%u plane texture failed: %x",
+                             desc.Width, desc.Height, hr);
+                return false;
+            }
+
+            hr = m_Device->CreateShaderResourceView(surface.planes[plane].Get(), nullptr, &surface.views[plane]);
+            if (FAILED(hr)) {
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                             "PyroWave: creating a plane SRV failed: %x", hr);
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+bool D3D11PyroWaveSurfaces::resizePyroWaveSurfaces(int width, int height)
+{
+    if (!m_Device || width <= 0 || height <= 0) {
+        return false;
+    }
+    // Textures still being sampled by queued render work stay alive until
+    // that work completes; D3D11 defers their destruction.
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "PyroWave: recreating %d output surfaces at %dx%d",
+                (int)m_Surfaces.size(), width, height);
+    return createSurfaces(width, height);
 }
 
 bool D3D11PyroWaveSurfaces::pyroWaveAdapterLuid(uint8_t luid[8])

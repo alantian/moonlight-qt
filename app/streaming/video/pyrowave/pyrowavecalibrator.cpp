@@ -7,6 +7,7 @@
 #include "settings/streamingpreferences.h"
 #include "streaming/video/pyrowave/pyrowavebitrate.h"
 #include "streaming/video/pyrowave/pyrowavebandwidth.h"
+#include "streaming/video/pyrowave/pyrowavehostsize.h"
 
 #include <QMetaObject>
 #include <QReadWriteLock>
@@ -968,12 +969,21 @@ void PyroWaveCalibrator::start(ComputerManager* manager, const QString& hostUuid
     // Step one grades the video settings selected when this test starts.
     // Step two still evaluates each format independently.
     const auto prefs = StreamingPreferences::get();
-    m_RecommendedImageKbps = pyroWaveRecommendedKbps(prefs->width, prefs->height, fps,
+    // A host with a stream resolution cap (Sunshine's max_stream_resolution)
+    // encodes a smaller size than requested. Grade the size the last PyroWave
+    // stream from this host really used for this request.
+    const QSize requestedSize(prefs->width, prefs->height);
+    const QSize streamedSize = PyroWaveHostSize::expected(hostUuid, requestedSize);
+    m_RecommendedImageKbps = pyroWaveRecommendedKbps(streamedSize.width(), streamedSize.height(), fps,
                                                     prefs->enableYUV444, prefs->enableHdr);
     m_VideoDescription = tr("%1×%2 at %3 FPS, %4 %5")
-        .arg(prefs->width).arg(prefs->height).arg(fps)
+        .arg(streamedSize.width()).arg(streamedSize.height()).arg(fps)
         .arg(prefs->enableYUV444 ? QStringLiteral("4:4:4") : QStringLiteral("4:2:0"))
         .arg(prefs->enableHdr ? QStringLiteral("HDR") : QStringLiteral("SDR"));
+    if (streamedSize != requestedSize) {
+        m_VideoDescription += tr(" (the host caps the requested %1×%2)")
+            .arg(requestedSize.width()).arg(requestedSize.height());
+    }
     m_HostUuid = hostUuid;
     m_Running = true;
     m_Results.clear();

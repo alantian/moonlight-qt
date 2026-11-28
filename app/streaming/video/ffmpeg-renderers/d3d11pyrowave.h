@@ -32,6 +32,7 @@ public:
     bool exportPyroWaveSurface(int index, PyroWaveSharedPlane planes[3]) override;
     uintptr_t exportPyroWaveDecodeFence() override;
     uintptr_t exportPyroWaveReleaseFence() override;
+    bool resizePyroWaveSurfaces(int width, int height) override;
 
     // Queues a GPU wait for the frame's decode on the render context.
     bool waitForDecode(ID3D11DeviceContext4* context, const PyroWaveFrameRef* ref);
@@ -47,12 +48,15 @@ public:
 
 private:
     uintptr_t exportFence(ID3D11Fence* fence);
+    bool createSurfaces(int width, int height);
 
     struct Surface {
         std::array<Microsoft::WRL::ComPtr<ID3D11Texture2D>, 3> planes;
         std::array<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>, 3> views;
     };
 
+    Microsoft::WRL::ComPtr<ID3D11Device5> m_Device;
+    bool m_Chroma444 = false;
     LUID m_AdapterLuid = {};
     DXGI_FORMAT m_PlaneFormat = DXGI_FORMAT_R8_UNORM;
     std::vector<Surface> m_Surfaces;

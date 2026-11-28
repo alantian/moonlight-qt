@@ -13,6 +13,8 @@
 #include "backend/richpresencemanager.h"
 #include "streaming/gpuperformancehold.h"
 #include "backend/networkbuffers.h"
+#include "video/pyrowave/pyrowavebitrate.h"
+#include "video/pyrowave/pyrowavehostsize.h"
 #include "path.h"
 
 #include <Limelight.h>
@@ -217,6 +219,49 @@ void Session::clConnectionTerminated(int errorCode)
     event.type = SDL_QUIT;
     event.quit.timestamp = SDL_GetTicks();
     SDL_PushEvent(&event);
+}
+
+void Session::stopWithVideoError(const QString& message)
+{
+    if (m_VideoErrorReported.exchange(true)) {
+        return;
+    }
+
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                 "Stopping the stream: %s", qPrintable(message));
+    m_UnexpectedTermination = true;
+    emit displayLaunchError(message);
+
+    // Leave through the normal quit path. Not an interruption, so no reconnect.
+    SDL_Event event;
+    event.type = SDL_QUIT;
+    event.quit.timestamp = SDL_GetTicks();
+    SDL_PushEvent(&event);
+}
+
+void Session::notePyroWaveStreamSize(int width, int height, bool chroma444, bool hdr)
+{
+    const QSize requested(m_StreamConfig.width, m_StreamConfig.height);
+    const QSize streamed(width, height);
+    PyroWaveHostSize::remember(m_Computer->uuid, requested, streamed);
+    if (streamed == requested) {
+        return;
+    }
+
+    // The bitrate was chosen (or calibrated) for the requested size. Show what
+    // it buys at the size the host really encodes.
+    const int fps = m_StreamConfig.fps;
+    const int kbps = m_StreamConfig.bitrate;
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                "PyroWave: host streams %dx%d for the requested %dx%d (host resolution cap). "
+                "%d kbps is about %.1f dB PSNR-HVS-M at %dx%d (%.1f dB at %dx%d); "
+                "the recommended bitrate at the streamed size is %d kbps instead of %d kbps",
+                width, height, requested.width(), requested.height(), kbps,
+                pyroWaveQualityDb(width, height, fps, chroma444, hdr, kbps), width, height,
+                pyroWaveQualityDb(requested.width(), requested.height(), fps, chroma444, hdr, kbps),
+                requested.width(), requested.height(),
+                pyroWaveRecommendedKbps(width, height, fps, chroma444, hdr),
+                pyroWaveRecommendedKbps(requested.width(), requested.height(), fps, chroma444, hdr));
 }
 
 void Session::displayTerminationError(int errorCode)
