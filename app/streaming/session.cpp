@@ -1,3 +1,4 @@
+#include "streaming/input/dualsensehaptics.h"
 #include "session.h"
 #include "settings/streamingpreferences.h"
 #include "streaming/streamutils.h"
@@ -61,7 +62,12 @@ CONNECTION_LISTENER_CALLBACKS Session::k_ConnCallbacks = {
     Session::clRumbleTriggers,
     Session::clSetMotionEventState,
     Session::clSetControllerLED,
-    Session::clSetAdaptiveTriggers
+    Session::clSetAdaptiveTriggers,
+#if (defined(Q_OS_LINUX) || defined(Q_OS_WIN)) && SDL_VERSION_ATLEAST(2, 24, 0)
+    DualSenseHaptics::receive
+#else
+    nullptr
+#endif
 };
 
 Session* Session::s_ActiveSession;
@@ -253,6 +259,7 @@ void Session::clSetControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g
 }
 
 void Session::clSetAdaptiveTriggers(uint16_t controllerNumber, uint8_t eventFlags, uint8_t typeLeft, uint8_t typeRight, uint8_t *left, uint8_t *right){
+    if (controllerNumber >= MAX_GAMEPADS || !left || !right) return;
     // We push an event for the main thread to handle in order to properly synchronize
     // with the removal of game controllers that could result in our game controller
     // going away during this callback.
@@ -264,17 +271,12 @@ void Session::clSetAdaptiveTriggers(uint16_t controllerNumber, uint8_t eventFlag
     // Based on the following SDL code:
     // https://github.com/libsdl-org/SDL/blob/120c76c84bbce4c1bfed4e9eb74e10678bd83120/test/testgamecontroller.c#L286-L307
     DualSenseOutputReport *state = (DualSenseOutputReport *) SDL_malloc(sizeof(DualSenseOutputReport));
-    SDL_zero(*state);
-    state->validFlag0 = (eventFlags & DS_EFFECT_RIGHT_TRIGGER) | (eventFlags & DS_EFFECT_LEFT_TRIGGER);
-    state->rightTriggerEffectType = typeRight;
-    SDL_memcpy(state->rightTriggerEffect, right, sizeof(state->rightTriggerEffect));
-    state->leftTriggerEffectType = typeLeft;
-    SDL_memcpy(state->leftTriggerEffect, left, sizeof(state->leftTriggerEffect));
+    if (!state) return;
+    *state = makeDualSenseTriggerReport(eventFlags, typeLeft, typeRight, left, right);
 
     setControllerLEDEvent.user.data2 = (void *) state;
-    SDL_PushEvent(&setControllerLEDEvent);
+    if (SDL_PushEvent(&setControllerLEDEvent) <= 0) SDL_free(state);
 }
-
 
 bool Session::chooseDecoder(StreamingPreferences::VideoDecoderSelection vds,
                             StreamingPreferences::RendererSelection renderer,
@@ -1767,9 +1769,25 @@ bool Session::startConnectionAsync()
                                                                          false);
     }
 
-    int err = LiStartConnection(&hostInfo, &m_StreamConfig, &k_ConnCallbacks,
-                                &m_VideoCallbacks, &m_AudioCallbacks,
-                                NULL, 0, NULL, 0);
+    // common-c derives ML_FF_HAPTICS_PCM / ML_FF_CONTROLLER_SPEAKER_PCM from
+    // whether these callbacks are set, so leaving them null when the user has
+    // disabled DualSense haptics keeps the session identical to stock.
+    CONNECTION_LISTENER_CALLBACKS connCallbacks = k_ConnCallbacks;
+    ConnListenerControllerSpeakerPcm speakerPcmCallback = nullptr;
+#if (defined(Q_OS_WIN) || defined(Q_OS_LINUX)) && SDL_VERSION_ATLEAST(2, 24, 0)
+    speakerPcmCallback = DualSenseHaptics::receiveSpeaker;
+#endif
+    if (!m_Preferences->dualSenseHaptics) {
+        connCallbacks.controllerHaptics = nullptr;
+        speakerPcmCallback = nullptr;
+    }
+
+    int err = LiStartConnectionWithSpeakerPcm(&hostInfo, &m_StreamConfig,
+                                              &connCallbacks,
+                                              &m_VideoCallbacks,
+                                              &m_AudioCallbacks,
+                                              NULL, 0, NULL, 0,
+                                              speakerPcmCallback);
     if (err != 0) {
         // We already displayed an error dialog in the stage failure
         // listener.
@@ -2024,6 +2042,8 @@ void Session::exec()
 
     // Switch to async logging mode when we enter the SDL loop
     StreamUtils::enterAsyncLoggingMode();
+
+    m_InputHandler->initializeControllers();
 
     // Hijack this thread to be the SDL main thread. We have to do this
     // because we want to suspend all Qt processing until the stream is over.

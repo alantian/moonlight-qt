@@ -4,9 +4,13 @@
 #include "backend/computermanager.h"
 
 #include "SDL_compat.h"
+#include "dualsensetriggers.h"
+
 
 struct GamepadState {
     SDL_GameController* controller;
+    bool hapticsAttached;
+    bool speakerPcmAttached;
     SDL_JoystickID jsId;
     short index;
 
@@ -38,36 +42,6 @@ struct GamepadState {
     unsigned char lt, rt;
 };
 
-
-struct DualSenseOutputReport{
-    uint8_t validFlag0;
-    uint8_t validFlag1;
-
-    /* For DualShock 4 compatibility mode. */
-    uint8_t motorRight;
-    uint8_t motorLeft;
-
-    /* Audio controls */
-    uint8_t reserved[4];
-    uint8_t muteButtonLed;
-
-    uint8_t powerSaveControl;
-    uint8_t rightTriggerEffectType;
-    uint8_t rightTriggerEffect[DS_EFFECT_PAYLOAD_SIZE];
-    uint8_t leftTriggerEffectType;
-    uint8_t leftTriggerEffect[DS_EFFECT_PAYLOAD_SIZE];
-    uint8_t reserved2[6];
-
-    /* LEDs and lightbar */
-    uint8_t validFlag2;
-    uint8_t reserved3[2];
-    uint8_t lightbarSetup;
-    uint8_t ledBrightness;
-    uint8_t playerLeds;
-    uint8_t lightbarRed;
-    uint8_t lightbarGreen;
-    uint8_t lightbarBlue;
-};
 
 // activeGamepadMask is a short, so we're bounded by the number of mask bits
 #define MAX_GAMEPADS 16
@@ -102,6 +76,8 @@ public:
 
     void handleControllerButtonEvent(SDL_ControllerButtonEvent* event);
 
+    void initializeControllers();
+
     void handleControllerDeviceEvent(SDL_ControllerDeviceEvent* event);
 
 #if SDL_VERSION_ATLEAST(2, 0, 14)
@@ -127,6 +103,8 @@ public:
     void setControllerLED(uint16_t controllerNumber, uint8_t r, uint8_t g, uint8_t b);
 
     void setAdaptiveTriggers(uint16_t controllerNumber, DualSenseOutputReport *report);
+
+
 
     void handleTouchFingerEvent(SDL_TouchFingerEvent* event);
 
@@ -176,6 +154,12 @@ private:
     GamepadState*
     findStateForGamepad(SDL_JoystickID id);
 
+    uint8_t moonlightControllerType(SDL_GameController* controller);
+
+    GamepadState* findOutputStateForPlayer(uint16_t controllerNumber);
+
+    void sendControllerArrival(GamepadState* state);
+
     void sendGamepadState(GamepadState* state);
 
     void sendGamepadBatteryState(GamepadState* state, SDL_JoystickPowerLevel level);
@@ -208,6 +192,7 @@ private:
     SDL_Window* m_Window;
     bool m_MultiController;
     bool m_GamepadMouse;
+    bool m_DualSenseHaptics;
     bool m_SwapMouseButtons;
     bool m_ReverseScrollDirection;
     bool m_SwapFaceButtons;

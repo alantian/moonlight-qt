@@ -1697,6 +1697,24 @@ Flickable {
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Allows Moonlight to capture gamepad inputs even if it's not the current window in focus")
                 }
+
+                CheckBox {
+                    id: dualSenseHapticsCheck
+                    width: parent.width
+                    text: qsTr("Native DualSense haptics and speaker audio (Vibeshine hosts)")
+                    font.pointSize: 12
+                    // The waveform/speaker backends exist on Windows and Linux only
+                    visible: Qt.platform.os === "windows" || Qt.platform.os === "linux"
+                    checked: StreamingPreferences.dualSenseHaptics
+                    onCheckedChanged: {
+                        StreamingPreferences.dualSenseHaptics = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Plays the host's DualSense voice-coil haptics and controller speaker audio on a DualSense or DualSense Edge connected over USB or Bluetooth. Hosts without support fall back to normal rumble.")
+                }
             }
         }
 
