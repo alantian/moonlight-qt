@@ -3,6 +3,7 @@
 
 #include <QDebug>
 #include <QUuid>
+#include <QUrl>
 #include <QtNetwork/QNetworkReply>
 #include <QEventLoop>
 #include <QTimer>
@@ -207,6 +208,7 @@ NvHTTP::startApp(QString verb,
                  int playStationGamepadMask,
                  bool persistGameControllersOnDisconnect,
                  bool clientVrrRequested,
+                 QString clientName,
                  QString& rtspSessionUrl,
                  LaunchWarning::Warning& launchWarning)
 {
@@ -244,6 +246,9 @@ NvHTTP::startApp(QString verb,
                                    // (Vibeshine: 1000 Hz virtual display in its Automatic mode).
                                    // Other hosts ignore unknown launch parameters.
                                    (clientVrrRequested ? "&clientVrrRequested=1" : "")+
+                                   // Vibeshine/Apollo name the session (and any per-client virtual
+                                   // display) after this. Ignored by stock Sunshine and GFE.
+                                   (!clientName.isEmpty() ? "&clientName=" + QString::fromLatin1(QUrl::toPercentEncoding(clientName)) : QString())+
                                    LiGetLaunchUrlQueryParameters(),
                                    LAUNCH_TIMEOUT_MS);
 

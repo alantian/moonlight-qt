@@ -1005,6 +1005,30 @@ Flickable {
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("This will close the app or game you are streaming when you end your stream. You will lose any unsaved progress!")
                 }
+
+                Label {
+                    width: parent.width
+                    id: clientNameTitle
+                    text: qsTr("Client name")
+                    font.pointSize: 12
+                    wrapMode: Text.Wrap
+                }
+
+                TextField {
+                    id: clientNameField
+                    width: Math.min(parent.width, 400)
+                    maximumLength: 64
+                    placeholderText: StreamingPreferences.defaultClientName
+                    text: StreamingPreferences.clientName
+                    onTextChanged: {
+                        StreamingPreferences.clientName = text
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Name this device reports to the host when starting a stream. Hosts that support it (Vibeshine, Apollo) use it to identify the session and its virtual display. Leave empty to use this device's hostname.")
+                }
             }
         }
 

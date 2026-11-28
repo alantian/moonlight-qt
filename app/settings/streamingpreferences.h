@@ -158,8 +158,15 @@ public:
     Q_PROPERTY(CaptureSysKeysMode captureSysKeysMode MEMBER captureSysKeysMode NOTIFY captureSysKeysModeChanged)
     Q_PROPERTY(Language language MEMBER language NOTIFY languageChanged);
     Q_PROPERTY(bool requestHostVrr MEMBER requestHostVrr NOTIFY requestHostVrrChanged)
+    Q_PROPERTY(QString clientName MEMBER clientName NOTIFY clientNameChanged)
+    Q_PROPERTY(QString defaultClientName READ getDefaultClientName CONSTANT)
 
     Q_INVOKABLE bool retranslate();
+
+    // Name sent to the host as clientName on launch/resume
+    // (custom name if set, otherwise this device's hostname)
+    QString getEffectiveClientName() const;
+    static QString getDefaultClientName();
 
     // Directly accessible members for preferences
     int width;
@@ -202,6 +209,7 @@ public:
     CaptureSysKeysMode captureSysKeysMode;
     RendererSelection rendererSelection;
     bool requestHostVrr;
+    QString clientName;
 
 signals:
     void displayModeChanged();
@@ -241,6 +249,7 @@ signals:
     void languageChanged();
     void rendererSelectionChanged();
     void requestHostVrrChanged();
+    void clientNameChanged();
 
 private:
     explicit StreamingPreferences(QQmlEngine *qmlEngine);

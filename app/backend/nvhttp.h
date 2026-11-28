@@ -173,6 +173,7 @@ public:
              int playStationGamepadMask,
              bool persistGameControllersOnDisconnect,
              bool clientVrrRequested,
+             QString clientName,
              QString& rtspSessionUrl,
              LaunchWarning::Warning& launchWarning);
 

@@ -1640,6 +1640,7 @@ bool Session::startConnectionAsync()
                       m_InputHandler->getAttachedPlayStationGamepadMask(),
                       !m_Preferences->multiController,
                       m_Preferences->requestHostVrr,
+                      m_Preferences->getEffectiveClientName(),
                       rtspSessionUrl,
                       launchWarning);
     } catch (const GfeHttpResponseException& e) {

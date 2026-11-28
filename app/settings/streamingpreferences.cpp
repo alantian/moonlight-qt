@@ -7,6 +7,7 @@
 #include <QLocale>
 #include <QReadWriteLock>
 #include <QtMath>
+#include <QSysInfo>
 
 #include <QtDebug>
 
@@ -53,6 +54,7 @@
 #define SER_LANGUAGE "language"
 #define SER_RENDERER "renderer"
 #define SER_REQUESTHOSTVRR "requesthostvrr"
+#define SER_CLIENTNAME "clientname"
 
 #define CURRENT_DEFAULT_VER 2
 
@@ -154,6 +156,7 @@ void StreamingPreferences::reload()
     keepAwake = settings.value(SER_KEEPAWAKE, true).toBool();
     enableHdr = settings.value(SER_HDR, false).toBool();
     requestHostVrr = settings.value(SER_REQUESTHOSTVRR, false).toBool();
+    clientName = settings.value(SER_CLIENTNAME, QString()).toString();
     captureSysKeysMode = static_cast<CaptureSysKeysMode>(settings.value(SER_CAPTURESYSKEYS,
                                                          static_cast<int>(CaptureSysKeysMode::CSK_OFF)).toInt());
     audioConfig = static_cast<AudioConfig>(settings.value(SER_AUDIOCFG,
@@ -350,6 +353,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_AUDIOCFG, static_cast<int>(audioConfig));
     settings.setValue(SER_HDR, enableHdr);
     settings.setValue(SER_REQUESTHOSTVRR, requestHostVrr);
+    settings.setValue(SER_CLIENTNAME, clientName.trimmed());
     settings.setValue(SER_YUV444, enableYUV444);
     settings.setValue(SER_VIDEOCFG, static_cast<int>(videoCodecConfig));
     settings.setValue(SER_VIDEODEC, static_cast<int>(videoDecoderSelection));
@@ -421,4 +425,19 @@ int StreamingPreferences::getDefaultBitrate(int width, int height, int fps, bool
     }
 
     return qRound(resolutionFactor * frameRateFactor) * 1000;
+}
+
+QString StreamingPreferences::getDefaultClientName()
+{
+    QString name = QSysInfo::machineHostName().trimmed();
+    if (name.isEmpty() || name == QStringLiteral("localhost")) {
+        name = QSysInfo::prettyProductName().trimmed();
+    }
+    return name.left(64);
+}
+
+QString StreamingPreferences::getEffectiveClientName() const
+{
+    QString name = clientName.trimmed();
+    return name.isEmpty() ? getDefaultClientName() : name.left(64);
 }
