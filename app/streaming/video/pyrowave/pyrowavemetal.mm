@@ -50,6 +50,8 @@ struct PyroWaveMetalPool::State {
     std::mutex surfaceLock, queueLock;
     struct Surface {
         bool busy = false;
+        // Replace on the next hold: the decoder no longer caches views of it
+        bool retired = false;
         int width = 0, height = 0;
         bool chroma444 = false, sixteenBit = false;
         std::array<VkImage, 3> images {};
@@ -342,6 +344,10 @@ bool PyroWaveMetalPool::holdPyroWaveSurface(int width, int height, bool chroma44
     for (size_t i = 0; i < kMaxSurfaces; ++i) {
         auto& target = m_State->surfaces[i];
         if (target.busy) continue;
+        if (target.retired) {
+            m_State->destroySurface(target);
+            target.retired = false;
+        }
         // Do not destroy an image with decoder-cached views on a geometry
         // mismatch. A different stream format must use a new pool.
         if (target.width && (target.width != width || target.height != height ||
@@ -365,6 +371,17 @@ bool PyroWaveMetalPool::holdPyroWaveSurface(int width, int height, bool chroma44
         return true;
     }
     return false;
+}
+
+void PyroWaveMetalPool::retirePyroWaveSurfaces()
+{
+    if (!m_State) return;
+    std::lock_guard<std::mutex> lock(m_State->surfaceLock);
+    // The decoder that cached views of these images is gone. Free surfaces
+    // are replaced at their next hold, busy ones once their frame is freed.
+    for (auto& target : m_State->surfaces) {
+        if (target.width) target.retired = true;
+    }
 }
 
 void PyroWaveMetalPool::freeFrameRef(void*, uint8_t* data)

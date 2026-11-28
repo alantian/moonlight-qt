@@ -80,10 +80,46 @@ public:
     // Framing seen in the most recent successfully parsed frame.
     PyroWaveFraming::Framing lastFraming() const { return m_LastFraming; }
 
+    // A host may stream a smaller size than negotiated without telling the
+    // client (Sunshine's max_stream_resolution caps the encode size after the
+    // launch request). H.264/HEVC/AV1 decoders read the size from the
+    // bitstream; PyroWave's decoder and output surfaces are sized up front.
+    // When the sequence headers of consecutive frames agree on another size
+    // that fits within the negotiated one with the same chroma mode, decode()
+    // recreates the decoder and its surfaces at that size and the renderer
+    // scales the smaller frames to the window. A size it cannot follow is
+    // reported as Unsupported instead of dropping every frame silently.
+    enum class GeometryEvent {
+        NoChange,
+        // The decoder now decodes width() x height(); request an IDR frame
+        Resized,
+        // The host's size cannot be decoded; lastError() says why
+        Unsupported,
+    };
+
+    // The event raised by the last decode() calls, cleared by reading it.
+    GeometryEvent takeGeometryEvent();
+
+    // Size being decoded, and the size negotiated at initialize()
+    int width() const;
+    int height() const;
+    int negotiatedWidth() const;
+    int negotiatedHeight() const;
+
 private:
+    // Follows a sequence header size change seen by the last parse. Returns
+    // true if the decoder now matches it and the frame should be parsed again.
+    bool followGeometryChange();
+
     struct Impl;
     std::unique_ptr<Impl> m_Impl;
     std::string m_LastError;
     PyroWaveFraming::Framing m_LastFraming = PyroWaveFraming::Framing::Records;
     bool m_LastFramePartial = false;
+
+    GeometryEvent m_GeometryEvent = GeometryEvent::NoChange;
+    bool m_GeometryUnsupported = false;
+    PyroWaveFraming::StreamGeometry m_PendingGeometry {};
+    unsigned m_PendingGeometryFrames = 0;
+    uint64_t m_ResizeBusySinceMs = 0;
 };

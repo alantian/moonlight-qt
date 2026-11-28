@@ -80,9 +80,18 @@ struct Frame {
     bool partial = false;
     // Every coarsest-level block that was sent arrived (always true when not partial)
     bool coarseLevelIntact = true;
+    // Set when parsing failed only because a sequence header announced another
+    // size or chroma mode than the decoder's geometry (for example a host that
+    // caps the stream resolution below the client's request). announcedGeometry
+    // then holds what the header announced.
+    bool geometryMismatch = false;
+    StreamGeometry announcedGeometry {};
 };
 
 constexpr uint32_t k_PaddingMagic = 0xFFFFFFFFu;
+
+// Largest extent a sequence header can announce (14-bit width/height minus one).
+constexpr int k_MaxExtent = 1 << 14;
 
 // Number of 32x32 blocks a frame of this geometry can index (bitstream spec:
 // five wavelet levels of each component, 4:2:0 omits chroma level 0).

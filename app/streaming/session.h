@@ -159,6 +159,14 @@ public:
 
     void setShouldExit(bool quitHostApp = false);
 
+    // Ends the stream from the video decoder thread with a message for the
+    // user (only the first call is shown).
+    void stopWithVideoError(const QString& message);
+
+    // The PyroWave decoder found the size the host really streams. Records it
+    // for this host and logs what that means for the configured bitrate.
+    void notePyroWaveStreamSize(int width, int height, bool chroma444, bool hdr);
+
 signals:
     void stageStarting(QString stage);
 
@@ -361,6 +369,7 @@ private:
     // True after the first decode unit of the current connection. Set on the
     // decoder thread (push or pull renderer), read on the connection thread.
     std::atomic<bool> m_HasReceivedVideo;
+    std::atomic<bool> m_VideoErrorReported {false};
     int m_LastTerminationErrorCode;      // stored to show final error if reconnect gives up
 
     bool m_AsyncConnectionSuccess;

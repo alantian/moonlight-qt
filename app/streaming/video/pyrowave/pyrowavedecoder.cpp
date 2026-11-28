@@ -54,11 +54,43 @@ struct SurfaceFreeList {
     // Surface index and the release fence value that must complete before the
     // decoder may overwrite it (0 if the renderer never sampled it).
     std::deque<std::pair<int, uint64_t>> free;
+    // Frames that still reference a surface. Only read under the lock, and
+    // removed under it before their reference is deleted.
+    std::vector<const PyroWaveFrameRef*> held;
 
     void push(int surface, uint64_t releaseValue)
     {
         std::lock_guard<std::mutex> guard(lock);
         free.emplace_back(surface, releaseValue);
+    }
+
+    void track(const PyroWaveFrameRef* ref)
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        held.push_back(ref);
+    }
+
+    // The last reference to a frame was dropped
+    void release(const PyroWaveFrameRef* ref)
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        held.erase(std::remove(held.begin(), held.end(), ref), held.end());
+        free.emplace_back(ref->surface, ref->releaseFenceValue.load(std::memory_order_acquire));
+    }
+
+    // True when the renderer is done reading every surface: each frame still
+    // held was already rendered (signalled its release) and only waits to be
+    // freed, like the Pacer's last presented frame, which it keeps until the
+    // next frame is rendered. Such frames are never rendered again.
+    bool allHeldRendered()
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        for (const auto* ref : held) {
+            if (ref->releaseFenceValue.load(std::memory_order_acquire) == 0) {
+                return false;
+            }
+        }
+        return true;
     }
 
     bool pop(int& surface, uint64_t& releaseValue)
@@ -83,7 +115,7 @@ void freeFrameRef(void* opaque, uint8_t* data)
     auto owner = static_cast<FrameOwner*>(opaque);
     auto ref = reinterpret_cast<PyroWaveFrameRef*>(data);
 
-    owner->freeList->push(ref->surface, ref->releaseFenceValue.load(std::memory_order_acquire));
+    owner->freeList->release(ref);
 
     delete ref;
     delete owner;
@@ -130,10 +162,15 @@ const char* resultString(pyrowave_result result)
 struct PyroWaveDecoder::Impl {
     Config config;
     PyroWaveFraming::StreamGeometry geometry {};
+    // The size negotiated with the host; config.width/height follow the stream
+    int negotiatedWidth = 0;
+    int negotiatedHeight = 0;
+    bool fragmentPath = false;
 
     pyrowave_device device = nullptr;
     pyrowave_decoder decoder = nullptr;
 #ifdef _WIN32
+    IPyroWaveSurfacePool* pool = nullptr;
     pyrowave_sync_object decodeSync = nullptr;
     pyrowave_sync_object releaseSync = nullptr;
     uint64_t decodeValue = 0;
@@ -283,7 +320,122 @@ struct PyroWaveDecoder::Impl {
         surfaces.push_back(surface);
         return true;
     }
+
+    // Drops the imports only. The free list keeps its entries, and held frames
+    // still return their surface index when freed; the indices stay valid.
+    void destroySurfaces()
+    {
+        for (auto& surface : surfaces) {
+            for (auto image : surface.images) {
+                if (image != nullptr) {
+                    pyrowave_image_destroy(image);
+                }
+            }
+        }
+        surfaces.clear();
+    }
+
+    bool importSurfaces(bool markFree)
+    {
+        for (int i = 0; i < pool->pyroWaveSurfaceCount(); i++) {
+            if (!importSurface(pool, i)) {
+                return false;
+            }
+            if (markFree) {
+                freeList->push(i, 0);
+            }
+        }
+        return true;
+    }
 #endif
+
+    // Creates the decoder at config.width x config.height
+    bool createDecoder()
+    {
+        pyrowave_decoder_create_info decoderInfo = {};
+        decoderInfo.device = device;
+        decoderInfo.width = config.width;
+        decoderInfo.height = config.height;
+        decoderInfo.chroma = config.chroma444 ? PYROWAVE_CHROMA_SUBSAMPLING_444 : PYROWAVE_CHROMA_SUBSAMPLING_420;
+        decoderInfo.fragment_path = pyrowave_decoder_device_prefers_fragment_path(device);
+        fragmentPath = decoderInfo.fragment_path;
+        // Keep PyroWave's default graphics queue. A separate compute queue still
+        // competes for shader cores with the compositor after our Present returns.
+        // In the Deck 4K capture, delayed Wayland presentations tracked completion
+        // of the next async decode even though this frame was already GPU-ready.
+        // Shared surfaces and timeline synchronization remain asynchronous; only
+        // the queue selection changes here.
+        const pyrowave_result result = pyrowave_decoder_create(&decoderInfo, &decoder);
+        if (result != PYROWAVE_SUCCESS) {
+            decoder = nullptr;
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "PyroWave: decoder creation at %dx%d failed: %s",
+                         config.width, config.height, resultString(result));
+            return false;
+        }
+
+        // Both pools keep their fixed-size output images alive until this decoder
+        // is destroyed. Reuse their Vulkan views instead of creating and retiring
+        // three new views (and associated descriptors) for every frame.
+#ifdef _WIN32
+        pyrowave_decoder_set_output_view_cache(decoder, true);
+#else
+        pyrowave_decoder_set_output_view_cache(decoder, vulkanPool != nullptr);
+#endif
+        return true;
+    }
+
+    enum class ResizeResult {
+        Done,
+        // Frames still reference output surfaces; try again with a later frame
+        Busy,
+        Failed,
+    };
+
+    // Recreates the decoder, and the output surfaces it decodes into, at a new
+    // size. The device, fences and timeline values carry on.
+    ResizeResult resize(int width, int height)
+    {
+#ifdef _WIN32
+        // The renderer's shared textures can only be replaced once it no
+        // longer reads any of them: no frame may still be queued or pacing.
+        // Frames already rendered may still be held (the Pacer keeps the last
+        // one until the next is rendered, which cannot happen before the
+        // resize); their surfaces return to the free list when freed, and the
+        // release fence value they carry is harmless for the new texture.
+        if (!freeList->allHeldRendered()) {
+            return ResizeResult::Busy;
+        }
+#endif
+        // Waits for the decoder's GPU work, and drops its cached output views
+        if (decoder != nullptr) {
+            pyrowave_decoder_destroy(decoder);
+            decoder = nullptr;
+        }
+
+        config.width = width;
+        config.height = height;
+        geometry = { width, height, config.chroma444 };
+
+#ifdef _WIN32
+        destroySurfaces();
+        if (!pool->resizePyroWaveSurfaces(width, height)) {
+            return ResizeResult::Failed;
+        }
+        if (!createDecoder() || !importSurfaces(false)) {
+            return ResizeResult::Failed;
+        }
+#else
+        if (vulkanPool != nullptr) {
+            // Pools that lend fixed images may replace them now
+            vulkanPool->retirePyroWaveSurfaces();
+        }
+        if (!createDecoder()) {
+            return ResizeResult::Failed;
+        }
+#endif
+        return ResizeResult::Done;
+    }
 };
 
 PyroWaveDecoder::PyroWaveDecoder() = default;
@@ -323,6 +475,11 @@ bool PyroWaveDecoder::initialize(const Config& config, IPyroWaveSurfacePool* poo
     auto impl = std::make_unique<Impl>();
     impl->config = config;
     impl->geometry = { config.width, config.height, config.chroma444 };
+    impl->negotiatedWidth = config.width;
+    impl->negotiatedHeight = config.height;
+#ifdef _WIN32
+    impl->pool = pool;
+#endif
 
 
     uint32_t major = 0, minor = 0, patch = 0;
@@ -402,34 +559,9 @@ bool PyroWaveDecoder::initialize(const Config& config, IPyroWaveSurfacePool* poo
                     "PyroWave: keeping the default frame context count");
     }
 
-    pyrowave_decoder_create_info decoderInfo = {};
-    decoderInfo.device = impl->device;
-    decoderInfo.width = config.width;
-    decoderInfo.height = config.height;
-    decoderInfo.chroma = config.chroma444 ? PYROWAVE_CHROMA_SUBSAMPLING_444 : PYROWAVE_CHROMA_SUBSAMPLING_420;
-    decoderInfo.fragment_path = pyrowave_decoder_device_prefers_fragment_path(impl->device);
-    // Keep PyroWave's default graphics queue. A separate compute queue still
-    // competes for shader cores with the compositor after our Present returns.
-    // In the Deck 4K capture, delayed Wayland presentations tracked completion
-    // of the next async decode even though this frame was already GPU-ready.
-    // Shared surfaces and timeline synchronization remain asynchronous; only
-    // the queue selection changes here.
-    result = pyrowave_decoder_create(&decoderInfo, &impl->decoder);
-    if (result != PYROWAVE_SUCCESS) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "PyroWave: decoder creation failed: %s",
-                     resultString(result));
+    if (!impl->createDecoder()) {
         return false;
     }
-
-    // Both pools keep their fixed-size output images alive until this decoder
-    // is destroyed. Reuse their Vulkan views instead of creating and retiring
-    // three new views (and associated descriptors) for every frame.
-#ifdef _WIN32
-    pyrowave_decoder_set_output_view_cache(impl->decoder, true);
-#else
-    pyrowave_decoder_set_output_view_cache(impl->decoder, impl->vulkanPool != nullptr);
-#endif
 
 #ifdef _WIN32
     if (!impl->importFence(pool->exportPyroWaveDecodeFence(), impl->decodeSync) ||
@@ -437,11 +569,8 @@ bool PyroWaveDecoder::initialize(const Config& config, IPyroWaveSurfacePool* poo
         return false;
     }
 
-    for (int i = 0; i < pool->pyroWaveSurfaceCount(); i++) {
-        if (!impl->importSurface(pool, i)) {
-            return false;
-        }
-        impl->freeList->push(i, 0);
+    if (!impl->importSurfaces(true)) {
+        return false;
     }
 #endif
 
@@ -453,7 +582,7 @@ bool PyroWaveDecoder::initialize(const Config& config, IPyroWaveSurfacePool* poo
                 config.tenBit ? 10 : 8,
                 (int)impl->surfaces.size(),
                 major, minor, patch, PYROWAVE_BITSTREAM_ID,
-                decoderInfo.fragment_path ? " (fragment path)" : "");
+                impl->fragmentPath ? " (fragment path)" : "");
 #else
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                 "PyroWave decoder ready: %dx%d %s %d-bit, %s, API %u.%u.%u, bitstream %s%s",
@@ -463,7 +592,7 @@ bool PyroWaveDecoder::initialize(const Config& config, IPyroWaveSurfacePool* poo
                 impl->vulkanPool ? "shared renderer surfaces, graphics queue" :
                                    "Vulkan readback",
                 major, minor, patch, PYROWAVE_BITSTREAM_ID,
-                decoderInfo.fragment_path ? " (fragment path)" : "");
+                impl->fragmentPath ? " (fragment path)" : "");
 #endif
 
     m_Impl = std::move(impl);
@@ -479,10 +608,22 @@ bool PyroWaveDecoder::decode(const uint8_t* data, size_t size,
     impl.reportDiagnostics |= diagnostics != nullptr;
 
     m_LastFramePartial = false;
-    if (!PyroWaveFraming::parse(data, size, packets, criticalPackets, impl.geometry,
-                                impl.parsed, m_LastError, impl.config.compression)) {
+    if (m_GeometryUnsupported || impl.decoder == nullptr) {
+        if (m_LastError.empty()) {
+            m_LastError = "the decoder is unavailable";
+        }
         return false;
     }
+    if (!PyroWaveFraming::parse(data, size, packets, criticalPackets, impl.geometry,
+                                impl.parsed, m_LastError, impl.config.compression)) {
+        if (!impl.parsed.geometryMismatch || !followGeometryChange() ||
+                !PyroWaveFraming::parse(data, size, packets, criticalPackets, impl.geometry,
+                                        impl.parsed, m_LastError, impl.config.compression)) {
+            return false;
+        }
+    }
+    m_PendingGeometryFrames = 0;
+    m_ResizeBusySinceMs = 0;
     m_LastFraming = impl.parsed.framing;
     if (diagnostics) {
         diagnostics->receivedBlocks = impl.parsed.blockRecords;
@@ -669,6 +810,7 @@ bool PyroWaveDecoder::decode(const uint8_t* data, size_t size,
         m_LastError = "out of memory";
         return false;
     }
+    impl.freeList->track(ref);
 
     frame->width = impl.config.width;
     frame->height = impl.config.height;
@@ -684,4 +826,122 @@ bool PyroWaveDecoder::decode(const uint8_t* data, size_t size,
 
     return true;
 #endif
+}
+
+PyroWaveDecoder::GeometryEvent PyroWaveDecoder::takeGeometryEvent()
+{
+    const GeometryEvent event = m_GeometryEvent;
+    m_GeometryEvent = GeometryEvent::NoChange;
+    return event;
+}
+
+int PyroWaveDecoder::width() const
+{
+    return m_Impl ? m_Impl->config.width : 0;
+}
+
+int PyroWaveDecoder::height() const
+{
+    return m_Impl ? m_Impl->config.height : 0;
+}
+
+int PyroWaveDecoder::negotiatedWidth() const
+{
+    return m_Impl ? m_Impl->negotiatedWidth : 0;
+}
+
+int PyroWaveDecoder::negotiatedHeight() const
+{
+    return m_Impl ? m_Impl->negotiatedHeight : 0;
+}
+
+namespace {
+// Consecutive frames whose sequence headers must agree on a new size before
+// the decoder is rebuilt, so one corrupt header cannot trigger it.
+constexpr unsigned kGeometryConfirmFrames = 3;
+// How long to wait for the renderer to release every output surface
+constexpr uint64_t kResizeBusyTimeoutMs = 3000;
+}
+
+bool PyroWaveDecoder::followGeometryChange()
+{
+    Impl& impl = *m_Impl;
+    const PyroWaveFraming::StreamGeometry announced = impl.parsed.announcedGeometry;
+
+    if (m_PendingGeometryFrames != 0 &&
+            announced.width == m_PendingGeometry.width &&
+            announced.height == m_PendingGeometry.height &&
+            announced.chroma444 == m_PendingGeometry.chroma444) {
+        m_PendingGeometryFrames++;
+    }
+    else {
+        m_PendingGeometry = announced;
+        m_PendingGeometryFrames = 1;
+        m_ResizeBusySinceMs = 0;
+    }
+
+    // Why this size cannot be followed, if it cannot. The 14-bit header fields
+    // already limit it to PyroWaveFraming::k_MaxExtent.
+    std::string unsupported;
+    const std::string size = std::to_string(announced.width) + "x" + std::to_string(announced.height);
+    const std::string negotiated = std::to_string(impl.negotiatedWidth) + "x" + std::to_string(impl.negotiatedHeight);
+    if (announced.chroma444 != impl.config.chroma444) {
+        unsupported = std::string("the host sends ") + (announced.chroma444 ? "4:4:4" : "4:2:0") +
+                      " but " + (impl.config.chroma444 ? "4:4:4" : "4:2:0") + " was negotiated";
+    }
+    else if (announced.width > impl.negotiatedWidth || announced.height > impl.negotiatedHeight) {
+        unsupported = "the host sends " + size + ", larger than the negotiated " + negotiated;
+    }
+    else if (announced.width <= 0 || announced.height <= 0 ||
+             announced.width > PyroWaveFraming::k_MaxExtent || announced.height > PyroWaveFraming::k_MaxExtent ||
+             (!announced.chroma444 && ((announced.width | announced.height) & 1))) {
+        unsupported = "the host sends " + size + ", which PyroWave 4:2:0 cannot decode";
+    }
+
+    if (m_PendingGeometryFrames < kGeometryConfirmFrames) {
+        // m_LastError still describes the mismatch
+        return false;
+    }
+
+    if (!unsupported.empty()) {
+        m_LastError = unsupported;
+        m_GeometryUnsupported = true;
+        m_GeometryEvent = GeometryEvent::Unsupported;
+        return false;
+    }
+
+    const auto result = impl.resize(announced.width, announced.height);
+    if (result == Impl::ResizeResult::Busy) {
+        const uint64_t nowMs = uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count()) + 1;
+        if (m_ResizeBusySinceMs == 0) {
+            m_ResizeBusySinceMs = nowMs;
+        }
+        if (nowMs - m_ResizeBusySinceMs < kResizeBusyTimeoutMs) {
+            m_LastError = "waiting for the renderer to release its surfaces to switch to " + size;
+            return false;
+        }
+        m_LastError = "the host sends " + size + " instead of the negotiated " + negotiated +
+                      ", and the renderer kept its output surfaces in use";
+        m_GeometryUnsupported = true;
+        m_GeometryEvent = GeometryEvent::Unsupported;
+        return false;
+    }
+    if (result == Impl::ResizeResult::Failed) {
+        m_LastError = "the host sends " + size + " instead of the negotiated " + negotiated +
+                      ", and the decoder could not be recreated at that size";
+        m_GeometryUnsupported = true;
+        m_GeometryEvent = GeometryEvent::Unsupported;
+        return false;
+    }
+
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                "PyroWave: the host streams %s instead of the negotiated %s "
+                "(host-side resolution cap such as Sunshine's max_stream_resolution); "
+                "decoding at the host's size and scaling to the window",
+                size.c_str(), negotiated.c_str());
+    m_PendingGeometryFrames = 0;
+    m_ResizeBusySinceMs = 0;
+    m_GeometryEvent = GeometryEvent::Resized;
+    return true;
 }

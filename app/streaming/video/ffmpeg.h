@@ -118,6 +118,10 @@ private:
     int sendPyroWaveFrame(int length, uint32_t rtpTimestamp);
     int receiveFrame(AVFrame* frame);
 
+    // Size PyroWave decodes, which follows a host-side resolution cap
+    int pyroWaveStreamWidth() const;
+    int pyroWaveStreamHeight() const;
+
     void writeBuffer(PLENTRY entry, int& offset);
 
     static
@@ -182,6 +186,8 @@ private:
     size_t m_PyroWaveCriticalPackets = 0;
     uint32_t m_PyroWaveRejectedFrames = 0;
     uint32_t m_PyroWavePartialFrames = 0;
+    // The streamed size was reported to the session (first decoded frame)
+    bool m_PyroWaveSizeReported = false;
     uint64_t m_PyroWaveLastErrorLogUs = 0;
     uint32_t m_PyroWaveHeldDecodes = 0;
     uint64_t m_PyroWaveHeldUs = 0;
