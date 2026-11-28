@@ -356,6 +356,31 @@ int Session::drSetup(int videoFormat, int width, int height, int frameRate, void
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Video stream is %dx%dx%d (format 0x%x)",
                 width, height, frameRate, videoFormat);
 
+    // The RTSP handshake is done, so moonlight-common-c now knows whether the
+    // host really offered PyroWave (SCM bit plus DESCRIBE markers).
+    if (videoFormat & VIDEO_FORMAT_MASK_PYROWAVE) {
+        // The PyroWave bitstream has no version field; the host advertises the
+        // codec commit it encodes with and both ends must match.
+        const char* hostBitstream = LiGetHostPyroWaveBitstreamId();
+        if (hostBitstream == nullptr || hostBitstream[0] == 0) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                        "PyroWave host did not advertise its bitstream; this client decodes %s",
+                        PYROWAVE_BITSTREAM_ID);
+        }
+        else if (SDL_strcmp(hostBitstream, PYROWAVE_BITSTREAM_ID) != 0) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                        "PyroWave bitstream mismatch: host %s, client %s. Frames may not decode.",
+                        hostBitstream, PYROWAVE_BITSTREAM_ID);
+        }
+    }
+    else if (s_ActiveSession->m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "PyroWave was requested but %s; using format 0x%x instead",
+                    LiIsHostPyroWaveCapable() ? "the host chose another codec for this launch" :
+                                                "the host did not offer it during the RTSP handshake",
+                    videoFormat);
+    }
+
     return 0;
 }
 
