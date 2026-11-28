@@ -40,8 +40,8 @@ bool D3D11PyroWaveSurfaces::createSurfaces(int width, int height)
     const UINT chromaWidth = m_Chroma444 ? width : (width + 1) / 2;
     const UINT chromaHeight = m_Chroma444 ? height : (height + 1) / 2;
 
-    // Replaced in place: the vector never reallocates, and no frame references
-    // a surface while this runs (see IPyroWaveSurfacePool::resizePyroWaveSurfaces()).
+    // Replaced in place: the vector never reallocates, and the renderer reads
+    // no surface while this runs (see IPyroWaveSurfacePool::resizePyroWaveSurfaces()).
     for (auto& surface : m_Surfaces) {
         surface = Surface();
         for (int plane = 0; plane < 3; plane++) {

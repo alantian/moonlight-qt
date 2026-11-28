@@ -54,6 +54,9 @@ struct SurfaceFreeList {
     // Surface index and the release fence value that must complete before the
     // decoder may overwrite it (0 if the renderer never sampled it).
     std::deque<std::pair<int, uint64_t>> free;
+    // Frames that still reference a surface. Only read under the lock, and
+    // removed under it before their reference is deleted.
+    std::vector<const PyroWaveFrameRef*> held;
 
     void push(int surface, uint64_t releaseValue)
     {
@@ -61,16 +64,33 @@ struct SurfaceFreeList {
         free.emplace_back(surface, releaseValue);
     }
 
-    size_t size()
+    void track(const PyroWaveFrameRef* ref)
     {
         std::lock_guard<std::mutex> guard(lock);
-        return free.size();
+        held.push_back(ref);
     }
 
-    void clear()
+    // The last reference to a frame was dropped
+    void release(const PyroWaveFrameRef* ref)
     {
         std::lock_guard<std::mutex> guard(lock);
-        free.clear();
+        held.erase(std::remove(held.begin(), held.end(), ref), held.end());
+        free.emplace_back(ref->surface, ref->releaseFenceValue.load(std::memory_order_acquire));
+    }
+
+    // True when the renderer is done reading every surface: each frame still
+    // held was already rendered (signalled its release) and only waits to be
+    // freed, like the Pacer's last presented frame, which it keeps until the
+    // next frame is rendered. Such frames are never rendered again.
+    bool allHeldRendered()
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        for (const auto* ref : held) {
+            if (ref->releaseFenceValue.load(std::memory_order_acquire) == 0) {
+                return false;
+            }
+        }
+        return true;
     }
 
     bool pop(int& surface, uint64_t& releaseValue)
@@ -95,7 +115,7 @@ void freeFrameRef(void* opaque, uint8_t* data)
     auto owner = static_cast<FrameOwner*>(opaque);
     auto ref = reinterpret_cast<PyroWaveFrameRef*>(data);
 
-    owner->freeList->push(ref->surface, ref->releaseFenceValue.load(std::memory_order_acquire));
+    owner->freeList->release(ref);
 
     delete ref;
     delete owner;
@@ -301,6 +321,8 @@ struct PyroWaveDecoder::Impl {
         return true;
     }
 
+    // Drops the imports only. The free list keeps its entries, and held frames
+    // still return their surface index when freed; the indices stay valid.
     void destroySurfaces()
     {
         for (auto& surface : surfaces) {
@@ -311,16 +333,17 @@ struct PyroWaveDecoder::Impl {
             }
         }
         surfaces.clear();
-        freeList->clear();
     }
 
-    bool importSurfaces()
+    bool importSurfaces(bool markFree)
     {
         for (int i = 0; i < pool->pyroWaveSurfaceCount(); i++) {
             if (!importSurface(pool, i)) {
                 return false;
             }
-            freeList->push(i, 0);
+            if (markFree) {
+                freeList->push(i, 0);
+            }
         }
         return true;
     }
@@ -374,9 +397,13 @@ struct PyroWaveDecoder::Impl {
     ResizeResult resize(int width, int height)
     {
 #ifdef _WIN32
-        // The renderer's shared textures can only be replaced while no frame
-        // (queued, pacing or on screen) still references one of them.
-        if (freeList->size() != surfaces.size()) {
+        // The renderer's shared textures can only be replaced once it no
+        // longer reads any of them: no frame may still be queued or pacing.
+        // Frames already rendered may still be held (the Pacer keeps the last
+        // one until the next is rendered, which cannot happen before the
+        // resize); their surfaces return to the free list when freed, and the
+        // release fence value they carry is harmless for the new texture.
+        if (!freeList->allHeldRendered()) {
             return ResizeResult::Busy;
         }
 #endif
@@ -395,7 +422,7 @@ struct PyroWaveDecoder::Impl {
         if (!pool->resizePyroWaveSurfaces(width, height)) {
             return ResizeResult::Failed;
         }
-        if (!createDecoder() || !importSurfaces()) {
+        if (!createDecoder() || !importSurfaces(false)) {
             return ResizeResult::Failed;
         }
 #else
@@ -542,7 +569,7 @@ bool PyroWaveDecoder::initialize(const Config& config, IPyroWaveSurfacePool* poo
         return false;
     }
 
-    if (!impl->importSurfaces()) {
+    if (!impl->importSurfaces(true)) {
         return false;
     }
 #endif
@@ -783,6 +810,7 @@ bool PyroWaveDecoder::decode(const uint8_t* data, size_t size,
         m_LastError = "out of memory";
         return false;
     }
+    impl.freeList->track(ref);
 
     frame->width = impl.config.width;
     frame->height = impl.config.height;

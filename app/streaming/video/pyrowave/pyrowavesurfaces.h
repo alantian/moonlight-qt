@@ -47,9 +47,11 @@ public:
     virtual uintptr_t exportPyroWaveReleaseFence() = 0;
 
     // Replaces every surface with one of a new size (same chroma and depth),
-    // for a host that streams a smaller size than negotiated. Only called while
-    // no frame references any surface and the decoder has dropped its imports;
-    // the decoder then exports the new surfaces again. The fences are kept.
+    // for a host that streams a smaller size than negotiated. Only called once
+    // the decoder has dropped its imports and every frame still referencing a
+    // surface was already rendered (and is never rendered again, like the
+    // Pacer's last presented frame); the decoder then exports the new surfaces
+    // again. Indices and fences are kept.
     virtual bool resizePyroWaveSurfaces(int width, int height) = 0;
 };
 
