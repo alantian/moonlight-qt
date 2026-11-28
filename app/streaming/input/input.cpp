@@ -142,6 +142,17 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
     m_SpecialKeyCombos[KeyComboToggleKeyboardGrab].scanCode = SDL_SCANCODE_K;
     m_SpecialKeyCombos[KeyComboToggleKeyboardGrab].enabled = WMUtils::isRunningDesktopEnvironment();
 
+    // Vibeshine runtime bitrate (Ctrl+Alt+Shift+Up/Down)
+    m_SpecialKeyCombos[KeyComboBitrateUp].keyCombo = KeyComboBitrateUp;
+    m_SpecialKeyCombos[KeyComboBitrateUp].keyCode = SDLK_UP;
+    m_SpecialKeyCombos[KeyComboBitrateUp].scanCode = SDL_SCANCODE_UP;
+    m_SpecialKeyCombos[KeyComboBitrateUp].enabled = true;
+
+    m_SpecialKeyCombos[KeyComboBitrateDown].keyCombo = KeyComboBitrateDown;
+    m_SpecialKeyCombos[KeyComboBitrateDown].keyCode = SDLK_DOWN;
+    m_SpecialKeyCombos[KeyComboBitrateDown].scanCode = SDL_SCANCODE_DOWN;
+    m_SpecialKeyCombos[KeyComboBitrateDown].enabled = true;
+
     m_OldIgnoreDevices = SDL_GetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES);
     m_OldIgnoreDevicesExcept = SDL_GetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT);
 

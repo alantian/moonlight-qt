@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QSemaphore>
+#include <atomic>
 #include <QQuickWindow>
 
 #include <Limelight.h>
@@ -10,6 +11,7 @@
 #include "video/decoder.h"
 #include "audio/renderers/renderer.h"
 #include "video/overlaymanager.h"
+#include "hostruntimecontrol.h"
 
 class SupportedVideoFormatList : public QList<int>
 {
@@ -122,6 +124,12 @@ public:
     }
 
     void flushWindowEvents();
+
+    // Vibeshine in-stream host controls (null outside of the streaming loop)
+    HostRuntimeControl* getHostRuntimeControl()
+    {
+        return m_HostRuntimeControl.load();
+    }
 
     void setShouldExit(bool quitHostApp = false);
 
@@ -283,6 +291,7 @@ private:
     Uint32 m_DropAudioEndTime;
 
     Overlay::OverlayManager m_OverlayManager;
+    std::atomic<HostRuntimeControl*> m_HostRuntimeControl;
 
     static CONNECTION_LISTENER_CALLBACKS k_ConnCallbacks;
     static Session* s_ActiveSession;

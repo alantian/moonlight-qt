@@ -589,7 +589,8 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_OpusDecoder(nullptr),
       m_AudioRenderer(nullptr),
       m_AudioSampleCount(0),
-      m_DropAudioEndTime(0)
+      m_DropAudioEndTime(0),
+      m_HostRuntimeControl(nullptr)
 {
 }
 
@@ -2058,6 +2059,10 @@ void Session::exec()
         m_HostLaunchWarning.clear();
     }
 
+    // Optional Vibeshine in-stream controls (runtime bitrate, host metrics).
+    // All network I/O happens on its own thread.
+    m_HostRuntimeControl = new HostRuntimeControl(m_Computer, m_OverlayManager, m_StreamConfig.bitrate);
+
     for (;;) {
         if (hostWarningVisible && std::chrono::steady_clock::now() >= hostWarningExpiresAt) {
             m_OverlayManager.setOverlayState(Overlay::OverlayStatusUpdate, false);
@@ -2436,6 +2441,10 @@ DispatchDeferredCleanup:
     delete m_VideoDecoder;
     m_VideoDecoder = nullptr;
     SDL_UnlockMutex(m_DecoderLock);
+
+    // Destroy the host runtime controls after the decoder, since the
+    // decoder reads host metrics from it for the stats overlay.
+    delete m_HostRuntimeControl.exchange(nullptr);
 
     // Propagate state changes from the SDL window back to the Qt window
     //

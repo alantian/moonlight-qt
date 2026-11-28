@@ -1,4 +1,5 @@
 #include "nvcomputer.h"
+#include "poweractions.h"
 #include <Limelight.h>
 
 #include <QDebug>
@@ -290,6 +291,44 @@ NvHTTP::quitApp()
     }
 }
 
+int
+NvHTTP::setRuntimeBitrate(int bitrateKbps, int timeoutMs)
+{
+    QString response =
+            openConnectionToString(m_BaseUrlHttps,
+                                   "bitrate",
+                                   "bitrate=" + QString::number(bitrateKbps),
+                                   timeoutMs,
+                                   NvLogLevel::NVLL_ERROR);
+
+    // Throws if the host rejected the change (e.g. 404 when we have no active session)
+    verifyResponseStatus(response);
+
+    bool ok = false;
+    int applied = getXmlString(response, "bitrate").toInt(&ok);
+    if (!ok || applied <= 0) {
+        throw GfeHttpResponseException(500, "Host did not report the applied bitrate");
+    }
+
+    return applied;
+}
+
+QByteArray
+NvHTTP::getJsonApi(QString command, int timeoutMs, int& httpStatus)
+{
+    httpStatus = 0;
+    QNetworkReply* reply = openConnection(m_BaseUrlHttps, command, nullptr, timeoutMs,
+                                          NvLogLevel::NVLL_ERROR, false,
+                                          QNetworkAccessManager::GetOperation,
+                                          QSslCertificate(), &httpStatus);
+    if (httpStatus == 0) {
+        httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    }
+    QByteArray body = reply->readAll();
+    delete reply;
+    return body;
+}
+
 QVector<NvDisplayMode>
 NvHTTP::getDisplayModeList(QString serverInfo)
 {
@@ -480,6 +519,31 @@ void NvHTTP::handleSslErrors(QNetworkReply* reply, const QList<QSslError>& error
     }
 }
 
+void NvHTTP::requestHostSleep()
+{
+    // Keep both requests bound to the endpoint and identity confirmed by the user.
+    const auto pairedServerCert = m_ServerCert;
+    const auto endpoint = m_BaseUrlHttps;
+    if (pairedServerCert.isNull()) throw std::runtime_error("Pair with the host before requesting sleep.");
+    // Tokens are obtained only after confirmation and never retained for a retry.
+    auto* discovery = openConnection(endpoint, "power-actions/v1", {},
+                                     REQUEST_TIMEOUT_MS, NVLL_NONE, true,
+                                     QNetworkAccessManager::GetOperation, pairedServerCert);
+    const QString capabilityXml = QString::fromUtf8(discovery->readAll());
+    const int discoveryStatus = discovery->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    delete discovery;
+    if (discoveryStatus != 200) throw std::runtime_error("The host rejected sleep discovery.");
+    const QString token = PowerActions::confirmedToken(capabilityXml);
+    auto* action = openConnection(endpoint, "power-actions/v1/sleep", "token=" + token,
+                                  REQUEST_TIMEOUT_MS, NVLL_NONE, true,
+                                  QNetworkAccessManager::PostOperation, pairedServerCert);
+    const QString acceptanceXml = QString::fromUtf8(action->readAll());
+    const int actionStatus = action->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    delete action;
+    if (actionStatus != 202 || !PowerActions::accepted(acceptanceXml))
+        throw std::runtime_error("The host did not acknowledge sleep acceptance. Confirm again before another attempt.");
+}
+
 QString
 NvHTTP::openConnectionToString(QUrl baseUrl,
                                QString command,
@@ -509,7 +573,11 @@ NvHTTP::openConnection(QUrl baseUrl,
                        QString command,
                        QString arguments,
                        int timeoutMs,
-                       NvLogLevel logLevel)
+                       NvLogLevel logLevel,
+                       bool powerAction,
+                       QNetworkAccessManager::Operation operation,
+                       QSslCertificate pairedServerCert,
+                       int* httpStatus)
 {
     // Port must be set
     Q_ASSERT(baseUrl.port(0) != 0);
@@ -519,11 +587,21 @@ NvHTTP::openConnection(QUrl baseUrl,
     url.setPath("/" + command);
 
     // Use a placeholder UID for GFE allow them to quit games for each other.
-    url.setQuery("uniqueid=" + (m_UseTrueUid ? IdentityManager::get()->getUniqueId() : "0123456789ABCDEF") +
+    if (powerAction) {
+        if (baseUrl.scheme() != "https" || pairedServerCert.isNull())
+            throw std::runtime_error("Sleep requires pinned paired HTTPS.");
+        url.setQuery(arguments);
+    } else url.setQuery("uniqueid=" + (m_UseTrueUid ? IdentityManager::get()->getUniqueId() : "0123456789ABCDEF") +
                  "&uuid=" + QUuid::createUuid().toRfc4122().toHex() +
                  ((arguments != nullptr) ? ("&" + arguments) : ""));
 
     QNetworkRequest request(url);
+    if (powerAction) {
+        // Never follow a redirect with the certificate or replay a power POST.
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+        if (operation == QNetworkAccessManager::PostOperation)
+            request.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
+    }
 
     // Add our client certificate
     request.setSslConfiguration(IdentityManager::get()->getSslConfig());
@@ -543,8 +621,50 @@ NvHTTP::openConnection(QUrl baseUrl,
     request.setAttribute(QNetworkRequest::ConnectionCacheExpiryTimeoutSecondsAttribute, 0);
 #endif
 
-    auto sslErrorsConnection = connect(m_Nam, &QNetworkAccessManager::sslErrors, this, &NvHTTP::handleSslErrors);
-    QNetworkReply* reply = m_Nam->get(request);
+    // QNetworkReply::encrypted is not emitted when a pooled connection is reused.
+    // Each power request owns a fresh manager, so its first connection must emit
+    // encrypted before HTTP data. No generic/past request can lend it a connection.
+    auto* network = m_Nam;
+    bool pairedPeerVerified = false;
+    bool powerConnectionUsed = false;
+    bool powerReplayPrevented = false;
+    QMetaObject::Connection pairedPeerConnection;
+    if (powerAction) {
+        network = new QNetworkAccessManager(this);
+        network->setProxy(QNetworkProxy::NoProxy);
+        pairedPeerConnection = connect(network, &QNetworkAccessManager::encrypted, network,
+                [pairedServerCert, &pairedPeerVerified, &powerConnectionUsed, &powerReplayPrevented](QNetworkReply* encryptedReply) {
+            // Qt may replay even an empty POST after a lost response. A power
+            // transaction allows only its first TLS connection to send HTTP.
+            if (powerConnectionUsed) {
+                powerReplayPrevented = true;
+                encryptedReply->abort();
+                return;
+            }
+            powerConnectionUsed = true;
+            pairedPeerVerified = encryptedReply->sslConfiguration().peerCertificate() == pairedServerCert;
+            if (!pairedPeerVerified) encryptedReply->abort();
+        });
+    }
+    QMetaObject::Connection sslErrorsConnection;
+    if (powerAction) {
+        sslErrorsConnection = connect(network, &QNetworkAccessManager::sslErrors, network,
+                [pairedServerCert](QNetworkReply* sslReply, const QList<QSslError>& errors) {
+            // A paired self-signed cert may have verification errors. Default CA
+            // trust never replaces the separate exact paired-leaf comparison.
+            if (sslReply->sslConfiguration().peerCertificate() != pairedServerCert) return;
+            for (const auto& error : errors) {
+                if (error.certificate() != pairedServerCert) return;
+            }
+            sslReply->ignoreSslErrors(errors);
+        });
+    } else {
+        sslErrorsConnection = connect(network, &QNetworkAccessManager::sslErrors, this, &NvHTTP::handleSslErrors);
+    }
+    QNetworkReply* reply = operation == QNetworkAccessManager::PostOperation
+        ? network->post(request, QByteArray()) : network->get(request);
+    if (powerAction) connect(reply, &QObject::destroyed, network, &QObject::deleteLater);
+
     QEventLoop loop;
 
     // Connect the quit signals
@@ -590,13 +710,38 @@ NvHTTP::openConnection(QUrl baseUrl,
 
 #if QT_VERSION < QT_VERSION_CHECK(6, 3, 0)
     // If we couldn't use fine-grained connection idle timeouts, kill them all now
-    m_Nam->clearAccessCache();
+    network->clearAccessCache();
 #endif
     disconnect(sslErrorsConnection);
+    disconnect(pairedPeerConnection);
+    if (powerReplayPrevented) {
+        delete reply;
+        throw QtNetworkReplyException(QNetworkReply::RemoteHostClosedError,
+            tr("The sleep request was not acknowledged. Automatic retry was prevented."));
+    }
+    if (powerAction && !pairedPeerVerified) {
+        delete reply;
+        throw std::runtime_error("The sleep peer did not match the paired host certificate.");
+    }
 
     // Handle error
     if (reply->error() != QNetworkReply::NoError)
     {
+        if (powerAction) {
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            const auto error = reply->error();
+            delete reply;
+            if (status >= 400) throw GfeHttpResponseException(status, tr("The host refused sleep. Check permission and end all host sessions before confirming again."));
+            throw QtNetworkReplyException(error, tr("The sleep request was not acknowledged. No automatic retry will occur."));
+        }
+        if (httpStatus != nullptr) {
+            // The caller wants HTTP error responses (and their bodies) itself
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            if (status >= 400) {
+                *httpStatus = status;
+                return reply;
+            }
+        }
         if (logLevel >= NvLogLevel::NVLL_ERROR) {
             qWarning() << command << "request failed with error:" << reply->error();
         }
