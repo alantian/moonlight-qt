@@ -2,10 +2,17 @@
 
 #include "../../decoder.h"
 #include "../renderer.h"
+#include "pacertelemetry.h"
+#include "vrr/vrrtypes.h"
 
+#include <QHash>
 #include <QQueue>
 #include <QMutex>
 #include <QWaitCondition>
+
+#include <memory>
+
+class VrrPacingWorker;
 
 // The maximum number of frames pacer will ever hold is:
 // - 3 frames in the pacing queue
@@ -32,13 +39,36 @@ public:
 class Pacer
 {
 public:
-    Pacer(IFFmpegRenderer* renderer, PVIDEO_STATS videoStats);
+    Pacer(IFFmpegRenderer* renderer);
 
     ~Pacer();
 
-    void submitFrame(AVFrame* frame);
+    // Stop all producer threads before a final telemetry snapshot is merged
+    // by the decoder. It is safe to call this more than once.
+    void shutdown();
 
-    bool initialize(SDL_Window* window, int maxVideoFps, bool enablePacing);
+    PacerTelemetrySnapshot telemetrySnapshot() const;
+    Overlay::TimingGraphSnapshot timingGraphSnapshot() const;
+
+    // Only the active VRR worker consumes the decoder-facing pacing metadata.
+    void submitFrame(PacedFrame&& frame);
+
+    void submitFrame(AVFrame* frame, uint64_t captureStartHostUs = 0);
+
+    bool captureLatencyRequested() const { return m_CaptureLatencyRequested; }
+    CaptureLatencyStats captureLatencyStats() const;
+
+    bool isVrrActive() const;
+
+    bool initialize(SDL_Window* window, int maxVideoFps,
+                    bool enablePacing, bool enableVsync,
+                    bool enableVrr, int vrrDisplayRefreshHz,
+                    bool smoothVrrFrameTiming = true,
+                    const QString& calibrationKey = QString(),
+                    int vrrLatencyMode = 0, VrrTimingOptions vrrTimingOptions = {},
+                    bool ultraLowLatencyVrr = false);
+
+    void notifyWindowChanged(PWINDOW_STATE_CHANGE_INFO info);
 
     void signalVsync();
 
@@ -57,6 +87,8 @@ private:
 
     void dropFrameForEnqueue(QQueue<AVFrame*>& queue);
 
+    // Owned by the same lock as the legacy frame queues.
+    QHash<AVFrame*, uint64_t> m_LegacyCaptureStarts;
     QQueue<AVFrame*> m_RenderQueue;
     QQueue<AVFrame*> m_PacingQueue;
     QQueue<int> m_PacingQueueHistory;
@@ -70,11 +102,14 @@ private:
     AVFrame* m_DeferredFreeFrame;
     bool m_Stopping;
     bool m_VsyncPending;
+    bool m_Shutdown;
 
     IVsyncSource* m_VsyncSource;
     IFFmpegRenderer* m_VsyncRenderer;
     int m_MaxVideoFps;
     int m_DisplayFps;
-    PVIDEO_STATS m_VideoStats;
     int m_RendererAttributes;
+    bool m_CaptureLatencyRequested = false;
+    PacerTelemetry m_Telemetry;
+    std::unique_ptr<VrrPacingWorker> m_VrrWorker;
 };

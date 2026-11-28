@@ -1,4 +1,6 @@
 #include <QGuiApplication>
+#include <QSettings>
+#include "streaming/video/amddecodepolicy.h"
 #include <QStyleHints>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -53,6 +55,7 @@
 #endif
 #include "path.h"
 #include "utils.h"
+#include "diagnostics/diagnosticcapture.h"
 #include "gui/computermodel.h"
 #include "gui/appmodel.h"
 #include "backend/autoupdatechecker.h"
@@ -63,6 +66,7 @@
 #include "streaming/video/pyrowave/pyrowavecalibrator.h"
 #include "backend/networkbuffers.h"
 #include "gui/sdlgamepadkeynavigation.h"
+#include "windowsvblankvirtualization.h"
 
 #if defined(Q_OS_WIN32)
 #define IS_UNSPECIFIED_HANDLE(x) ((x) == INVALID_HANDLE_VALUE || (x) == NULL)
@@ -103,7 +107,7 @@ extern "C" bool g_DisableDrmHooks;
 class LoggerTask : public QRunnable
 {
 public:
-    LoggerTask(const QString& msg) : m_Msg(msg)
+    LoggerTask(const QString& msg, bool normalOutput = true) : m_Msg(msg), m_NormalOutput(normalOutput)
     {
         setAutoDelete(true);
     }
@@ -115,13 +119,24 @@ public:
         // between synchronous and asynchronous. Asynchronous won't contend in
         // the common case because we only have a single logging thread.
         QMutexLocker locker(&s_SyncLoggerMutex);
-        s_LoggerStream << m_Msg;
-        s_LoggerStream.flush();
+        if (m_NormalOutput) {
+            s_LoggerStream << m_Msg;
+            s_LoggerStream.flush();
+        }
+        DiagnosticCapture::appendLog(m_Msg);
     }
 
 private:
     QString m_Msg;
+    bool m_NormalOutput;
 };
+
+void Utils::flushLogs()
+{
+    s_LoggerThread.waitForDone();
+    QMutexLocker locker(&s_SyncLoggerMutex);
+    s_LoggerStream.flush();
+}
 
 void logToLoggerStream(QString& message)
 {
@@ -141,10 +156,12 @@ void logToLoggerStream(QString& message)
     message.replace(k_RikeyRegex, "&rikey=REDACTED");
     message.replace(k_RikeyIdRegex, "&rikeyid=REDACTED");
 
+    bool normalOutput = true;
 #ifdef LOG_TO_FILE
     auto oldLogSize = s_LogBytesWritten.fetchAndAddRelaxed(message.size());
     if (oldLogSize >= k_MaxLogSizeBytes) {
-        return;
+        if (!DiagnosticCapture::isActive()) return;
+        normalOutput = false;
     }
     else if (oldLogSize >= k_MaxLogSizeBytes - message.size()) {
         // Write one final message
@@ -154,11 +171,11 @@ void logToLoggerStream(QString& message)
 
     if (g_AsyncLoggingEnabled) {
         // Queue the log message to be written asynchronously
-        s_LoggerThread.start(new LoggerTask(message));
+        s_LoggerThread.start(new LoggerTask(message, normalOutput));
     }
     else {
         // Log the message immediately
-        LoggerTask(message).run();
+        LoggerTask(message, normalOutput).run();
     }
 }
 
@@ -527,6 +544,25 @@ int main(int argc, char *argv[])
     SDL_LogSetOutputFunction(sdlLogToDiskHandler, nullptr);
 #endif
     qInstallMessageHandler(qtLogToDiskHandler);
+
+#if defined(Q_OS_LINUX) && defined(HAVE_LIBVA)
+    // Mesa snapshots driver options when its screen is first created, which
+    // may happen in Qt/SDL before VAAPI decoder probing. Request low-latency
+    // VCN decode here, before any graphics initialization. This changes only
+    // this process; it neither modifies system power policy nor skips fences.
+    // Stock Moonlight leaves Mesa's options alone. Only request this when the
+    // saved VRR setting is on (or MOONLIGHT_AMD_LOW_LATENCY_DECODE=1), and let
+    // MOONLIGHT_AMD_LOW_LATENCY_DECODE=0 opt out.
+    const QByteArray amdLowLatencyDecode = qgetenv("MOONLIGHT_AMD_LOW_LATENCY_DECODE");
+    if (amdLowLatencyDecode == "1" ||
+            (amdLowLatencyDecode != "0" && QSettings().value("enablevrr", false).toBool())) {
+        const QByteArray flags = qEnvironmentVariableIsSet("AMD_DEBUG") ?
+            qgetenv("AMD_DEBUG") : qgetenv("R600_DEBUG");
+        qputenv("AMD_DEBUG", withAmdLowLatencyDecode(flags));
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "AMD VAAPI: requested Mesa low-latency decode (driver support required)");
+    }
+#endif
 #ifdef HAVE_FFMPEG
     av_log_set_callback(ffmpegLogToDiskHandler);
 #endif
@@ -645,7 +681,12 @@ int main(int argc, char *argv[])
         (decltype(DXGIDisableVBlankVirtualization)*)GetProcAddress(GetModuleHandleW(L"dxgi.dll"),
                                                                    "DXGIDisableVBlankVirtualization");
     if (fnDXGIDisableVBlankVirtualization) {
-        fnDXGIDisableVBlankVirtualization();
+        const HRESULT result = fnDXGIDisableVBlankVirtualization();
+        WindowsVblankVirtualization::recordResult(
+            static_cast<int64_t>(result));
+    }
+    else {
+        WindowsVblankVirtualization::recordUnavailable();
     }
 #endif
 
@@ -939,6 +980,19 @@ int main(int argc, char *argv[])
 
     // Apply the initial translation based on user preference
     StreamingPreferences::get()->retranslate();
+    // Read-only launch verification: resolve actual saved preferences, then exit
+    // before creating the window, computer manager or any streaming session.
+    if (qEnvironmentVariable("MOONLIGHT_VRR_REPORT_PROFILE") == "1") {
+        const auto* preferences = StreamingPreferences::get();
+        const auto options = preferences->vrrTimingOptions().resolved(preferences->vrrLatencyMode);
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+            "Effective VRR profile: mode=%d target_basis_points=%d smoothness=%.2f%% input_percentile_ppm=%llu history_seconds=%d adaptive=%d; session snapshot, changes apply to next stream",
+            preferences->vrrLatencyMode, options.targetHundredths, options.targetHundredths / 100.0,
+            static_cast<unsigned long long>(uint64_t(options.targetHundredths) * 100), options.historySeconds,
+            1);
+        return 0;
+    }
+
 
     // Trickily declare the translation for dialog buttons
     QCoreApplication::translate("QPlatformTheme", "&Yes");

@@ -3,8 +3,19 @@
 #include <Qt>
 #include <QDir>
 
+#if defined(Q_OS_WIN) && !defined(Q_OS_WINRT) && defined(HAVE_FFMPEG)
+#include "video/ffmpeg-renderers/d3d11composition.h"
+#include <SDL_syswm.h>
+#elif defined(Q_OS_LINUX) && defined(HAVE_LIBPLACEBO_VULKAN)
+#include <QFileInfo>
+#include <QSettings>
+#include <QVersionNumber>
+#include "video/ffmpeg-renderers/plvk.h"
+#endif
+
 #ifdef Q_OS_DARWIN
 #include <ApplicationServices/ApplicationServices.h>
+#include "video/ffmpeg-renderers/macdisplaytiming.h"
 #endif
 
 #ifdef Q_OS_WINDOWS
@@ -88,6 +99,47 @@ Uint32 StreamUtils::getPlatformWindowFlags()
 #endif
 }
 
+bool StreamUtils::ultraLowLatencyVrrPlatformSupported()
+{
+#if defined(Q_OS_WIN) && !defined(Q_OS_WINRT) && defined(HAVE_FFMPEG)
+    return qgetenv("MOONLIGHT_VRR_COMPOSITION") != "0" && qgetenv("D3D11VA_ENABLED") != "0" &&
+           D3D11CompositionPresenter::runtimeSupported();
+#elif defined(Q_OS_LINUX) && defined(HAVE_LIBPLACEBO_VULKAN)
+    if (!qgetenv("XDG_CURRENT_DESKTOP").toLower().split(':').contains("gamescope")) {
+        const char* driver = SDL_GetCurrentVideoDriver();
+        return driver && SDL_strcmp(driver, "wayland") == 0;
+    }
+
+    // Flatpak's /etc describes its runtime. Prefer the host OS identification.
+    const QString hostRelease = QStringLiteral("/run/host/os-release");
+    const QSettings os(QFileInfo::exists(hostRelease) ? hostRelease : QStringLiteral("/etc/os-release"),
+                       QSettings::IniFormat);
+    return os.value("ID").toString() == "steamos" &&
+           QVersionNumber::fromString(os.value("VERSION_ID").toString()) >= QVersionNumber(3, 10);
+#else
+    return false;
+#endif
+}
+
+bool StreamUtils::supportsUltraLowLatencyVrr(SDL_Window* window, int refreshHz, bool hdr)
+{
+    if (!window || refreshHz <= 1 || !ultraLowLatencyVrrPlatformSupported()) return false;
+
+#if defined(Q_OS_WIN) && !defined(Q_OS_WINRT) && defined(HAVE_FFMPEG)
+    SDL_SysWMinfo info = {};
+    SDL_VERSION(&info.version);
+    int adapterIndex = 0, outputIndex = 0;
+    return SDL_GetWindowWMInfo(window, &info) && info.subsystem == SDL_SYSWM_WINDOWS &&
+           SDL_DXGIGetOutputInfo(SDL_GetWindowDisplayIndex(window), &adapterIndex, &outputIndex) &&
+           D3D11CompositionPresenter::windowSupported(info.info.win.window, adapterIndex, hdr);
+#elif defined(Q_OS_LINUX) && defined(HAVE_LIBPLACEBO_VULKAN)
+    return PlVkRenderer::supportsUltraLowLatencyOnWindow(window, refreshHz, hdr);
+#else
+    Q_UNUSED(hdr);
+    return false;
+#endif
+}
+
 SDL_Window* StreamUtils::createTestWindow()
 {
     SDL_Window* testWindow;
@@ -161,14 +213,50 @@ void StreamUtils::screenSpaceToNormalizedDeviceCoords(SDL_Rect* src, SDL_FRect* 
 
 int StreamUtils::getDisplayRefreshRate(SDL_Window* window)
 {
+    int refreshHz;
+    // Fixed pacing keeps stock Moonlight's SDL display mode rate; only VRR
+    // qualification uses the native macOS presentation maximum.
+    if (tryGetDisplayRefreshRate(window, refreshHz, false)) {
+        return refreshHz;
+    }
+
+    // Preserve the historical behavior for existing fixed-pacing callers.
+    // VRR qualification must use tryGetDisplayRefreshRate() instead.
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                "Refresh rate unavailable; assuming 60 Hz for legacy pacing");
+    return 60;
+}
+
+bool StreamUtils::tryGetDisplayRefreshRate(SDL_Window* window, int& outHz, bool preferNativeMaximum)
+{
+    outHz = 0;
+
+    if (window == nullptr) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "Failed to get display refresh rate: window is null");
+        return false;
+    }
+
+#ifdef Q_OS_DARWIN
+    // ProMotion's current SDL mode can have no fixed refresh. Use the native
+    // presentation maximum, rather than qualifying adaptive pacing at 60 Hz.
+    if (preferNativeMaximum) {
+        const auto nativeTiming = queryMacDisplayTiming(window);
+        if (nativeTiming.hasValidTiming()) {
+            outHz = nativeTiming.maximumFramesPerSecond;
+            return true;
+        }
+    }
+#else
+    Q_UNUSED(preferNativeMaximum);
+#endif
+
     int displayIndex = SDL_GetWindowDisplayIndex(window);
     if (displayIndex < 0) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "Failed to get current display: %s",
                      SDL_GetError());
-
-        // Assume display 0 if it fails
-        displayIndex = 0;
+        return false;
     }
 
     SDL_DisplayMode mode;
@@ -178,9 +266,7 @@ int StreamUtils::getDisplayRefreshRate(SDL_Window* window)
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                          "SDL_GetWindowDisplayMode() failed: %s",
                          SDL_GetError());
-
-            // Assume 60 Hz
-            return 60;
+            return false;
         }
     }
     else {
@@ -189,20 +275,20 @@ int StreamUtils::getDisplayRefreshRate(SDL_Window* window)
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                          "SDL_GetCurrentDisplayMode() failed: %s",
                          SDL_GetError());
-
-            // Assume 60 Hz
-            return 60;
+            return false;
         }
     }
 
-    // May be zero if undefined
-    if (mode.refresh_rate == 0) {
+    // SDL uses zero for an undefined refresh rate.  A strict caller must be
+    // able to reject that state instead of silently qualifying VRR at 60 Hz.
+    if (mode.refresh_rate <= 0) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                    "Refresh rate unknown; assuming 60 Hz");
-        mode.refresh_rate = 60;
+                    "Refresh rate unknown");
+        return false;
     }
 
-    return mode.refresh_rate;
+    outHz = mode.refresh_rate;
+    return true;
 }
 
 bool StreamUtils::hasFastAes()

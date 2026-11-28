@@ -1,9 +1,21 @@
+#include <CaptureClock.h>
 #include <Limelight.h>
 #include "ffmpeg.h"
+#include "performancestats.h"
+#include "videothreadpriority.h"
+
+#include <optional>
 #include "utils.h"
 #include "streaming/session.h"
+#include "diagnostics/gputrace.h"
 
 #include <h264_stream.h>
+
+#include <algorithm>
+#include <thread>
+#include <utility>
+
+#include "ffmpeg-renderers/pacer/vrr/receivedeadline.h"
 
 extern "C" {
 #include <libavutil/mastering_display_metadata.h>
@@ -12,6 +24,7 @@ extern "C" {
 
 #include "ffmpeg-renderers/sdlvid.h"
 #include "ffmpeg-renderers/genhwaccel.h"
+#include "vrrrenderpolicy.h"
 
 #ifdef Q_OS_WIN32
 #include "ffmpeg-renderers/dxva2.h"
@@ -63,6 +76,23 @@ extern "C" {
 
 #define FAILED_DECODES_RESET_THRESHOLD 20
 
+static void updateStatsOutputSize(SDL_Window* window)
+{
+    if (window == nullptr) return;
+    int width = 0, height = 0;
+#if SDL_VERSION_ATLEAST(2, 26, 0)
+    SDL_GetWindowSizeInPixels(window, &width, &height);
+#else
+    // Older bundled SDLs lack the generic drawable-size query. OpenGL has
+    // provided one for longer; other old backends retain their window size.
+    if (SDL_GetWindowFlags(window) & SDL_WINDOW_OPENGL)
+        SDL_GL_GetDrawableSize(window, &width, &height);
+    else
+        SDL_GetWindowSize(window, &width, &height);
+#endif
+    Session::get()->getOverlayManager().setOutputSize(width, height);
+}
+
 bool FFmpegVideoDecoder::isHardwareAccelerated()
 {
     // PyroWave decodes on the GPU in Vulkan compute
@@ -89,13 +119,44 @@ void FFmpegVideoDecoder::setHdrMode(bool enabled)
 
 bool FFmpegVideoDecoder::notifyWindowChanged(PWINDOW_STATE_CHANGE_INFO info)
 {
-    bool ret;
+    if (info == nullptr) {
+        m_FrontendRenderer->acquireRenderLock();
+        bool ret = m_FrontendRenderer->notifyWindowChanged(info);
+        m_FrontendRenderer->releaseRenderLock();
+        return ret;
+    }
+
+    constexpr uint32_t deferredPacerFlags =
+        WINDOW_STATE_CHANGE_SIZE |
+        WINDOW_STATE_CHANGE_DISPLAY;
+    const WINDOW_STATE_CHANGE_INFO originalInfo = *info;
+    if (originalInfo.stateChangeFlags & deferredPacerFlags)
+        updateStatsOutputSize(originalInfo.window);
+
+    // Suspension must reach the worker immediately so it cannot submit
+    // another frame after a minimize/background notification. Geometry and
+    // display changes are different: the renderer first completes its
+    // synchronous refresh (D3D11) or queues the refresh that its next prepare
+    // must complete (Vulkan). Only then does the pacing worker mark the next
+    // frame as the first row of the new display epoch.
+    if (m_Pacer != nullptr &&
+            (originalInfo.stateChangeFlags & ~deferredPacerFlags) != 0) {
+        WINDOW_STATE_CHANGE_INFO pacingInfo = originalInfo;
+        pacingInfo.stateChangeFlags &= ~deferredPacerFlags;
+        m_Pacer->notifyWindowChanged(&pacingInfo);
+    }
 
     m_FrontendRenderer->acquireRenderLock();
-    ret = m_FrontendRenderer->notifyWindowChanged(info);
+    const bool handled =
+        m_FrontendRenderer->notifyWindowChanged(info);
     m_FrontendRenderer->releaseRenderLock();
-
-    return ret;
+    if (m_Pacer != nullptr && handled &&
+            (originalInfo.stateChangeFlags & deferredPacerFlags) != 0) {
+        WINDOW_STATE_CHANGE_INFO pacingInfo = originalInfo;
+        pacingInfo.stateChangeFlags &= deferredPacerFlags;
+        m_Pacer->notifyWindowChanged(&pacingInfo);
+    }
+    return handled;
 }
 
 int FFmpegVideoDecoder::getDecoderCapabilities()
@@ -258,6 +319,7 @@ FFmpegVideoDecoder::FFmpegVideoDecoder(bool testOnly)
     SDL_zero(m_ActiveWndVideoStats);
     SDL_zero(m_LastWndVideoStats);
     SDL_zero(m_GlobalVideoStats);
+    m_LastPacerTelemetry = {};
 
     SDL_AtomicSet(&m_DecoderThreadShouldQuit, 0);
 }
@@ -294,14 +356,38 @@ void FFmpegVideoDecoder::reset()
 
     m_FramesIn = m_FramesOut = 0;
     m_FrameInfoQueue.clear();
+    m_FrameSubmitTimeQueue.clear();
+    m_FrameDecodeHoldQueue.clear();
+    m_FrameLostPacketsQueue.clear();
 
     while (!m_PyroWaveOutput.isEmpty()) {
         AVFrame* frame = m_PyroWaveOutput.dequeue();
         av_frame_free(&frame);
     }
 
-    delete m_Pacer;
-    m_Pacer = nullptr;
+    if (m_Pacer != nullptr) {
+        // Pacer owns all producer threads. Stop them first so this final
+        // cumulative snapshot includes work that finished after the last
+        // one-second decoder window.
+        m_Pacer->shutdown();
+        syncPacerTelemetry();
+
+        delete m_Pacer;
+        m_Pacer = nullptr;
+        m_LastPacerTelemetry = {};
+    }
+
+    m_PyroWavePacketLossWarning = {};
+    if (Session::get() && !m_TestOnly) {
+        Session::get()->clientPacingWarning().resetObservation();
+        Session::get()->getOverlayManager().setStatusMessage(Overlay::StatusSource::ClientPacing, "");
+        Session::get()->getOverlayManager().setStatusMessage(Overlay::StatusSource::PacketLoss, "");
+    }
+
+    // Windows normally roll over from submitDecodeUnit(). Session shutdown
+    // may occur at any point within a window, so merge its remaining decoder-
+    // owned values before the final global log is produced.
+    finalizeActiveVideoStats();
 
     // This must be called after deleting Pacer because it
     // may be holding AVFrames to free in its destructor.
@@ -330,12 +416,20 @@ void FFmpegVideoDecoder::reset()
                         "PyroWave skipped %u stale frames this session",
                         m_PyroWaveStaleSkips);
         }
+        if (m_PyroWaveHeldDecodes != 0) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "PyroWave held %u decodes clear of a VRR flip this session (average %.2f ms)",
+                        m_PyroWaveHeldDecodes,
+                        m_PyroWaveHeldUs / 1000.0 / m_PyroWaveHeldDecodes);
+        }
         m_PyroWave.reset();
     }
 #endif
     m_PyroWaveActive = false;
     m_PyroWaveRejectedFrames = 0;
     m_PyroWavePartialFrames = 0;
+    m_PyroWaveHeldDecodes = 0;
+    m_PyroWaveHeldUs = 0;
     m_PyroWaveStaleSkips = 0;
     m_PyroWaveSkipRun = 0;
     m_PyroWaveSkipRunWaitUs = 0;
@@ -387,6 +481,20 @@ bool FFmpegVideoDecoder::createFrontendRenderer(PDECODER_PARAMETERS params, bool
 {
     bool glIsSlow;
     bool vulkanIsSlow;
+#ifdef HAVE_LIBPLACEBO_VULKAN
+#if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+    // Vulkan is the only Linux frontend that implements IVrrFramePresenter.
+    // Treat an active VRR request, or the probe's matching renderer policy,
+    // as an explicit Vulkan preference so auto-selection cannot choose EGL
+    // for the host color-range request and Vulkan for playback. If Vulkan
+    // initialization fails, the existing alternate/direct pass still provides
+    // the fixed fallback.
+    const bool preferVulkanForVrr =
+        decoderPrefersVrrCapableRenderer(params->enableVrr, params->preferVrrRenderer);
+#else
+    const bool preferVulkanForVrr = false;
+#endif
+#endif
 
     if (!Utils::getEnvironmentVariableOverride("GL_IS_SLOW", &glIsSlow)) {
 #ifdef GL_IS_SLOW
@@ -413,9 +521,15 @@ bool FFmpegVideoDecoder::createFrontendRenderer(PDECODER_PARAMETERS params, bool
     if (useAlternateFrontend && m_BackendRenderer->getRendererType() != IFFmpegRenderer::RendererType::Vulkan) {
         if (params->videoFormat & VIDEO_FORMAT_MASK_10BIT) {
 #ifdef HAVE_LIBPLACEBO_VULKAN
-            if (!vulkanIsSlow) {
+            if (!vulkanIsSlow || preferVulkanForVrr) {
                 // The Vulkan renderer can also handle HDR with a supported compositor. We prefer
                 // rendering HDR with Vulkan if possible since it's more fully featured than DRM.
+                if (preferVulkanForVrr) {
+                    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                                params->enableVrr ?
+                                    "VRR requested: preferring Vulkan frontend on Linux" :
+                                    "VRR renderer policy: preferring Vulkan frontend on Linux without enabling VRR presentation");
+                }
                 m_FrontendRenderer = new PlVkRenderer(AV_HWDEVICE_TYPE_NONE, m_BackendRenderer);
                 if (initializeRendererInternal(m_FrontendRenderer, params) && (m_FrontendRenderer->getRendererAttributes() & RENDERER_ATTRIBUTE_HDR_SUPPORT)) {
                     return true;
@@ -456,7 +570,13 @@ bool FFmpegVideoDecoder::createFrontendRenderer(PDECODER_PARAMETERS params, bool
         else
         {
 #ifdef HAVE_LIBPLACEBO_VULKAN
-            if (qgetenv("PREFER_VULKAN") == "1") {
+            if (preferVulkanForVrr || qgetenv("PREFER_VULKAN") == "1") {
+                if (preferVulkanForVrr) {
+                    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                                params->enableVrr ?
+                                    "VRR requested: preferring Vulkan frontend on Linux" :
+                                    "VRR renderer policy: preferring Vulkan frontend on Linux without enabling VRR presentation");
+                }
                 m_FrontendRenderer = new PlVkRenderer(AV_HWDEVICE_TYPE_NONE, m_BackendRenderer);
                 if (initializeRendererInternal(m_FrontendRenderer, params)) {
                     return true;
@@ -540,6 +660,8 @@ bool FFmpegVideoDecoder::completeInitialization(const AVCodec* decoder, enum AVP
     m_OriginalVideoHeight = params->height;
     m_StreamFps = params->frameRate;
     m_VideoFormat = params->videoFormat;
+    m_VrrUsesMaximumBuffer = params->vrrTimingOptions.resolved(params->vrrLatencyMode).bufferPerMille >=
+        VrrTimingOptions::preset(0).bufferPerMille;
     m_CurrentTestMode = testMode;
 
     // PyroWave decodes without FFmpeg; its decoder is already initialized
@@ -597,8 +719,11 @@ bool FFmpegVideoDecoder::initializeAVCodecContext(const AVCodec* decoder, enum A
     m_VideoDecoderCtx->pkt_timebase.num = 1;
     m_VideoDecoderCtx->pkt_timebase.den = 90000;
 
-    // Allocate enough extra frames for Pacer to avoid stalling the decoder
-    m_VideoDecoderCtx->extra_hw_frames = PACER_MAX_OUTSTANDING_FRAMES;
+    // Allocate enough extra frames for Pacer to avoid stalling the decoder.
+    // The VRR worker's Smooth profile may hold one more waiting frame than the
+    // classic pacer.
+    m_VideoDecoderCtx->extra_hw_frames = PACER_MAX_OUTSTANDING_FRAMES +
+        (params->enableVrr ? static_cast<int>(VrrLargestQueuedFrames - VrrMaximumQueuedFrames) : 0);
 
     // For non-hwaccel decoders, set the pix_fmt to hint to the decoder which
     // format should be used. This is necessary for certain decoders like the
@@ -771,6 +896,10 @@ bool FFmpegVideoDecoder::initializeAVCodecContext(const AVCodec* decoder, enum A
 
 bool FFmpegVideoDecoder::finishRenderInitialization(PDECODER_PARAMETERS params)
 {
+    const int latencyMode = params->vrrLatencyMode >= 0 && params->vrrLatencyMode <= 2 ?
+        params->vrrLatencyMode : 1;
+    m_IncomingFrameTiming = IncomingFrameTiming(params->vrrTimingOptions.resolved(latencyMode));
+
     if ((params->videoFormat & VIDEO_FORMAT_MASK_H264) &&
             !(m_BackendRenderer->getDecoderCapabilities() & CAPABILITY_REFERENCE_FRAME_INVALIDATION_AVC)) {
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
@@ -781,9 +910,25 @@ bool FFmpegVideoDecoder::finishRenderInitialization(PDECODER_PARAMETERS params)
         m_NeedsSpsFixup = false;
     }
 
-    m_Pacer = new Pacer(m_FrontendRenderer, &m_ActiveWndVideoStats);
+    updateStatsOutputSize(params->window);
+
+    // Pacer::initialize() also prepares the renderer and registers it with the
+    // overlay manager, for both the fixed and the VRR pacing paths.
+    m_Pacer = new Pacer(m_FrontendRenderer);
     if (!m_Pacer->initialize(params->window, params->frameRate,
-                             params->enableFramePacing || (params->enableVsync && (m_FrontendRenderer->getRendererAttributes() & RENDERER_ATTRIBUTE_FORCE_PACING)))) {
+                             params->enableFramePacing || (params->enableVsync && (m_FrontendRenderer->getRendererAttributes() & RENDERER_ATTRIBUTE_FORCE_PACING)),
+                             params->enableVsync,
+                             params->enableVrr,
+                             params->vrrDisplayRefreshHz,
+                             params->smoothVrrFrameTiming,
+                             m_FrontendRenderer->getCalibrationIdentity().isEmpty() ? QString() :
+                             Session::get()->vrrCalibrationContext() + QString("|%1|%2|%3|%4|%5")
+                                 .arg(params->width).arg(params->height).arg(params->videoFormat)
+                                 .arg(m_FrontendRenderer->getCalibrationIdentity())
+                                 .arg(m_VideoDecoderCtx != nullptr && m_VideoDecoderCtx->codec != nullptr ?
+                                          m_VideoDecoderCtx->codec->name : "pyrowave"),
+                             params->vrrLatencyMode, params->vrrTimingOptions,
+                             params->ultraLowLatencyVrr)) {
         return false;
     }
 
@@ -820,10 +965,71 @@ void FFmpegVideoDecoder::addVideoStats(VIDEO_STATS& src, VIDEO_STATS& dst)
     dst.networkDroppedFrames += src.networkDroppedFrames;
     dst.pacerDroppedFrames += src.pacerDroppedFrames;
     dst.decoderSkippedFrames += src.decoderSkippedFrames;
+    dst.vrrPacingDroppedFrames += src.vrrPacingDroppedFrames;
+    dst.vrrEligibleFrames += src.vrrEligibleFrames;
+    dst.vrrPrepareLateFrames += src.vrrPrepareLateFrames;
+    if (src.vrrReadiness.atUs > dst.vrrReadiness.atUs) {
+        dst.vrrReadiness = src.vrrReadiness;
+        dst.vrrOnTimeTargetPerMillion = src.vrrOnTimeTargetPerMillion;
+        dst.vrrBufferAtLimit = src.vrrBufferAtLimit;
+    }
+    dst.vrrQueueResidenceUs += src.vrrQueueResidenceUs;
+    dst.vrrDecodeWaitUs += src.vrrDecodeWaitUs;
+    dst.vrrBufferUs += src.vrrBufferUs;
+    dst.vrrPreparationUs += src.vrrPreparationUs;
+    dst.vrrPresentCallUs += src.vrrPresentCallUs;
+    dst.vrrGpuReadyWaitUs += src.vrrGpuReadyWaitUs;
+    dst.vrrGpuReadyWaitFrames += src.vrrGpuReadyWaitFrames;
+    dst.vrrPresentedFrames += src.vrrPresentedFrames;
+    dst.vrrQueuePacingUs += src.vrrQueuePacingUs;
+    dst.vrrLatchedFrames += src.vrrLatchedFrames;
+    dst.vrrMotionPairs += src.vrrMotionPairs;
+    dst.vrrMotionHitches += src.vrrMotionHitches;
+    dst.vrrCadenceIntervals += src.vrrCadenceIntervals;
+    dst.vrrCadenceHitches += src.vrrCadenceHitches;
+    dst.vrrEstimatedCadenceIntervals += src.vrrEstimatedCadenceIntervals;
+    dst.vrrEstimatedCadenceHitches += src.vrrEstimatedCadenceHitches;
+    dst.vrrTargetWaitEntryLateFrames += src.vrrTargetWaitEntryLateFrames;
+    dst.vrrPresentFailedFrames += src.vrrPresentFailedFrames;
+    dst.vrrPresentCancelledFrames += src.vrrPresentCancelledFrames;
+    dst.vrrSpacingCorrections += src.vrrSpacingCorrections;
+    dst.vrrTelemetryActive = dst.vrrTelemetryActive || src.vrrTelemetryActive;
+    // These are decision-time VRR state rather than counters. Preserve the
+    // newest complete sample; a Pacer-local sequence can restart when a
+    // decoder is reinitialized, so timestamp is the primary ordering key.
+    // Zeros are valid state values during startup/rebase.
+    const bool sourceHasNewerVrrState = src.vrrStateSequence != 0 &&
+        (src.vrrStateSampleTimeUs > dst.vrrStateSampleTimeUs ||
+         (src.vrrStateSampleTimeUs == dst.vrrStateSampleTimeUs &&
+          src.vrrStateSequence > dst.vrrStateSequence));
+    if (sourceHasNewerVrrState) {
+        dst.vrrStateSequence = src.vrrStateSequence;
+        dst.vrrStateSampleTimeUs = src.vrrStateSampleTimeUs;
+        dst.vrrReadinessBudgetUs = src.vrrReadinessBudgetUs;
+        dst.vrrTimingBudgetUs = src.vrrTimingBudgetUs;
+        dst.vrrRenderLeadUs = src.vrrRenderLeadUs;
+        dst.vrrRenderWakeLeadUs = src.vrrRenderWakeLeadUs;
+        dst.vrrTargetWakeLeadUs = src.vrrTargetWakeLeadUs;
+        dst.vrrGuardUs = src.vrrGuardUs;
+        dst.vrrSourcePeriodUs = src.vrrSourcePeriodUs;
+        dst.vrrAppliedBufferUs = src.vrrAppliedBufferUs;
+        dst.vrrAppliedSmoothingUs = src.vrrAppliedSmoothingUs;
+        dst.vrrBufferCapUs = src.vrrBufferCapUs;
+        dst.vrrGpuReadinessLeadUs = src.vrrGpuReadinessLeadUs;
+        dst.vrrPrepareLatenessP50Us = src.vrrPrepareLatenessP50Us;
+        dst.vrrPrepareLatenessP95Us = src.vrrPrepareLatenessP95Us;
+        dst.vrrPrepareLatenessP99Us = src.vrrPrepareLatenessP99Us;
+        dst.vrrSubmitErrorP50Us = src.vrrSubmitErrorP50Us;
+        dst.vrrSubmitErrorP95Us = src.vrrSubmitErrorP95Us;
+        dst.vrrSubmitErrorP99Us = src.vrrSubmitErrorP99Us;
+        dst.vrrSubmitErrorMaxUs = src.vrrSubmitErrorMaxUs;
+    }
     dst.totalReassemblyTimeUs += src.totalReassemblyTimeUs;
     dst.totalDecodeTimeUs += src.totalDecodeTimeUs;
-    dst.totalPacerTimeUs += src.totalPacerTimeUs;
-    dst.totalRenderTimeUs += src.totalRenderTimeUs;
+    dst.totalDecodeQueueTimeUs += src.totalDecodeQueueTimeUs;
+    dst.totalClientProcessingTimeUs += src.totalClientProcessingTimeUs;
+    dst.totalQueuePacingTimeUs += src.totalQueuePacingTimeUs;
+    dst.totalRenderingTimeUs += src.totalRenderingTimeUs;
 
     if (dst.minHostProcessingLatency == 0) {
         dst.minHostProcessingLatency = src.minHostProcessingLatency;
@@ -860,11 +1066,212 @@ void FFmpegVideoDecoder::addVideoStats(VIDEO_STATS& src, VIDEO_STATS& dst)
     dst.renderedFps     = (double)dst.renderedFrames / timeDiffSecs;
 }
 
-void FFmpegVideoDecoder::stringifyVideoStats(VIDEO_STATS& stats, char* output, int length)
+void FFmpegVideoDecoder::syncPacerTelemetry()
+{
+    if (m_Pacer == nullptr) {
+        return;
+    }
+
+    const PacerTelemetrySnapshot snapshot = m_Pacer->telemetrySnapshot();
+    if (snapshot.sequence == m_LastPacerTelemetry.sequence) {
+        return;
+    }
+
+    const auto delta = [](uint64_t current, uint64_t previous) {
+        // A Pacer instance publishes cumulative counters for its whole
+        // lifetime. Treat an unexpected decrease as a fresh baseline rather
+        // than allowing unsigned underflow to manufacture a huge window.
+        return current >= previous ? current - previous : current;
+    };
+
+    m_ActiveWndVideoStats.renderedFrames += static_cast<uint32_t>(
+        delta(snapshot.renderedFrames, m_LastPacerTelemetry.renderedFrames));
+    m_ActiveWndVideoStats.pacerDroppedFrames += static_cast<uint32_t>(
+        delta(snapshot.pacerDroppedFrames,
+              m_LastPacerTelemetry.pacerDroppedFrames));
+    m_ActiveWndVideoStats.totalClientProcessingTimeUs +=
+        delta(snapshot.totalClientProcessingTimeUs,
+              m_LastPacerTelemetry.totalClientProcessingTimeUs);
+    m_ActiveWndVideoStats.totalQueuePacingTimeUs +=
+        delta(snapshot.totalQueuePacingTimeUs,
+              m_LastPacerTelemetry.totalQueuePacingTimeUs);
+    m_ActiveWndVideoStats.totalRenderingTimeUs +=
+        delta(snapshot.totalRenderingTimeUs,
+              m_LastPacerTelemetry.totalRenderingTimeUs);
+
+    m_ActiveWndVideoStats.vrrTelemetryActive =
+        m_ActiveWndVideoStats.vrrTelemetryActive || snapshot.vrrActive;
+    m_ActiveWndVideoStats.vrrReadiness = snapshot.vrrReadiness;
+    m_ActiveWndVideoStats.vrrOnTimeTargetPerMillion = snapshot.vrrOnTimeTargetPerMillion;
+    m_ActiveWndVideoStats.vrrBufferAtLimit = snapshot.vrrBufferAtLimit;
+    m_ActiveWndVideoStats.vrrPacingDroppedFrames +=
+        delta(snapshot.vrrPacingDroppedFrames,
+              m_LastPacerTelemetry.vrrPacingDroppedFrames);
+    m_ActiveWndVideoStats.vrrEligibleFrames +=
+        delta(snapshot.vrrEligibleFrames,
+              m_LastPacerTelemetry.vrrEligibleFrames);
+    m_ActiveWndVideoStats.vrrPrepareLateFrames +=
+        delta(snapshot.vrrPrepareLateFrames,
+              m_LastPacerTelemetry.vrrPrepareLateFrames);
+    m_ActiveWndVideoStats.vrrQueueResidenceUs +=
+        delta(snapshot.vrrQueueResidenceUs, m_LastPacerTelemetry.vrrQueueResidenceUs);
+    m_ActiveWndVideoStats.vrrDecodeWaitUs +=
+        delta(snapshot.vrrDecodeWaitUs, m_LastPacerTelemetry.vrrDecodeWaitUs);
+    m_ActiveWndVideoStats.vrrBufferUs +=
+        delta(snapshot.vrrBufferUs, m_LastPacerTelemetry.vrrBufferUs);
+    m_ActiveWndVideoStats.vrrPreparationUs +=
+        delta(snapshot.vrrPreparationUs, m_LastPacerTelemetry.vrrPreparationUs);
+    m_ActiveWndVideoStats.vrrPresentCallUs +=
+        delta(snapshot.vrrPresentCallUs, m_LastPacerTelemetry.vrrPresentCallUs);
+    m_ActiveWndVideoStats.vrrGpuReadyWaitUs +=
+        delta(snapshot.vrrGpuReadyWaitUs, m_LastPacerTelemetry.vrrGpuReadyWaitUs);
+    m_ActiveWndVideoStats.vrrGpuReadyWaitFrames +=
+        delta(snapshot.vrrGpuReadyWaitFrames, m_LastPacerTelemetry.vrrGpuReadyWaitFrames);
+    m_ActiveWndVideoStats.vrrPresentedFrames +=
+        delta(snapshot.vrrPresentedFrames, m_LastPacerTelemetry.vrrPresentedFrames);
+    m_ActiveWndVideoStats.vrrQueuePacingUs +=
+        delta(snapshot.vrrQueuePacingUs, m_LastPacerTelemetry.vrrQueuePacingUs);
+    m_ActiveWndVideoStats.vrrLatchedFrames +=
+        delta(snapshot.vrrLatchedFrames, m_LastPacerTelemetry.vrrLatchedFrames);
+    m_ActiveWndVideoStats.vrrMotionPairs +=
+        delta(snapshot.vrrMotionPairs, m_LastPacerTelemetry.vrrMotionPairs);
+    m_ActiveWndVideoStats.vrrMotionHitches +=
+        delta(snapshot.vrrMotionHitches, m_LastPacerTelemetry.vrrMotionHitches);
+    m_ActiveWndVideoStats.vrrCadenceIntervals +=
+        delta(snapshot.vrrCadenceIntervals, m_LastPacerTelemetry.vrrCadenceIntervals);
+    m_ActiveWndVideoStats.vrrCadenceHitches +=
+        delta(snapshot.vrrCadenceHitches, m_LastPacerTelemetry.vrrCadenceHitches);
+    m_ActiveWndVideoStats.vrrEstimatedCadenceIntervals +=
+        delta(snapshot.vrrEstimatedCadenceIntervals, m_LastPacerTelemetry.vrrEstimatedCadenceIntervals);
+    m_ActiveWndVideoStats.vrrEstimatedCadenceHitches +=
+        delta(snapshot.vrrEstimatedCadenceHitches, m_LastPacerTelemetry.vrrEstimatedCadenceHitches);
+    m_ActiveWndVideoStats.vrrTargetWaitEntryLateFrames +=
+        delta(snapshot.vrrTargetWaitEntryLateFrames,
+              m_LastPacerTelemetry.vrrTargetWaitEntryLateFrames);
+    m_ActiveWndVideoStats.vrrPresentFailedFrames +=
+        delta(snapshot.vrrPresentFailedFrames,
+              m_LastPacerTelemetry.vrrPresentFailedFrames);
+    m_ActiveWndVideoStats.vrrPresentCancelledFrames +=
+        delta(snapshot.vrrPresentCancelledFrames,
+              m_LastPacerTelemetry.vrrPresentCancelledFrames);
+    m_ActiveWndVideoStats.vrrSpacingCorrections +=
+        delta(snapshot.vrrSpacingCorrections,
+              m_LastPacerTelemetry.vrrSpacingCorrections);
+
+    if (snapshot.vrrStateSequence > m_LastPacerTelemetry.vrrStateSequence) {
+        m_ActiveWndVideoStats.vrrStateSequence = snapshot.vrrStateSequence;
+        m_ActiveWndVideoStats.vrrStateSampleTimeUs =
+            snapshot.vrrStateSampleTimeUs;
+        m_ActiveWndVideoStats.vrrReadinessBudgetUs =
+            snapshot.vrrReadinessBudgetUs;
+        m_ActiveWndVideoStats.vrrTimingBudgetUs = snapshot.vrrTimingBudgetUs;
+        m_ActiveWndVideoStats.vrrRenderLeadUs = snapshot.vrrRenderLeadUs;
+        m_ActiveWndVideoStats.vrrRenderWakeLeadUs =
+            snapshot.vrrRenderWakeLeadUs;
+        m_ActiveWndVideoStats.vrrTargetWakeLeadUs =
+            snapshot.vrrTargetWakeLeadUs;
+        m_ActiveWndVideoStats.vrrGuardUs = snapshot.vrrGuardUs;
+        m_ActiveWndVideoStats.vrrSourcePeriodUs = snapshot.vrrSourcePeriodUs;
+        m_ActiveWndVideoStats.vrrAppliedBufferUs = snapshot.vrrAppliedBufferUs;
+        m_ActiveWndVideoStats.vrrAppliedSmoothingUs = snapshot.vrrAppliedSmoothingUs;
+        m_ActiveWndVideoStats.vrrBufferCapUs = snapshot.vrrBufferCapUs;
+        m_ActiveWndVideoStats.vrrGpuReadinessLeadUs = snapshot.vrrGpuReadinessLeadUs;
+        m_ActiveWndVideoStats.vrrPrepareLatenessP50Us =
+            snapshot.vrrPrepareLatenessP50Us;
+        m_ActiveWndVideoStats.vrrPrepareLatenessP95Us =
+            snapshot.vrrPrepareLatenessP95Us;
+        m_ActiveWndVideoStats.vrrPrepareLatenessP99Us =
+            snapshot.vrrPrepareLatenessP99Us;
+        m_ActiveWndVideoStats.vrrSubmitErrorP50Us =
+            snapshot.vrrSubmitErrorP50Us;
+        m_ActiveWndVideoStats.vrrSubmitErrorP95Us =
+            snapshot.vrrSubmitErrorP95Us;
+        m_ActiveWndVideoStats.vrrSubmitErrorP99Us =
+            snapshot.vrrSubmitErrorP99Us;
+        m_ActiveWndVideoStats.vrrSubmitErrorMaxUs =
+            snapshot.vrrSubmitErrorMaxUs;
+    }
+
+    const auto& interval = snapshot.vrrReadiness.interval;
+    const auto warning = Session::get()->clientPacingWarning().observe(LiGetMicroseconds(),
+        snapshot.vrrActive && Session::get()->clientPacingWarningsEnabled(),
+        interval.initialCalibrationComplete && interval.clientEvaluatedUs != 0,
+        snapshot.vrrBufferCapUs != 0 && snapshot.vrrAppliedBufferUs >= snapshot.vrrBufferCapUs,
+        interval.averageValid && interval.serviceOverloaded,
+        delta(snapshot.vrrPacingDroppedFrames, m_LastPacerTelemetry.vrrPacingDroppedFrames) != 0 ||
+        delta(snapshot.vrrPrepareLateFrames, m_LastPacerTelemetry.vrrPrepareLateFrames) != 0,
+        interval.clientQualityPercent());
+    Session::get()->getOverlayManager().setStatusMessage(Overlay::StatusSource::ClientPacing,
+        ClientPacingWarning::message(warning, (m_VideoFormat & VIDEO_FORMAT_MASK_AV1) != 0,
+            Session::get()->hevcPacingAlternative(), m_VrrUsesMaximumBuffer));
+    m_LastPacerTelemetry = snapshot;
+}
+
+void FFmpegVideoDecoder::finalizeActiveVideoStats()
+{
+    if (m_ActiveWndVideoStats.measurementStartUs == 0) {
+        return;
+    }
+
+    addVideoStats(m_ActiveWndVideoStats, m_GlobalVideoStats);
+    SDL_zero(m_ActiveWndVideoStats);
+}
+
+void FFmpegVideoDecoder::stringifyVideoStats(VIDEO_STATS& stats, char* output, int length, bool detailed)
+{
+    if (length <= 0) return;
+    if (!m_Pacer || !m_Pacer->captureLatencyRequested()) {
+        stringifyVideoStatsBody(stats, output, length, detailed);
+        return;
+    }
+
+    constexpr auto label = "End-to-End Latency (estimate)";
+    char footer[256];
+    int footerLength;
+    if (!captureTimingRequested()) {
+        footerLength = snprintf(footer, sizeof(footer), "%s: disabled\n", label);
+    }
+    else {
+        const auto capture = m_Pacer->captureLatencyStats();
+        if (!capture.valid) {
+            footerLength = snprintf(footer, sizeof(footer), "%s: unavailable\n", label);
+        }
+        else {
+            using Vrr13::PresentationTimeKind;
+            const char* endpoint = "submit only";
+            if (capture.displayKind == PresentationTimeKind::DisplayEvent) endpoint = "measured scanout";
+            if (capture.displayKind == PresentationTimeKind::DisplayEstimate) endpoint = "Gamescope predicted scanout";
+            footerLength = snprintf(footer, sizeof(footer),
+                "%s: %.1f / %.1f ms (%s, median / p95, clock ±%.1f ms, coverage %.0f%%)\n",
+                label, capture.medianUs / 1000.0, capture.p95Us / 1000.0, endpoint,
+                capture.uncertaintyUs / 1000.0, 100.0 * capture.displayed / capture.eligible);
+        }
+    }
+
+    if (footerLength < 0 || footerLength >= int(sizeof(footer)) || footerLength >= length) {
+        stringifyVideoStatsBody(stats, output, length, detailed);
+        return;
+    }
+
+    // Reserve the complete final row even for the detailed stats. A partial
+    // body line from truncation must never run into the latency row.
+    stringifyVideoStatsBody(stats, output, length - footerLength, detailed);
+    const char* newline = strrchr(output, '\n');
+    char* end = newline ? output + (newline - output) + 1 : output;
+    memcpy(end, footer, footerLength + 1);
+}
+
+void FFmpegVideoDecoder::stringifyVideoStatsBody(VIDEO_STATS& stats, char* output, int length, bool detailed)
 {
     int offset = 0;
     const char* codecString;
     int ret;
+    // Trace capture and overlay presentation are independent. The overlay keeps
+    // Moonlight's stats plus a short VRR summary; the log gets the breakdown.
+    const bool advancedStats = detailed;
+    // Only sessions that asked for VRR pacing show the VRR rows.
+    const bool vrrStats = (m_Pacer != nullptr && m_Pacer->captureLatencyRequested()) ||
+                          stats.vrrTelemetryActive || stats.vrrPresentedFrames != 0;
 
     // Start with an empty string
     output[offset] = 0;
@@ -1035,36 +1442,388 @@ void FFmpegVideoDecoder::stringifyVideoStats(VIDEO_STATS& stats, char* output, i
             snprintf(rttString, sizeof(rttString), "N/A");
         }
 
+        // The decoder-wait breakdown is part of Nonary's VRR stats; sessions
+        // without VRR pacing keep Moonlight's original row.
+        char decoderWaitString[64] = "";
+        if (vrrStats) {
+            snprintf(decoderWaitString, sizeof(decoderWaitString), " (waiting for the decoder %.2f ms)",
+                     (double)(stats.totalDecodeQueueTimeUs / 1000.0) / stats.decodedFrames);
+        }
+
         ret = snprintf(&output[offset],
                        length - offset,
                        "Frames dropped by your network connection: %.2f%%\n"
                        "Frames dropped due to network jitter: %.2f%%\n"
                        "%s"
                        "Average network latency: %s\n"
-                       "Average decoding time: %.2f ms\n"
-                       "Average frame queue delay: %.2f ms\n"
-                       "Average rendering time (including monitor V-sync latency): %.2f ms\n",
+                       "Average decoding time: %.2f ms%s\n",
                        (float)stats.networkDroppedFrames / stats.totalFrames * 100,
                        (float)stats.pacerDroppedFrames / stats.decodedFrames * 100,
                        skippedString,
                        rttString,
                        (double)(stats.totalDecodeTimeUs / 1000.0) / stats.decodedFrames,
-                       (double)(stats.totalPacerTimeUs / 1000.0) / stats.renderedFrames,
-                       (double)(stats.totalRenderTimeUs / 1000.0) / stats.renderedFrames);
+                       decoderWaitString);
         if (ret < 0 || ret >= length - offset) {
             SDL_assert(false);
             return;
         }
 
         offset += ret;
+
+        // A VRR budget overlaps measured pacing waits. Present the complete
+        // measured interval once, with included components and one denominator.
+        if (!advancedStats && (stats.vrrTelemetryActive || stats.vrrPresentedFrames)) {
+            const auto timing = PerformanceStats::formatClientTiming(
+                stats.totalClientProcessingTimeUs, stats.totalQueuePacingTimeUs,
+                stats.totalRenderingTimeUs, stats.renderedFrames);
+            ret = snprintf(&output[offset], length - offset, "%s", timing.c_str());
+            if (ret < 0 || ret >= length - offset) { SDL_assert(false); return; }
+            offset += ret;
+        }
+        else if (!advancedStats || !stats.vrrPresentedFrames) {
+            ret = snprintf(&output[offset], length - offset,
+                           "Average frame queue delay: %.2f ms\n"
+                           "Average rendering time (including monitor V-sync latency): %.2f ms\n",
+                           stats.totalQueuePacingTimeUs / (stats.renderedFrames * 1000.0),
+                           stats.totalRenderingTimeUs / (stats.renderedFrames * 1000.0));
+            if (ret < 0 || ret >= length - offset) { SDL_assert(false); return; }
+            offset += ret;
+        }
+    }
+
+    // The decoder owns this rolling history across its one-second stats windows.
+    if (!vrrStats) {
+        // Not a VRR session: the remaining rows are VRR-only
+        return;
+    }
+    if (const auto incoming = m_IncomingFrameTiming.score()) {
+        ret = snprintf(&output[offset], length - offset,
+                       "Incoming smoothness: %.2f%%\n", *incoming);
+    }
+    else {
+        ret = snprintf(&output[offset], length - offset,
+                       "Incoming smoothness: N/A\n");
+    }
+    if (ret < 0 || ret >= length - offset) {
+        SDL_assert(false);
+        return;
+    }
+    offset += ret;
+
+    if (stats.vrrTelemetryActive || stats.vrrEligibleFrames != 0 ||
+            stats.vrrPacingDroppedFrames != 0 ||
+            stats.vrrPresentFailedFrames != 0 ||
+            stats.vrrPresentCancelledFrames != 0) {
+        if (!advancedStats) {
+            const auto& interval = stats.vrrReadiness.interval;
+            PerformanceStats::Snapshot vrr;
+            vrr.vrr = stats.vrrTelemetryActive;
+            vrr.adaptive = interval.inputPercentileEnabled;
+            vrr.atLimit = stats.vrrBufferAtLimit;
+            vrr.bufferUs = stats.vrrAppliedBufferUs;
+            vrr.smoothingUs = stats.vrrAppliedSmoothingUs;
+            vrr.targetPpm = stats.vrrOnTimeTargetPerMillion;
+            vrr.toleranceUs = interval.toleranceUs;
+            vrr.nowUs = LiGetMicroseconds();
+            vrr.input = interval.inputPercentile;
+            vrr.clientTimingValid = stats.vrrReadiness.intervalPolicy && interval.clientEvaluatedUs;
+            vrr.clientTimingPercent = interval.clientQualityPercent();
+            vrr.pacingTimingValid = stats.vrrReadiness.intervalPolicy && interval.evaluatedUs;
+            vrr.pacingTimingPercent = interval.qualityPercent();
+            vrr.present = interval.present;
+            ret = snprintf(&output[offset], length - offset, "%s", PerformanceStats::formatVrr(vrr).c_str());
+            if (ret < 0 || ret >= length - offset) { SDL_assert(false); return; }
+            return;
+        }
+        if (advancedStats && stats.vrrStateSequence && stats.vrrReadiness.intervalPolicy) {
+            const auto& interval = stats.vrrReadiness.interval;
+            const auto& update = interval.update;
+            using Action = Vrr13::IntervalBuffer::Action;
+            const char* reason = "Waiting for timing measurements";
+            char recovery[96];
+            // Describe the observer's reason, not a guessed hardware cause.
+            // This request affects subsequent frames; applied buffer is separate.
+            switch (update.action) {
+            case Action::Learning:
+            case Action::SequenceBreak:
+                reason = interval.initialCalibrationComplete ?
+                    "Holding - collecting fresh timing after an interruption" :
+                    "Starting - collecting timing measurements";
+                break;
+            case Action::Grow:
+                reason = "Increasing - frames were not ready in time";
+                break;
+            case Action::ForecastGrow:
+                reason = "Increasing - preparing for recurring late frames";
+                break;
+            case Action::Capped:
+                reason = "Limited - late frames need more buffer than allowed";
+                break;
+            case Action::CurrentPressure:
+                reason = "Holding - current frame timing is outside the target";
+                break;
+            case Action::InputPercentileGrow:
+                reason = "Increasing - input timing needs more buffer";
+                break;
+            case Action::InputPercentileRelease:
+                reason = "Shrinking - input timing needs less buffer";
+                break;
+            case Action::InputPercentileHold:
+                reason = "Steady - learned input target met";
+                break;
+            case Action::InputPercentileUnknown:
+                reason = "Shrinking - obsolete input evidence expired (unknown workload)";
+                break;
+            case Action::HistoryHold:
+                reason = "Holding - recent timing errors still affect the score";
+                break;
+            case Action::RecoveryHold:
+                snprintf(recovery, sizeof(recovery),
+                         "Holding - needs %.1f s more stable timing before shrinking",
+                         update.holdRemainingUs / 1000000.0);
+                reason = recovery;
+                break;
+            case Action::Release:
+                reason = "Shrinking - clean playback has earned gradual recovery";
+                break;
+            case Action::Minimum:
+                reason = "Minimum - buffer is at its configured floor";
+                break;
+            case Action::NotAbsorbable:
+                reason = interval.inputPercentileEnabled ?
+                    "Growth blocked - producer input not qualified; evidence still ages" :
+                    "Holding - waiting for a stable workload before adjusting";
+                break;
+            case Action::Cooldown:
+                reason = "Holding - waiting between buffer increases";
+                break;
+            case Action::NoFreshMiss:
+                reason = "Holding - no new late frame justifies an increase";
+                break;
+            case Action::LimitChange:
+                reason = "Adjusting - the buffer limit changed";
+                break;
+            }
+            ret = snprintf(&output[offset], length - offset,
+                "\nVRR buffer budget: %.2f ms (limit %.2f ms; not added to measured times) | %s\n"
+                "Buffer status: %s\n",
+                stats.vrrAppliedBufferUs / 1000.0, stats.vrrBufferCapUs / 1000.0,
+                stats.vrrTelemetryActive ? "Active" : "Inactive", reason);
+            if (ret < 0 || ret >= length - offset) { SDL_assert(false); return; }
+            offset += ret;
+            if (interval.inputPercentileEnabled) {
+                const auto& input = interval.inputPercentile;
+                ret = snprintf(&output[offset], length - offset,
+                    "Adaptive input buffer | profile %.2f%% | target %.2f ms | %llu samples / %llu s%s%s\n"
+                    "Window measured frames %llu | absorbed %llu | missed %llu | interval severity score distinct\n"
+                    "Frame lateness %.2f ms | buffer target %.2f ms | tolerance %.2f ms | growth %s\n"
+                    "Release %.1f us/s | last-second inputs %llu / misses %llu\n"
+                    "Network misses %llu | decode misses %llu (stage totals)\n",
+                    input.probabilityPpm / 10000.0, input.targetUs / 1000.0,
+                    static_cast<unsigned long long>(input.samples),
+                    static_cast<unsigned long long>(input.windowUs / 1000000),
+                    input.tailUncertain ? " | tail uncertain" : "",
+                    input.clipped ? " | capped" : "",
+                    static_cast<unsigned long long>(input.recentEligible),
+                    static_cast<unsigned long long>(input.recentAbsorbed),
+                    static_cast<unsigned long long>(input.recentMissed),
+                    input.lastInputRequiredUs / 1000.0, input.headroomTargetUnclippedUs / 1000.0, input.toleranceUs / 1000.0,
+                    input.growthBlocked ? "blocked: timing/capacity unqualified" :
+                        input.lastInputEligible ? "measured frame" : "no measured frame",
+                    double(input.effectiveFallRateUsPerSecond),
+                    static_cast<unsigned long long>(input.recentReleaseSamples),
+                    static_cast<unsigned long long>(input.recentReleaseMisses),
+                    static_cast<unsigned long long>(input.cumulativeNetworkMisses),
+                    static_cast<unsigned long long>(input.cumulativeDecoderMisses));
+                if (ret < 0 || ret >= length - offset) { SDL_assert(false); return; }
+                offset += ret;
+            }
+        }
+        if (stats.vrrReadiness.samples == 0) {
+            ret = snprintf(&output[offset],
+                           length - offset,
+                           "VRR pacing: %s (starting...)\n",
+                           stats.vrrTelemetryActive ? "Active" : "Inactive");
+        }
+        else {
+            const auto& readiness = stats.vrrReadiness;
+            const uint64_t lateFrames = qMin(readiness.misses, readiness.samples);
+            const double readyOnTimePercent =
+                static_cast<double>(readiness.samples - lateFrames) *
+                100.0 / static_cast<double>(readiness.samples);
+
+            if (readiness.intervalPolicy) {
+                const auto& interval = readiness.interval;
+                char score[32], clientScore[32], average[32];
+                char scoreWindow[32];
+                const auto historySeconds = interval.scoreWindowUs / 1000000;
+                if (historySeconds && historySeconds % 60 == 0)
+                    snprintf(scoreWindow, sizeof(scoreWindow), "%llum",
+                             static_cast<unsigned long long>(historySeconds / 60));
+                else
+                    snprintf(scoreWindow, sizeof(scoreWindow), "%llus",
+                             static_cast<unsigned long long>(historySeconds));
+                if (interval.evaluatedUs)
+                    snprintf(score, sizeof(score), "%.2f%%",
+                        interval.qualityPercent());
+                else snprintf(score, sizeof(score), "collecting");
+                if (interval.clientEvaluatedUs)
+                    snprintf(clientScore, sizeof(clientScore), "%.2f%%", interval.clientQualityPercent());
+                else snprintf(clientScore, sizeof(clientScore), "collecting");
+                if (interval.clientAverageValid)
+                    snprintf(average, sizeof(average), "%.3f ms", interval.clientAverageErrorUs / 1000.0);
+                else snprintf(average, sizeof(average), "collecting");
+                // Display timing added after submission. The buffer cannot
+                // correct it, so it is reported apart from Smoothness.
+                char presentTiming[160];
+                const auto& present = interval.present;
+                const uint64_t nowUs = LiGetMicroseconds();
+                const auto fresh = [nowUs](uint64_t at) { return at && nowUs >= at && nowUs - at <= 1000000; };
+                if (present.intervals && fresh(present.lastObservedUs)) {
+                    snprintf(presentTiming, sizeof(presentTiming),
+                        "%.2f%% (%llu/%llu intervals) | Hitches: %llu | Worst: +%.1f ms",
+                        present.issuePercent(),
+                        static_cast<unsigned long long>(present.misses),
+                        static_cast<unsigned long long>(present.intervals),
+                        static_cast<unsigned long long>(present.hitches),
+                        present.worstAddedUs / 1000.0);
+                }
+                else if (fresh(present.lastPausedUs))
+                    snprintf(presentTiming, sizeof(presentTiming), "paused below VRR range");
+                else snprintf(presentTiming, sizeof(presentTiming), "unavailable");
+                if (advancedStats) {
+                    ret = snprintf(&output[offset], length - offset,
+                        "Pacing score: %s / %.2f%% target\n"
+                        "Client timing (CPU submissions): %s | Scored time: %.1fs / %s history\n"
+                        "Client interval error (1s avg): %s | Allowed: %.2f ms | Drops (30s): %llu\n"
+                        "Present timing issues (30s): %s\n",
+                        score,
+                        stats.vrrOnTimeTargetPerMillion / 10000.0,
+                        clientScore, interval.clientEvaluatedUs / 1000000.0, scoreWindow, average,
+                        interval.toleranceUs / 1000.0,
+                        static_cast<unsigned long long>(readiness.dropped),
+                        presentTiming);
+                }
+                else {
+                    ret = snprintf(&output[offset], length - offset,
+                        "VRR pacing: %s | Pacing score: %s / %.2f%% target%s\n"
+                        "Client timing (CPU submissions): %s | Scored time: %.1fs / %s history\n"
+                        "Client interval error (1s): %s | Tolerance: %.2f ms | Dropped (30s): %llu\n"
+                        "Present timing issues (30s): %s\n",
+                        stats.vrrTelemetryActive ? "Active" : "Inactive",
+                        score,
+                        stats.vrrOnTimeTargetPerMillion / 10000.0,
+                        stats.vrrBufferAtLimit ? " (buffer limit)" : "",
+                        clientScore, interval.clientEvaluatedUs / 1000000.0, scoreWindow, average,
+                        interval.toleranceUs / 1000.0,
+                        static_cast<unsigned long long>(readiness.dropped),
+                        presentTiming);
+                }
+                if (ret < 0 || ret >= length - offset) { SDL_assert(false); return; }
+                offset += ret;
+                const auto cadenceText = [&fresh](const Vrr13::CadenceDetection::Stats& cadence,
+                                                  char* text, size_t size) {
+                    if (!cadence.intervals || !fresh(cadence.lastObservedUs)) {
+                        snprintf(text, size, "unavailable (no recent adjacent measurements)");
+                        return;
+                    }
+                    snprintf(text, size,
+                        "%llu/%llu deviations | recurring %llu | reversals %llu | uncertain %llu",
+                        static_cast<unsigned long long>(cadence.deviations),
+                        static_cast<unsigned long long>(cadence.intervals),
+                        static_cast<unsigned long long>(cadence.recurring),
+                        static_cast<unsigned long long>(cadence.reversals),
+                        static_cast<unsigned long long>(cadence.uncertain));
+                };
+                char submissions[192], displays[192];
+                cadenceText(interval.submissionCadence, submissions, sizeof(submissions));
+                cadenceText(interval.displayCadence, displays, sizeof(displays));
+                ret = snprintf(&output[offset], length - offset,
+                    "Source-relative submissions (2s): %s\n"
+                    "Source-relative OS display (2s): %s\n", submissions, displays);
+                if (advancedStats) {
+                    if (ret < 0 || ret >= length - offset) { SDL_assert(false); return; }
+                    offset += ret;
+                    const auto detail = [&fresh](const Vrr13::CadenceDetection::Stats& c, char* text, size_t size) {
+                        if (!c.intervals || !fresh(c.lastObservedUs)) {
+                            snprintf(text, size, "unavailable"); return;
+                        }
+                        snprintf(text, size, "error floor %.2f%% of period | worst %.2f ms | jerk %.2f ms (%llu pairs) | coalesced %llu",
+                            c.normalizedErrorPercent(), c.worstErrorUs / 1000.0, c.worstJerkUs / 1000.0,
+                            static_cast<unsigned long long>(c.jerkPairs),
+                            static_cast<unsigned long long>(c.coalesced));
+                    };
+                    detail(interval.submissionCadence, submissions, sizeof(submissions));
+                    detail(interval.displayCadence, displays, sizeof(displays));
+                    ret = snprintf(&output[offset], length - offset,
+                        "Submission evidence: %s\nOS display evidence: %s\n", submissions, displays);
+                }
+            }
+            else if (readiness.meanMissPolicy) {
+                ret = snprintf(&output[offset], length - offset,
+                    "VRR pacing: %s | Smoothness (30s): %.2f%%%s\n"
+                    "Average miss (30s): %.3f ms | Dropped (30s): %llu\n",
+                    stats.vrrTelemetryActive ? "Active" : "Inactive",
+                    Vrr13::ReadinessWindow::meanMissScore(readiness),
+                    stats.vrrBufferAtLimit ? " (buffer limit)" : "",
+                    Vrr13::ReadinessWindow::meanMissUs(readiness) / 1000.0,
+                    static_cast<unsigned long long>(readiness.dropped));
+            }
+            else {
+                ret = snprintf(&output[offset],
+                           length - offset,
+                           "VRR pacing: %s | Client ready on time (30s): %.2f%% / %.2f%% target%s\n"
+                           "Late >1 ms: %.2f%% | >2 ms: %.2f%% | Dropped (30s): %llu\n",
+                           stats.vrrTelemetryActive ? "Active" : "Inactive",
+                           readyOnTimePercent,
+                           stats.vrrOnTimeTargetPerMillion / 10000.0,
+                           stats.vrrBufferAtLimit ? " (buffer limit)" : "",
+                           readiness.over1ms * 100.0 / readiness.samples,
+                           readiness.over2ms * 100.0 / readiness.samples,
+                           static_cast<unsigned long long>(readiness.dropped));
+            }
+        }
+        if (ret < 0 || ret >= length - offset) {
+            SDL_assert(false);
+            return;
+        }
+
+        offset += ret;
+
+        if (advancedStats && stats.vrrPresentedFrames) {
+            const double divisor = stats.vrrPresentedFrames * 1000.0;
+            const uint64_t residence = (std::min)(stats.vrrQueueResidenceUs, stats.vrrQueuePacingUs);
+            char gpuReady[80];
+            if (stats.vrrGpuReadyWaitFrames) {
+                snprintf(gpuReady, sizeof(gpuReady), "%.2f ms (%.0f%% sampled)",
+                    stats.vrrGpuReadyWaitUs / (stats.vrrGpuReadyWaitFrames * 1000.0),
+                    stats.vrrGpuReadyWaitFrames * 100.0 / stats.vrrPresentedFrames);
+            }
+            else snprintf(gpuReady, sizeof(gpuReady), "N/A");
+            ret = snprintf(&output[offset], length - offset,
+                "\nAfter decoding (average time per frame):\n"
+                "  GPU decode wait: %.2f ms\n"
+                "  Frame queue: %.2f ms (queued %.2f + pacing/other %.2f)\n"
+                "  Rendering: %.2f ms (prepare %.2f + submit %.2f)\n"
+                "  GPU wait within rendering: %s\n",
+                stats.vrrDecodeWaitUs / divisor,
+                stats.vrrQueuePacingUs / divisor,
+                residence / divisor, (stats.vrrQueuePacingUs - residence) / divisor,
+                stats.vrrPreparationUs / divisor + stats.vrrPresentCallUs / divisor,
+                stats.vrrPreparationUs / divisor, stats.vrrPresentCallUs / divisor,
+                gpuReady);
+            if (ret < 0 || ret >= length - offset) { SDL_assert(false); return; }
+            offset += ret;
+        }
     }
 }
 
 void FFmpegVideoDecoder::logVideoStats(VIDEO_STATS& stats, const char* title)
 {
-    if (stats.renderedFps > 0 || stats.renderedFrames != 0) {
-        char videoStatsStr[512];
-        stringifyVideoStats(stats, videoStatsStr, sizeof(videoStatsStr));
+    if (stats.renderedFps > 0 || stats.renderedFrames != 0 ||
+            stats.vrrTelemetryActive) {
+        char videoStatsStr[4096];
+        stringifyVideoStats(stats, videoStatsStr, sizeof(videoStatsStr), true);
 
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                     "\n%s\n------------------\n%s",
@@ -1091,6 +1850,12 @@ IFFmpegRenderer* FFmpegVideoDecoder::createHwAccelRenderer(const AVCodecHWConfig
 #endif
 #ifdef Q_OS_DARWIN
         case AV_HWDEVICE_TYPE_VIDEOTOOLBOX:
+            // The adaptive presenter lives in Metal. Use the same renderer
+            // during the startup probe so range/HDR negotiation matches playback.
+            if ((params->enableVrr || params->preferVrrRenderer) &&
+                    params->renderer == StreamingPreferences::RS_AUTO) {
+                return VTMetalRendererFactory::createRenderer(true);
+            }
             // Prefer the libplacebo (on MoltenVK) renderer unless explicitly opted out
 #ifdef HAVE_LIBPLACEBO_VULKAN
             if (params->renderer == StreamingPreferences::RS_AUTO || params->renderer == StreamingPreferences::RS_VULKAN) {
@@ -1798,12 +2563,24 @@ int FFmpegVideoDecoder::sendPyroWaveFrame(int length, uint32_t rtpTimestamp)
         return DR_OK;
     }
 
-    // Nonary records per-frame decode phases into its GPU diagnostic trace,
-    // which upstream does not have.
-    Q_UNUSED(rtpTimestamp);
+    auto* trace = m_FrontendRenderer->gpuDiagnosticTrace();
+    PyroWaveDecoder::DecodeDiagnostics diagnostics;
+    const auto beginUs = trace ? LiGetMicroseconds() : 0;
     const bool decoded = m_PyroWave->decode(reinterpret_cast<const uint8_t*>(m_DecodeBuffer.constData()), length,
                             m_PyroWavePackets, m_PyroWaveCriticalPackets, frame,
-                            nullptr);
+                            trace ? &diagnostics : nullptr);
+    if (trace) {
+        const auto endUs = LiGetMicroseconds();
+        trace->record({"pyrowave_phases", rtpTimestamp, 0, beginUs, endUs, uint64_t(decoded),
+            int64_t(diagnostics.phaseUs[0]), int64_t(diagnostics.phaseUs[1]),
+            int64_t(diagnostics.phaseUs[2]), int64_t(diagnostics.phaseUs[3]),
+            int64_t(diagnostics.phaseUs[4])});
+        trace->record({"pyrowave_payload", rtpTimestamp, 0, beginUs, endUs, uint64_t(length),
+            int64_t(diagnostics.payloadBytes), diagnostics.receivedBlocks,
+            diagnostics.announcedBlocks, diagnostics.paddingBytes, diagnostics.partial});
+        trace->record({"pyrowave_context_wait", rtpTimestamp, 0, beginUs, endUs, uint64_t(decoded),
+            int64_t(diagnostics.contextWaitUs)});
+    }
     if (!decoded) {
         av_frame_free(&frame);
         m_PyroWaveRejectedFrames++;
@@ -2109,6 +2886,13 @@ int FFmpegVideoDecoder::decoderThreadProcThunk(void *context)
 
 void FFmpegVideoDecoder::decoderThreadProc()
 {
+    // Stock Moonlight leaves the decoder thread at normal priority. Raise it
+    // only for the opt-in VRR pacer, as Nonary's fork does for every session.
+    std::optional<VideoThreadPriority> priority;
+    if (m_Pacer != nullptr && m_Pacer->isVrrActive()) {
+        priority.emplace("FFDecoder");
+    }
+
     while (!SDL_AtomicGet(&m_DecoderThreadShouldQuit)) {
         if (m_FramesIn == m_FramesOut) {
             VIDEO_FRAME_HANDLE handle;
@@ -2116,7 +2900,14 @@ void FFmpegVideoDecoder::decoderThreadProc()
 
             // Waiting for input. All output frames have been received.
             // Block until we receive a new frame from the host.
-            if (!LiWaitForNextVideoFrame(&handle, &du)) {
+            auto* inputTrace = m_FrontendRenderer->gpuDiagnosticTrace();
+            const auto inputBeginUs = inputTrace ? LiGetMicroseconds() : 0;
+            const bool haveInput = LiWaitForNextVideoFrame(&handle, &du);
+            if (inputTrace) inputTrace->record({"decoder_input_wait",
+                haveInput ? int64_t(du->rtpTimestamp) : -1, 0,
+                inputBeginUs, LiGetMicroseconds(), 0, haveInput,
+                haveInput ? du->frameNumber : -1});
+            if (!haveInput) {
                 // This might be a signal from the main thread to exit
                 continue;
             }
@@ -2141,10 +2932,70 @@ void FFmpegVideoDecoder::decoderThreadProc()
 
             int err;
             do {
+                auto* gpuTrace = m_FrontendRenderer->gpuDiagnosticTrace();
+                const auto receiveCpu = gpuTrace ? GpuTrace::ThreadSample::capture() : GpuTrace::ThreadSample{};
+                const auto receiveBeginUs = gpuTrace ? LiGetMicroseconds() : 0;
                 err = receiveFrame(frame);
+                // Preserve the immutable decoder-output boundary before any
+                // diagnostic publication or metadata work.
+                const auto receiveEndUs = (gpuTrace || err == 0) ? LiGetMicroseconds() : 0;
+                if (gpuTrace) {
+                    const auto pts = m_FrameInfoQueue.isEmpty() ? int64_t(-1) :
+                        int64_t(m_FrameInfoQueue.head().rtpTimestamp);
+                    gpuTrace->recordThreadSpan({"decoder_receive", pts,
+                        err == 0 ? receiveEndUs : 0, receiveBeginUs, receiveEndUs, 0, err}, receiveCpu);
+                    if (err == 0) {
+                        // Reading AVFrame metadata is passive; never query VA
+                        // readiness on this thread (v1 serialized the decoder).
+                        const auto surface = frame->format == AV_PIX_FMT_VAAPI ?
+                            uint64_t(reinterpret_cast<uintptr_t>(frame->data[3])) : 0;
+                        gpuTrace->record({"decoder_surface", pts, receiveEndUs,
+                            receiveEndUs, receiveEndUs, surface,
+                            m_FrameInfoQueue.isEmpty() ? -1 : m_FrameInfoQueue.head().frameNumber,
+                            frame->format, frame->width, frame->height, int64_t(m_FramesIn - m_FramesOut)});
+                    }
+                }
                 if (err == 0) {
+                    // This is the immutable origin for client-processing
+                    // timing. Capture it immediately when FFmpeg exposes the
+                    // decoded frame, before any metadata or handoff work.
+                    const uint64_t decoderOutputUs = receiveEndUs;
                     SDL_assert(m_FrameInfoQueue.size() == m_FramesIn - m_FramesOut);
                     m_FramesOut++;
+
+                    // Only active VRR needs the rest of the decoder-facing
+                    // pacing metadata.
+                    const bool vrrActive = m_Pacer->isVrrActive();
+                    int frameNumber = -1;
+                    uint32_t rtpTimestamp = 0;
+                    bool timestampValid = false;
+                    uint64_t receiveUs = 0;
+                    uint64_t reassembledUs = 0;
+                    uint64_t decodeSubmitUs = 0;
+                    const uint64_t captureStartHostUs = m_FrameInfoQueue.isEmpty() ?
+                        0 : m_FrameInfoQueue.head().captureStartHostUs;
+
+                    if (vrrActive) {
+                        // Capture timing while the matching DECODE_UNIT is
+                        // still available. RTP timestamp 0 is valid, so
+                        // validity is represented separately rather than
+                        // inferred from the raw value.
+                        if (!m_FrameInfoQueue.isEmpty()) {
+                            // Snapshot without moving the legacy dequeue point.
+                            const DECODE_UNIT& du = m_FrameInfoQueue.head();
+                            frameNumber = du.frameNumber;
+                            rtpTimestamp = du.rtpTimestamp;
+                            timestampValid = true;
+                            // First packet from the network and completed
+                            // reassembly, stamped by moonlight-common-c on
+                            // the same clock as decoderOutputUs.
+                            receiveUs = du.receiveTimeUs;
+                            reassembledUs = du.enqueueTimeUs;
+                        }
+                        if (!m_FrameSubmitTimeQueue.isEmpty()) {
+                            decodeSubmitUs = m_FrameSubmitTimeQueue.head();
+                        }
+                    }
 
                     // Attach HDR metadata to the frame if it's not already present. We will defer to
                     // any metadata contained in the bitstream itself since that is guaranteed to be
@@ -2280,26 +3131,75 @@ void FFmpegVideoDecoder::decoderThreadProc()
                     // Restore default log level after a successful decode
                     av_log_set_level(AV_LOG_INFO);
 
-                    // Capture a frame timestamp to measuring pacing delay
-                    frame->pkt_dts = LiGetMicroseconds();
+                    // Legacy pacing carries the same immutable decoder-output
+                    // origin in pkt_dts. VRR keeps it in PacedFrame.
+                    frame->pkt_dts = static_cast<int64_t>(decoderOutputUs);
 
+                    // A deliberate hold clear of a VRR flip is pacing, not
+                    // decoding or decoder backlog; keep it out of both stats.
+                    const uint64_t decodeHoldUs = m_FrameDecodeHoldQueue.isEmpty() ?
+                        0 : m_FrameDecodeHoldQueue.head();
+                    const uint32_t frameLostPackets = m_FrameLostPacketsQueue.isEmpty() ?
+                        0 : m_FrameLostPacketsQueue.head();
                     if (!m_FrameInfoQueue.isEmpty()) {
                         // Data buffers in the DU are not valid here!
                         DECODE_UNIT du = m_FrameInfoQueue.dequeue();
 
-                        // Count time in avcodec_send_packet() and avcodec_receive_frame()
-                        // as time spent decoding. Also count time spent in the decode unit
-                        // queue because that's directly caused by decoder latency.
-                        m_ActiveWndVideoStats.totalDecodeTimeUs += (LiGetMicroseconds() - du.enqueueTimeUs);
+                        const uint64_t decodeTimeUs = LiGetMicroseconds() - du.enqueueTimeUs;
+                        m_ActiveWndVideoStats.totalDecodeTimeUs +=
+                            decodeTimeUs - (std::min)(decodeTimeUs, decodeHoldUs);
+                        if (!m_FrameSubmitTimeQueue.isEmpty() &&
+                                m_FrameSubmitTimeQueue.head() > du.enqueueTimeUs) {
+                            const uint64_t queueUs = m_FrameSubmitTimeQueue.head() - du.enqueueTimeUs;
+                            m_ActiveWndVideoStats.totalDecodeQueueTimeUs +=
+                                queueUs - (std::min)(queueUs, decodeHoldUs);
+                        }
 
-                        // Store the presentation time (90 kHz timebase)
+                        // Store the presentation time (90 kHz timebase) for
+                        // existing renderers. VRR uses PacedFrame instead.
                         frame->pts = (int64_t)du.rtpTimestamp;
+                    }
+                    if (!m_FrameSubmitTimeQueue.isEmpty()) {
+                        m_FrameSubmitTimeQueue.dequeue();
+                    }
+                    if (!m_FrameDecodeHoldQueue.isEmpty()) {
+                        m_FrameDecodeHoldQueue.dequeue();
+                    }
+                    if (!m_FrameLostPacketsQueue.isEmpty()) {
+                        m_FrameLostPacketsQueue.dequeue();
                     }
 
                     m_ActiveWndVideoStats.decodedFrames++;
 
                     // Queue the frame for rendering (or render now if pacer is disabled)
-                    m_Pacer->submitFrame(frame);
+                    if (vrrActive) {
+                        PacedFrame pacedFrame(frame,
+                                              frameNumber,
+                                              rtpTimestamp,
+                                              timestampValid,
+                                              decoderOutputUs);
+                        pacedFrame.setDeliveryTimeline(receiveUs,
+                                                       reassembledUs,
+                                                       decodeSubmitUs);
+                        pacedFrame.setCaptureStartHostUs(captureStartHostUs);
+                        pacedFrame.setDecodeHoldUs(decodeHoldUs);
+                        pacedFrame.setLostPackets(frameLostPackets);
+#ifdef HAVE_PYROWAVE
+                        // Shared-surface output (Vulkan, D3D11 or Metal interop)
+                        // returns at submission, not completion.
+                        if (m_PyroWaveActive) {
+                            pacedFrame.setDecoderOutputComplete(
+                                !m_PyroWave->hasAsynchronousOutput());
+                        }
+#endif
+                        const auto handoffBeginUs = gpuTrace ? LiGetMicroseconds() : 0;
+                        m_Pacer->submitFrame(std::move(pacedFrame));
+                        if (gpuTrace) gpuTrace->record({"decoder_handoff", rtpTimestamp,
+                            decoderOutputUs, handoffBeginUs, LiGetMicroseconds(), 0, frameNumber});
+                    }
+                    else {
+                        m_Pacer->submitFrame(frame, captureStartHostUs);
+                    }
                 }
                 else if (err == AVERROR(EAGAIN)) {
                     VIDEO_FRAME_HANDLE handle;
@@ -2356,6 +3256,8 @@ void FFmpegVideoDecoder::decoderThreadProc()
 
 int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
 {
+    auto* gpuTrace = m_FrontendRenderer->gpuDiagnosticTrace();
+    const auto submitEntryUs = gpuTrace ? LiGetMicroseconds() : 0;
     PLENTRY entry = du->bufferList;
     int err;
 
@@ -2379,26 +3281,57 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
 
     m_BwTracker.AddBytes(du->fullLength);
 
+    // Observe every delivered PyroWave frame before stale-frame shedding or
+    // decoding. Missing detail can shimmer without dropping a whole frame.
+    uint64_t totalPackets = 0, lostPackets = 0;
+    if (m_PyroWaveActive) {
+        // PyroWave depacketization preserves one entry per data packet,
+        // including placeholders for holes that FEC could not recover.
+        for (PLENTRY packet = du->bufferList; packet != nullptr; packet = packet->next) {
+            ++totalPackets;
+            lostPackets += packet->bufferType == BUFFER_TYPE_LOST;
+        }
+    }
+    if (!m_TestOnly) {
+        const bool visible = m_PyroWavePacketLossWarning.observe(LiGetMicroseconds(),
+            m_PyroWaveActive && Session::get()->clientPacingWarningsEnabled(), totalPackets, lostPackets);
+        Session::get()->getOverlayManager().setStatusMessage(Overlay::StatusSource::PacketLoss,
+            visible ? PyroWavePacketLossWarning::Message : "");
+    }
+
+    m_IncomingFrameTiming.observe(static_cast<uint32_t>(du->frameNumber), du->rtpTimestamp);
+
+    // The stats text changes once per second; the timing graph scrolls at 10 Hz.
+    const uint64_t graphNowUs = LiGetMicroseconds();
+    if (m_Pacer && graphNowUs - m_LastTimingGraphUs >= 100000 &&
+            Session::get()->getOverlayManager().isTimingGraphEnabled()) {
+        m_LastTimingGraphUs = graphNowUs;
+        Session::get()->getOverlayManager().updateTimingGraph(m_Pacer->timingGraphSnapshot());
+    }
+
     // Flip stats windows roughly every second
     if (LiGetMicroseconds() > m_ActiveWndVideoStats.measurementStartUs + 1000000) {
+        // Pacer producers publish cumulative snapshots. Merge the delta before
+        // this decoder-owned window is read, accumulated, and reset.
+        syncPacerTelemetry();
+
         // Update overlay stats if it's enabled
-        if (Session::get()->getOverlayManager().isOverlayEnabled(Overlay::OverlayDebug)) {
+        if (Session::get()->getOverlayManager().isStatsEnabled()) {
             VIDEO_STATS lastTwoWndStats = {};
             addVideoStats(m_LastWndVideoStats, lastTwoWndStats);
             addVideoStats(m_ActiveWndVideoStats, lastTwoWndStats);
 
-            stringifyVideoStats(lastTwoWndStats,
-                                Session::get()->getOverlayManager().getOverlayText(Overlay::OverlayDebug),
-                                Session::get()->getOverlayManager().getOverlayMaxTextLength());
+            char text[4096];
+            stringifyVideoStats(lastTwoWndStats, text, sizeof(text));
 
             // Append Vibeshine host hardware metrics, if available
             if (HostRuntimeControl* hostControl = Session::get()->getHostRuntimeControl()) {
-                char* overlayText = Session::get()->getOverlayManager().getOverlayText(Overlay::OverlayDebug);
-                int used = (int)strlen(overlayText);
-                hostControl->appendHostStats(&overlayText[used],
-                                             Session::get()->getOverlayManager().getOverlayMaxTextLength() - used);
+                int used = (int)strlen(text);
+                hostControl->appendHostStats(&text[used], (int)sizeof(text) - used);
             }
-            Session::get()->getOverlayManager().setOverlayTextUpdated(Overlay::OverlayDebug);
+            Session::get()->getOverlayManager().updateOverlayText(Overlay::OverlayDebug, text,
+                m_Pacer && Session::get()->getOverlayManager().isTimingGraphEnabled() ?
+                    m_Pacer->timingGraphSnapshot() : Overlay::TimingGraphSnapshot{});
         }
 
         // Accumulate these values into the global stats
@@ -2498,17 +3431,39 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
 
     m_ActiveWndVideoStats.totalReassemblyTimeUs += (du->enqueueTimeUs - du->receiveTimeUs);
 
+    if (gpuTrace) {
+        gpuTrace->record({"packet_delivery", du->rtpTimestamp, 0, du->receiveTimeUs,
+            du->enqueueTimeUs, 0, du->frameNumber, du->fullLength, m_Pkt->size,
+            du->frameType, int64_t(m_FramesIn - m_FramesOut)});
+        gpuTrace->record({"packet_build", du->rtpTimestamp, 0, submitEntryUs,
+            LiGetMicroseconds(), 0, du->frameNumber});
+        const auto now = LiGetMicroseconds();
+        gpuTrace->record({"packet_send_enter", du->rtpTimestamp, 0, now, now, 0, du->frameNumber});
+    }
+    const uint64_t decodeHoldUs = m_PyroWaveActive ?
+        holdPyroWaveDecodeForPresent(du->rtpTimestamp) : 0;
+    const auto sendCpu = gpuTrace ? GpuTrace::ThreadSample::capture() : GpuTrace::ThreadSample{};
+    const uint64_t decodeSubmitUs = LiGetMicroseconds();
+
     if (m_PyroWaveActive) {
         const auto queuedBefore = m_PyroWaveOutput.size();
         sendPyroWaveFrame(offset, du->rtpTimestamp);
+        if (gpuTrace) gpuTrace->recordThreadSpan({"packet_send", du->rtpTimestamp, 0,
+            decodeSubmitUs, LiGetMicroseconds(), 0, 0}, sendCpu);
         if (m_PyroWaveOutput.size() != queuedBefore) {
             m_FrameInfoQueue.enqueue(*du);
+            m_FrameSubmitTimeQueue.enqueue(decodeSubmitUs);
+            m_FrameDecodeHoldQueue.enqueue(decodeHoldUs);
+            m_FrameLostPacketsQueue.enqueue(uint32_t((std::min)(lostPackets, uint64_t(UINT32_MAX))));
             m_FramesIn++;
         }
         return DR_OK;
     }
 
     err = avcodec_send_packet(m_VideoDecoderCtx, m_Pkt);
+    const auto sendEndUs = gpuTrace ? LiGetMicroseconds() : 0;
+    if (gpuTrace) gpuTrace->recordThreadSpan({"packet_send", du->rtpTimestamp, 0,
+        decodeSubmitUs, sendEndUs, 0, err}, sendCpu);
     if (err < 0) {
         char errorstring[512];
         av_strerror(err, errorstring, sizeof(errorstring));
@@ -2536,13 +3491,37 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
     }
 
     m_FrameInfoQueue.enqueue(*du);
+    m_FrameSubmitTimeQueue.enqueue(decodeSubmitUs);
+    m_FrameDecodeHoldQueue.enqueue(0);
+    m_FrameLostPacketsQueue.enqueue(0);
 
     m_FramesIn++;
     return DR_OK;
+}
+
+uint64_t FFmpegVideoDecoder::holdPyroWaveDecodeForPresent(uint32_t rtpTimestamp)
+{
+    // A decode already running on the GPU can delay the flip of the frame the
+    // pacer is about to present (see VrrReceiveDeadline::g_PresentWindow).
+    // Wait for that Present call to return, but only when this frame still
+    // makes its own slot afterwards.
+    const uint64_t startUs = LiGetMicroseconds();
+    const auto hold = VrrReceiveDeadline::decodeHold(rtpTimestamp, startUs);
+    if (hold.window == 0) {
+        return 0;
+    }
+    uint64_t nowUs = startUs;
+    while (!VrrReceiveDeadline::decodeHoldReleased(hold, nowUs) &&
+           !SDL_AtomicGet(&m_DecoderThreadShouldQuit)) {
+        std::this_thread::yield();
+        nowUs = LiGetMicroseconds();
+    }
+    m_PyroWaveHeldDecodes++;
+    m_PyroWaveHeldUs += nowUs - startUs;
+    return nowUs - startUs;
 }
 
 void FFmpegVideoDecoder::renderFrameOnMainThread()
 {
     m_Pacer->renderOnMainThread();
 }
-

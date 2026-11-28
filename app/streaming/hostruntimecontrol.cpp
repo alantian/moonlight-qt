@@ -73,8 +73,7 @@ struct HostRuntimeControl::State
         if (stopping || overlay == nullptr) {
             return;
         }
-        overlay->updateOverlayText(Overlay::OverlayStatusUpdate, text.toUtf8().constData());
-        overlay->setOverlayState(Overlay::OverlayStatusUpdate, true);
+        overlay->setStatusMessage(Overlay::StatusSource::HostControl, text.toUtf8().toStdString());
         toastVisible = true;
         toastExpiry = Clock::now() + BITRATE_TOAST_DURATION;
     }
@@ -85,7 +84,7 @@ struct HostRuntimeControl::State
         if (toastVisible && Clock::now() >= toastExpiry) {
             toastVisible = false;
             if (!stopping && overlay != nullptr) {
-                overlay->setOverlayState(Overlay::OverlayStatusUpdate, false);
+                overlay->setStatusMessage(Overlay::StatusSource::HostControl, "");
             }
         }
     }

@@ -1,27 +1,46 @@
 #include "plvk.h"
+#include "plvkpresentation.h"
+#include "plvkswapchain.h"
+#include "../videothreadpriority.h"
 
 #include "streaming/session.h"
 #include "streaming/streamutils.h"
 #include "utils.h"
+#include "streaming/video/vrrrenderpolicy.h"
+
+#include <Limelight.h>
 
 // Implementation in plvk_c.c
 #define PL_LIBAV_IMPLEMENTATION 0
 #include <libplacebo/utils/libav.h>
+#include <libplacebo/dispatch.h>
+#include <libplacebo/shaders.h>
 
 #include <SDL_vulkan.h>
 
 extern "C" {
 #include <libavutil/hwcontext_drm.h>
 #include <libavutil/hwcontext_vulkan.h>
+#ifdef HAVE_LIBVA
+#include <libavutil/hwcontext_vaapi.h>
+#include <va/va.h>
+#endif
 }
 
+#include <chrono>
 #include <vector>
 #include <set>
+#include <thread>
 
 #ifndef VK_KHR_video_decode_av1
 #define VK_KHR_VIDEO_DECODE_AV1_EXTENSION_NAME "VK_KHR_video_decode_av1"
 #define VK_VIDEO_CODEC_OPERATION_DECODE_AV1_BIT_KHR ((VkVideoCodecOperationFlagBitsKHR)0x00000004)
 #endif
+
+static_assert(COLOR_RANGE_LIMITED == kNegotiatedColorRangeLimited,
+              "vrrrenderpolicy limited range must match Limelight.h");
+static_assert(COLOR_RANGE_FULL == kNegotiatedColorRangeFull,
+              "vrrrenderpolicy full range must match Limelight.h");
 
 #ifdef HAVE_DRM_MASTER_HOOKS
 extern "C" {
@@ -55,6 +74,85 @@ public:
     DrmMasterLocker(DrmMasterLocker&&) noexcept = delete;
     DrmMasterLocker& operator=(DrmMasterLocker&&) noexcept = delete;
 };
+
+namespace {
+
+#ifdef Q_OS_LINUX
+// Bound both the synchronous software-frame completion fallback and
+// backpressure on the asynchronous hardware-source retirement queue. A frame
+// that cannot retire inside this interval is a renderer/device fault, not an
+// invitation to hold the pacer indefinitely.
+constexpr uint64_t kVulkanGpuReadyTimeoutUs = 50000;
+constexpr unsigned int kVulkanGpuReadyPollLimit = 100000;
+// Allow up to four retained source frames in flight on the GPU to prevent
+// capacity stalls during high frame rates, while bounding memory usage.
+constexpr size_t kVulkanRetainedSourceFrameLimit = 4;
+#endif
+
+const char* vulkanPresentModeName(VkPresentModeKHR mode)
+{
+    switch (mode) {
+    case VK_PRESENT_MODE_IMMEDIATE_KHR:
+        return "Immediate";
+    case VK_PRESENT_MODE_MAILBOX_KHR:
+        return "Mailbox";
+    case VK_PRESENT_MODE_FIFO_KHR:
+        return "FIFO";
+    case VK_PRESENT_MODE_FIFO_RELAXED_KHR:
+        return "FIFO Relaxed";
+    default:
+        return "Unknown";
+    }
+}
+
+bool hasEnvironmentValue(const char* name)
+{
+    const char* value = SDL_getenv(name);
+    return value != nullptr && value[0] != '\0';
+}
+
+bool isGamescopePresentation(const char* videoDriver)
+{
+    // Gamescope commonly exposes an X11 or Wayland SDL backend, so the SDL
+    // driver alone cannot distinguish it from a desktop compositor. These
+    // environment values are Gamescope's platform identity, not user-facing
+    // VRR knobs or experimental overrides.
+    return (videoDriver != nullptr && SDL_strcmp(videoDriver, "gamescope") == 0) ||
+           hasEnvironmentValue("GAMESCOPE_WAYLAND_DISPLAY") ||
+           hasEnvironmentValue("GAMESCOPE_XWAYLAND_DISPLAY");
+}
+
+bool isGamescopeWsiPresentation(const char* videoDriver)
+{
+    // Retain the vrr8 FIFO compatibility path only with an explicitly enabled
+    // Gamescope WSI layer. The layer's Mailbox driver swapchain does not bypass
+    // Gamescope's scheduling of the application's original FIFO requests.
+    // Prefer an exposed adaptive mode before using this exception.
+    const char* enabled = SDL_getenv("ENABLE_GAMESCOPE_WSI");
+    return isGamescopePresentation(videoDriver) && enabled != nullptr &&
+           SDL_strcmp(enabled, "1") == 0;
+}
+
+bool isWaylandPresentation(const char* videoDriver)
+{
+    return videoDriver != nullptr && SDL_strcmp(videoDriver, "wayland") == 0 &&
+           !isGamescopePresentation(videoDriver);
+}
+
+bool isImmediatePresentation(const char* videoDriver)
+{
+    if (isGamescopePresentation(videoDriver)) {
+        return true;
+    }
+
+    return videoDriver != nullptr &&
+           (SDL_strcmp(videoDriver, "x11") == 0 ||
+            SDL_strcmp(videoDriver, "X11") == 0 ||
+            SDL_strcmp(videoDriver, "kmsdrm") == 0 ||
+            SDL_strcmp(videoDriver, "KMSDRM") == 0);
+}
+
+} // namespace
 
 #if LIBAVUTIL_VERSION_INT < AV_VERSION_INT(60, 26, 100)
 static const char *k_OptionalDeviceExtensions[] = {
@@ -155,11 +253,59 @@ PlVkRenderer::PlVkRenderer(AVHWDeviceType hwDeviceType, IFFmpegRenderer *backend
     }
 
     m_Log = pl_log_create(PL_API_VER, &logParams);
+    m_GpuTrace = GpuTrace::create();
 }
 
 PlVkRenderer::~PlVkRenderer()
 {
-    // The render context must have been cleaned up by now
+    stopFramePreparation();
+    // A VRR worker can be stopped between preparation and presentation. A
+    // started libplacebo frame owns an internal swapchain mutex, so release it
+    // before any of the Vulkan objects below are destroyed.
+    cancelVrrFrame();
+#ifdef Q_OS_LINUX
+    releaseAllVrrSourceFrames();
+    if (m_VrrRetainedSourceFrameTotal != 0) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Vulkan VRR source retirement summary: retained=%llu capacity_waits=%llu wait_us=%llu high_water=%zu",
+                    static_cast<unsigned long long>(m_VrrRetainedSourceFrameTotal),
+                    static_cast<unsigned long long>(m_VrrSourceRetirementWaits),
+                    static_cast<unsigned long long>(m_VrrSourceRetirementWaitUs),
+                    m_VrrSourceRetentionHighWater);
+    }
+#endif
+#if defined(HAS_WAYLAND) && defined(Q_OS_LINUX)
+    m_GamescopeRepaint.reset();
+#endif
+#ifdef Q_OS_LINUX
+    if (m_VulkanTiming && m_VulkanTiming->statistics().submissions) {
+        const auto& stats = m_VulkanTiming->statistics();
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Vulkan timing summary: submissions=%llu returned=%llu emitted=%llu "
+                    "unmatched=%llu before_submission=%llu future=%llu stale=%llu "
+                    "invalid=%llu clock_rejected=%llu warmup_skipped=%llu "
+                    "empty_queries=%llu query_errors=%llu",
+                    static_cast<unsigned long long>(stats.submissions),
+                    static_cast<unsigned long long>(stats.returned),
+                    static_cast<unsigned long long>(stats.emitted),
+                    static_cast<unsigned long long>(stats.unmatched),
+                    static_cast<unsigned long long>(stats.beforeSubmission),
+                    static_cast<unsigned long long>(stats.future),
+                    static_cast<unsigned long long>(stats.stale),
+                    static_cast<unsigned long long>(stats.invalid),
+                    static_cast<unsigned long long>(stats.clockRejected),
+                    static_cast<unsigned long long>(stats.warmupSkipped),
+                    static_cast<unsigned long long>(stats.emptyQueries),
+                    static_cast<unsigned long long>(stats.queryErrors));
+    }
+    m_VulkanTiming.reset();
+#endif
+
+#ifdef HAS_WAYLAND
+    m_PresentationFeedback.reset();
+#endif
+
+    // The render context must have been cleaned up by now.
     SDL_assert(!m_HasPendingSwapchainFrame);
 
     if (m_Vulkan != nullptr) {
@@ -184,11 +330,20 @@ PlVkRenderer::~PlVkRenderer()
         // Hold DRM master in case the Vulkan implmentation wants to restore DRM state
         DrmMasterLocker locker;
 
+#ifdef Q_OS_LINUX
+        pl_renderer_destroy(&m_PreparationRenderer);
+        if (m_Vulkan) {
+            for (auto& texture : m_PreparationTextures) pl_tex_destroy(m_Vulkan->gpu, &texture);
+            for (auto& texture : m_PreparationFreeTextures) pl_tex_destroy(m_Vulkan->gpu, &texture);
+            for (auto& texture : m_DeferredTextures) pl_tex_destroy(m_Vulkan->gpu, &texture);
+        }
+#endif
         pl_renderer_destroy(&m_Renderer);
         pl_swapchain_destroy(&m_Swapchain);
 #ifdef Q_OS_DARWIN
         m_MetalTextureFactory.reset();
 #endif
+        m_OverlayCompletion.reset();
         av_buffer_unref(&m_HwDeviceCtx);
         pl_vulkan_destroy(&m_Vulkan);
 
@@ -413,10 +568,72 @@ bool PlVkRenderer::tryInitializeDevice(VkPhysicalDevice device, VkPhysicalDevice
         vkParams.features = &features;
     }
 #endif
+    std::vector<const char*> optionalExtensions;
+    for (int i = 0; i < vkParams.num_opt_extensions; ++i)
+        optionalExtensions.push_back(vkParams.opt_extensions[i]);
+#if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(60, 26, 100)
+    if (m_HwDeviceType == AV_HWDEVICE_TYPE_VULKAN)
+        av_free((void*)vkParams.opt_extensions);
+#endif
+#ifdef Q_OS_LINUX
+    const char* videoDriver = SDL_GetCurrentVideoDriver();
+    const bool gamescopeWsi = isGamescopeWsiPresentation(videoDriver);
+    const bool gamescopeTiming = decoderParams->enableVrr && gamescopeWsi &&
+        isExtensionSupportedByPhysicalDevice(device, VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
+    if (gamescopeTiming) optionalExtensions.push_back(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
+#ifdef VK_EXT_present_timing
+    const bool schedulingRequested = plVkRequestsScheduledPresentation(
+        decoderParams->enableVrr, decoderParams->ultraLowLatencyVrr, decoderParams->testOnly,
+        qgetenv("MOONLIGHT_VRR_VULKAN_SCHEDULED") == "1") &&
+        (isWaylandPresentation(videoDriver) || (gamescopeWsi && videoDriver &&
+                                               !strcmp(videoDriver, "x11"))) &&
+        !SDL_GetWindowData(m_Window, "moonlight.vulkan-scheduled-failed");
+    const bool schedulingSupported = schedulingRequested &&
+        isExtensionSupportedByPhysicalDevice(device, VK_EXT_PRESENT_TIMING_EXTENSION_NAME) &&
+        VulkanTiming::supportsScheduling(vkParams.get_proc_addr, vkParams.instance, device, m_VkSurface) &&
+        isPresentModeSupportedByPhysicalDevice(device, VK_PRESENT_MODE_FIFO_KHR);
+    VkPhysicalDevicePresentTimingFeaturesEXT timingFeatures{};
+    VkPhysicalDevicePresentId2FeaturesKHR presentIdFeatures{};
+    VkPhysicalDeviceFeatures2 features{};
+    const size_t normalExtensionCount = optionalExtensions.size();
+    if (schedulingSupported) {
+        for (const char* name : {VK_EXT_PRESENT_TIMING_EXTENSION_NAME,
+                                VK_KHR_PRESENT_ID_2_EXTENSION_NAME,
+                                VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME}) {
+            if (std::none_of(optionalExtensions.begin(), optionalExtensions.end(),
+                    [name](const char* enabled) { return !strcmp(name, enabled); }))
+                optionalExtensions.push_back(name);
+        }
+    }
+    if (schedulingSupported || gamescopeTiming)
+#else
+    if (gamescopeTiming)
+#endif
+        vkParams.get_proc_addr = VulkanTiming::bridge(vkParams.get_proc_addr);
+#endif
+    vkParams.opt_extensions = optionalExtensions.data();
+    vkParams.num_opt_extensions = int(optionalExtensions.size());
 #if defined(HAVE_PYROWAVE) && defined(Q_OS_LINUX)
     const bool pyroWave = (decoderParams->videoFormat & VIDEO_FORMAT_MASK_PYROWAVE) != 0;
     if (pyroWave) {
         vkParams.features = PyroWavePlaceboPool::requestedFeatures();
+    }
+#endif
+
+#if defined(Q_OS_LINUX) && defined(VK_EXT_present_timing)
+    const auto* normalFeatures = vkParams.features;
+    if (schedulingSupported) {
+        if (vkParams.features) features = *vkParams.features;
+        features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        timingFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_TIMING_FEATURES_EXT;
+        timingFeatures.presentTiming = VK_TRUE;
+        timingFeatures.presentAtAbsoluteTime = VK_TRUE;
+        timingFeatures.pNext = features.pNext;
+        presentIdFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR;
+        presentIdFeatures.presentId2 = VK_TRUE;
+        presentIdFeatures.pNext = &timingFeatures;
+        features.pNext = &presentIdFeatures;
+        vkParams.features = &features;
     }
 #endif
 
@@ -425,11 +642,16 @@ bool PlVkRenderer::tryInitializeDevice(VkPhysicalDevice device, VkPhysicalDevice
         DrmMasterLocker locker;
 
         m_Vulkan = pl_vulkan_create(m_Log, &vkParams);
-    }
-
-#if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(60, 26, 100)
-    av_free((void*)vkParams.opt_extensions);
+#if defined(Q_OS_LINUX) && defined(VK_EXT_present_timing)
+        if (!m_Vulkan && schedulingSupported) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                        "Vulkan VRR: retrying device creation without scheduled presentation");
+            vkParams.features = normalFeatures;
+            vkParams.num_opt_extensions = int(normalExtensionCount);
+            m_Vulkan = pl_vulkan_create(m_Log, &vkParams);
+        }
 #endif
+    }
 
     if (m_Vulkan == nullptr) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
@@ -447,6 +669,51 @@ bool PlVkRenderer::tryInitializeDevice(VkPhysicalDevice device, VkPhysicalDevice
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                         "Vulkan device '%s' lacks features to decode PyroWave into renderer surfaces",
                         deviceProps->deviceName);
+        }
+    }
+#endif
+
+#ifdef Q_OS_LINUX
+    const auto deviceExtensionEnabled = [this](const char* name) {
+        for (int i = 0; i < m_Vulkan->num_extensions; ++i)
+            if (!SDL_strcmp(m_Vulkan->extensions[i], name)) return true;
+        return false;
+    };
+#ifdef VK_EXT_present_timing
+    if (schedulingSupported && deviceExtensionEnabled(VK_EXT_PRESENT_TIMING_EXTENSION_NAME) &&
+            deviceExtensionEnabled(VK_KHR_PRESENT_ID_2_EXTENSION_NAME) &&
+            deviceExtensionEnabled(VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME)) {
+        bool timed = false;
+        bool id = false;
+        for (auto p = reinterpret_cast<const VkBaseInStructure*>(m_Vulkan->features);
+             p; p = p->pNext) {
+            if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2)
+                continue;
+            if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_TIMING_FEATURES_EXT) {
+                const auto& enabled = *reinterpret_cast<const VkPhysicalDevicePresentTimingFeaturesEXT*>(p);
+                timed = enabled.presentTiming && enabled.presentAtAbsoluteTime;
+            }
+            if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_2_FEATURES_KHR)
+                id = reinterpret_cast<const VkPhysicalDevicePresentId2FeaturesKHR*>(p)->presentId2;
+        }
+        auto timing = std::make_unique<VulkanTiming>();
+        if (timed && id && timing->initializeScheduled(m_Vulkan->device,
+                isWaylandPresentation(videoDriver), LiIsCaptureTimingEnabled() &&
+                    gamescopeWsi && videoDriver && !strcmp(videoDriver, "x11")))
+            m_VulkanTiming = std::move(timing);
+    }
+    if (schedulingRequested && !m_VulkanTiming) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Vulkan VRR: absolute present timing unavailable for this surface or device");
+    }
+#endif
+    if (!m_VulkanTiming && gamescopeTiming) {
+        auto timing = std::make_unique<VulkanTiming>();
+        if (deviceExtensionEnabled(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME) &&
+                timing->initialize(m_Vulkan->device)) {
+            m_VulkanTiming = std::move(timing);
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Vulkan VRR: Gamescope WSI presentation timing enabled for diagnostics");
         }
     }
 #endif
@@ -481,6 +748,27 @@ bool PlVkRenderer::isExtensionSupportedByPhysicalDevice(VkPhysicalDevice device,
         return false; \
     }
 
+#ifdef Q_OS_LINUX
+bool PlVkRenderer::supportsUltraLowLatencyOnWindow(SDL_Window* window, int refreshHz, bool hdr)
+{
+    const char* driver = SDL_GetCurrentVideoDriver();
+    if (!isGamescopeWsiPresentation(driver) && !isWaylandPresentation(driver)) return false;
+
+    DECODER_PARAMETERS params = {};
+    params.window = window;
+    SDL_GetWindowSize(window, &params.width, &params.height);
+    params.frameRate = refreshHz;
+    params.videoFormat = hdr ? VIDEO_FORMAT_H265_MAIN10 : VIDEO_FORMAT_H264;
+    params.testOnly = true;
+    params.enableVsync = true;
+    params.enableVrr = true;
+    params.ultraLowLatencyVrr = true;
+    params.vrrDisplayRefreshHz = refreshHz;
+    PlVkRenderer probe;
+    return probe.initialize(&params) && probe.supportsUltraLowLatencyVrr();
+}
+#endif
+
 bool PlVkRenderer::initialize(PDECODER_PARAMETERS params)
 {
     m_Window = params->window;
@@ -512,6 +800,17 @@ bool PlVkRenderer::initialize(PDECODER_PARAMETERS params)
     vkInstParams.get_proc_addr = (PFN_vkGetInstanceProcAddr)SDL_Vulkan_GetVkGetInstanceProcAddr();
     vkInstParams.extensions = instanceExtensions.data();
     vkInstParams.num_extensions = (int)instanceExtensions.size();
+#if defined(Q_OS_LINUX) && defined(VK_EXT_present_timing)
+    const char* timingInstanceExtension = VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME;
+    if (plVkRequestsScheduledPresentation(params->enableVrr, params->ultraLowLatencyVrr, params->testOnly,
+            qgetenv("MOONLIGHT_VRR_VULKAN_SCHEDULED") == "1") &&
+        std::none_of(instanceExtensions.begin(), instanceExtensions.end(), [](const char* name) {
+            return !strcmp(name, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
+        })) {
+        vkInstParams.opt_extensions = &timingInstanceExtension;
+        vkInstParams.num_opt_extensions = 1;
+    }
+#endif
     m_PlVkInstance = pl_vk_inst_create(m_Log, &vkInstParams);
     if (m_PlVkInstance == nullptr) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
@@ -552,54 +851,112 @@ bool PlVkRenderer::initialize(PDECODER_PARAMETERS params)
         return false;
     }
 
-    if (params->enableVsync) {
-        // FIFO mode improves frame pacing compared with Mailbox, especially for
-        // platforms like X11 that lack a VSyncSource implementation for Pacer.
-        m_VkPresentMode = VK_PRESENT_MODE_FIFO_KHR;
+    // Retain the platform's adaptive mode for the lifetime of the swapchain.
+    selectPresentationMode(params);
+    m_VrrAdaptivePresentMode = m_VkPresentMode;
+
+    if (const Session* session = Session::get()) {
+        const int negotiatedRange = session->streamColorRange();
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Vulkan mapped-frame color range: negotiated %s, AMF full-range override %s",
+                    negotiatedRange == COLOR_RANGE_FULL ? "full" : "limited",
+                    vulkanShouldForceMappedFullRange(negotiatedRange) ? "enabled" : "disabled");
     }
-    else {
-        // We want immediate mode for V-Sync disabled if possible
-        if (isPresentModeSupportedByPhysicalDevice(m_Vulkan->phys_device, VK_PRESENT_MODE_IMMEDIATE_KHR)) {
-            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                        "Using Immediate present mode with V-Sync disabled");
-            m_VkPresentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+
+    // Keep one spare image available while the compositor owns the displayed
+    // and queued images. At rates close to the panel ceiling, a double-buffered
+    // swapchain can otherwise block preparation until after the presentation
+    // target has passed.
+    bool swapchainCreated = createSwapchain(2);
+#if defined(Q_OS_LINUX) && defined(VK_EXT_present_timing)
+    if (supportsScheduledPresentation()) {
+        int width, height;
+        SDL_Vulkan_GetDrawableSize(m_Window, &width, &height);
+        if (swapchainCreated && pl_swapchain_resize(m_Swapchain, &width, &height) &&
+                m_VulkanTiming->swapchainTimed()) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Vulkan VRR: scheduled FIFO (%s)",
+                        isWaylandPresentation(SDL_GetCurrentVideoDriver()) ?
+                            "one commit waiting for compositor paint" : "one pending present");
         }
         else {
-            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                        "Immediate present mode is not supported by the Vulkan driver. Latency may be higher than normal with V-Sync disabled.");
-
-            // FIFO Relaxed can tear if the frame is running late
-            if (isPresentModeSupportedByPhysicalDevice(m_Vulkan->phys_device, VK_PRESENT_MODE_FIFO_RELAXED_KHR)) {
-                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                            "Using FIFO Relaxed present mode with V-Sync disabled");
-                m_VkPresentMode = VK_PRESENT_MODE_FIFO_RELAXED_KHR;
-            }
-            // Mailbox at least provides non-blocking behavior
-            else if (isPresentModeSupportedByPhysicalDevice(m_Vulkan->phys_device, VK_PRESENT_MODE_MAILBOX_KHR)) {
-                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                            "Using Mailbox present mode with V-Sync disabled");
-                m_VkPresentMode = VK_PRESENT_MODE_MAILBOX_KHR;
-            }
-            // FIFO is always supported
-            else {
-                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                            "Using FIFO present mode with V-Sync disabled");
-                m_VkPresentMode = VK_PRESENT_MODE_FIFO_KHR;
-            }
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Vulkan VRR: timed swapchain unavailable, using worker pacing");
+            pl_swapchain_destroy(&m_Swapchain);
+            m_VulkanTiming.reset();
+            selectPresentationMode(params);
+            m_VrrAdaptivePresentMode = m_VkPresentMode;
+            swapchainCreated = createSwapchain(2);
         }
     }
-
-    // Start with a swapchain that is double-buffered for lowest display latency
-    if (!createSwapchain(1)) {
+#endif
+    if (!swapchainCreated) {
         return false;
     }
 
+    if (m_VrrRequested) {
+        if (m_VrrFallbackReason == VrrFallbackReason::NoFallback) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Vulkan VRR backend selected %s swapchain presentation (depth %d)",
+                        vulkanPresentModeName(m_VkPresentMode), m_SwapchainDepth);
+        }
+        else {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Vulkan VRR backend unavailable: %s; using immutable %s fallback",
+                        vrrFallbackReasonName(m_VrrFallbackReason),
+                        vulkanPresentModeName(m_VkPresentMode));
+        }
+    }
+
+#if defined(HAS_WAYLAND) && defined(Q_OS_LINUX)
+    const QString gamescopeDisplay = qEnvironmentVariable("GAMESCOPE_WAYLAND_DISPLAY");
+    if (params->gamescopeRepaint && !params->testOnly && !gamescopeDisplay.isEmpty()) {
+        m_GamescopeRepaint = std::make_unique<GamescopeRepaint>(gamescopeDisplay);
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Gamescope per-frame repaint test requested");
+    }
+    else if (params->gamescopeRepaint && !params->testOnly) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Gamescope repaint test inactive outside Gamescope");
+    }
+#endif
     m_Renderer = pl_renderer_create(m_Log, m_Vulkan->gpu);
+#ifdef HAS_WAYLAND
+    if (m_VrrRequested && m_VrrFallbackReason == VrrFallbackReason::NoFallback) {
+        auto feedback = std::make_unique<Vrr13::WaylandFeedback>();
+#ifdef Q_OS_LINUX
+        if (m_VulkanTiming && !supportsScheduledPresentation()) feedback.reset();
+#endif
+        if (feedback && feedback->initialize(m_Window)) {
+            m_PresentationFeedback = std::move(feedback);
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Vulkan VRR: Wayland presentation feedback enabled for adaptive buffering");
+        }
+        else if (feedback) SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                         "Vulkan VRR: presentation feedback unavailable; native-hitch buffer adaptation inactive");
+    }
+#endif
     if (m_Renderer == nullptr) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "pl_renderer_create() failed");
         return false;
     }
+
+#if defined(Q_OS_LINUX) && defined(VK_EXT_present_timing)
+    const char* driver = SDL_GetCurrentVideoDriver();
+    bool desktopWaylandFeedback = false;
+#ifdef HAS_WAYLAND
+    desktopWaylandFeedback = isWaylandPresentation(driver) && m_PresentationFeedback != nullptr;
+#endif
+    // Qualify the initialized swapchain. Mailbox also supplies Wayland
+    // feedback, so feedback alone does not establish scheduled presentation.
+    const bool gamescopeWsi = isGamescopeWsiPresentation(driver);
+    m_UltraLowLatencyVrr = params->ultraLowLatencyVrr && plVkQualifiesUltraLowLatency(
+        supportsScheduledPresentation() && m_VulkanTiming->swapchainTimed(),
+        gamescopeWsi, desktopWaylandFeedback);
+#ifdef HAVE_PYROWAVE
+    m_PrepareDuringGamescopePresent = gamescopeWsi && m_UltraLowLatencyVrr && m_PyroWavePool &&
+        params->smoothVrrFrameTiming && params->frameRate > 0 &&
+        params->frameRate < params->vrrDisplayRefreshHz;
+#endif
+#endif
 
 #ifdef PLVK_USE_EARLY_RENDER_TO_WAIT
     SDL_Surface *emptySurface = SDL_CreateRGBSurfaceWithFormat(0, 1, 1, 0, SDL_PIXELFORMAT_ARGB8888);
@@ -692,8 +1049,184 @@ bool PlVkRenderer::initialize(PDECODER_PARAMETERS params)
 }
 
 
+void PlVkRenderer::selectLegacyPresentMode(PDECODER_PARAMETERS params)
+{
+    if (params->enableVsync) {
+        // FIFO mode improves frame pacing compared with Mailbox, especially for
+        // platforms like X11 that lack a VSyncSource implementation for Pacer.
+        m_VkPresentMode = VK_PRESENT_MODE_FIFO_KHR;
+        return;
+    }
+
+    // We want immediate mode for V-Sync disabled if possible.
+    if (isPresentModeSupportedByPhysicalDevice(m_Vulkan->phys_device,
+                                               VK_PRESENT_MODE_IMMEDIATE_KHR)) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Using Immediate present mode with V-Sync disabled");
+        m_VkPresentMode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+    }
+    else {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Immediate present mode is not supported by the Vulkan driver. Latency may be higher than normal with V-Sync disabled.");
+
+        // FIFO Relaxed can tear if the frame is running late.
+        if (isPresentModeSupportedByPhysicalDevice(m_Vulkan->phys_device,
+                                                   VK_PRESENT_MODE_FIFO_RELAXED_KHR)) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Using FIFO Relaxed present mode with V-Sync disabled");
+            m_VkPresentMode = VK_PRESENT_MODE_FIFO_RELAXED_KHR;
+        }
+        // Mailbox at least provides non-blocking behavior.
+        else if (isPresentModeSupportedByPhysicalDevice(m_Vulkan->phys_device,
+                                                        VK_PRESENT_MODE_MAILBOX_KHR)) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Using Mailbox present mode with V-Sync disabled");
+            m_VkPresentMode = VK_PRESENT_MODE_MAILBOX_KHR;
+        }
+        // FIFO is always supported.
+        else {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Using FIFO present mode with V-Sync disabled");
+            m_VkPresentMode = VK_PRESENT_MODE_FIFO_KHR;
+        }
+    }
+}
+
+void PlVkRenderer::selectPresentationMode(PDECODER_PARAMETERS params)
+{
+    m_VrrRequested = params->enableVrr;
+    m_UltraLowLatencyVrr = false;
+    m_VrrSuspended = false;
+    m_VrrWindowChangePending.store(false);
+    m_VrrFramePrepared = false;
+    m_VrrPreparingFrame = false;
+    m_VrrRenderSucceeded = false;
+    m_VrrRenderTimingActive = false;
+#ifdef Q_OS_LINUX
+    m_WaylandFullRefreshPresent = false;
+    m_GamescopeRefreshPeriodUs = 0;
+    m_PrepareDuringGamescopePresent = false;
+    m_LastGamescopeRetirementUs = 0;
+#endif
+
+    if (!m_VrrRequested) {
+#ifdef Q_OS_WIN32
+        // Keep this explicit for direct backend queries on Windows while
+        // leaving the normal, non-VRR Vulkan selection untouched.
+        m_VrrFallbackReason = VrrFallbackReason::WindowsVulkan;
+#else
+        m_VrrFallbackReason = VrrFallbackReason::UnsupportedRenderer;
+#endif
+        selectLegacyPresentMode(params);
+        return;
+    }
+
+#ifdef Q_OS_WIN32
+    // Windows Vulkan has no validated VRR backend in this design. Force the
+    // fixed FIFO fallback even if a caller bypassed the normal session check.
+    m_VkPresentMode = VK_PRESENT_MODE_FIFO_KHR;
+    m_VrrFallbackReason = VrrFallbackReason::WindowsVulkan;
+    return;
+#else
+    if (!params->enableVsync) {
+        m_VrrFallbackReason = VrrFallbackReason::IneffectiveVsync;
+        selectLegacyPresentMode(params);
+        return;
+    }
+
+    // The session owns this strict qualification snapshot. Do not query the
+    // display again here: the adapter must make the same decision as session
+    // setup for its entire lifetime.
+    if (params->vrrDisplayRefreshHz <= 0) {
+        m_VkPresentMode = VK_PRESENT_MODE_FIFO_KHR;
+        m_VrrFallbackReason = VrrFallbackReason::InvalidRefresh;
+        return;
+    }
+
+    if (m_Vulkan == nullptr || m_Vulkan->phys_device == VK_NULL_HANDLE) {
+        m_VkPresentMode = VK_PRESENT_MODE_FIFO_KHR;
+        m_VrrFallbackReason = VrrFallbackReason::InitializationFailed;
+        return;
+    }
+
+    if (!isRenderThreadSupported()) {
+        m_VkPresentMode = VK_PRESENT_MODE_FIFO_KHR;
+        m_VrrFallbackReason = VrrFallbackReason::MainThreadRenderer;
+        return;
+    }
+
+    const char* videoDriver = SDL_GetCurrentVideoDriver();
+    const bool gamescopeWsi = isGamescopeWsiPresentation(videoDriver);
+    PlVkVrrSurface surface = PlVkVrrSurface::Unsupported;
+    if (isGamescopePresentation(videoDriver)) {
+        surface = PlVkVrrSurface::Gamescope;
+    }
+    else if (isWaylandPresentation(videoDriver)) {
+        surface = PlVkVrrSurface::Wayland;
+    }
+    else if (isImmediatePresentation(videoDriver)) {
+        surface = PlVkVrrSurface::Immediate;
+    }
+#ifdef Q_OS_LINUX
+    if (supportsScheduledPresentation()) {
+        m_VkPresentMode = VK_PRESENT_MODE_FIFO_KHR;
+        m_VrrFallbackReason = VrrFallbackReason::NoFallback;
+        m_DeferredAcquireEnabled = true;
+        const bool fullRefresh = params->frameRate >= params->vrrDisplayRefreshHz;
+        m_WaylandFullRefreshPresent = surface == PlVkVrrSurface::Wayland && fullRefresh;
+        if (gamescopeWsi && (fullRefresh || params->ultraLowLatencyVrr))
+            m_GamescopeRefreshPeriodUs = 1000000 / params->vrrDisplayRefreshHz;
+        return;
+    }
+#endif
+    const auto supportsMode = [this](VkPresentModeKHR candidate) {
+        return isPresentModeSupportedByPhysicalDevice(m_Vulkan->phys_device, candidate);
+    };
+    const auto mode = selectPlVkVrrPresentMode(surface, gamescopeWsi, params->gamescopeMailbox,
+        supportsMode);
+    if (mode) {
+        m_VkPresentMode = *mode;
+        m_VrrFallbackReason = VrrFallbackReason::NoFallback;
+#ifdef Q_OS_LINUX
+        // Render offscreen and acquire only at the target: a swapchain image
+        // held across the target wait lets the next decode delay its flip.
+        m_DeferredAcquireEnabled = *mode == VK_PRESENT_MODE_MAILBOX_KHR;
+#endif
+        if (surface == PlVkVrrSurface::Gamescope) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Gamescope VRR selected %s application presentation (WSI requested: %s; Mailbox experiment: %s); "
+                        "display timing remains compositor-controlled",
+                        vulkanPresentModeName(*mode), gamescopeWsi ? "yes" : "no",
+                        params->gamescopeMailbox ? "on" : "off");
+        }
+        return;
+    }
+
+    // A FIFO fallback is deliberately not passed to the VRR worker: it would
+    // move presentation timing downstream of the worker's target wait.
+    m_VkPresentMode = VK_PRESENT_MODE_FIFO_KHR;
+    m_VrrFallbackReason = VrrFallbackReason::AdaptivePresentationUnavailable;
+#endif
+}
+
+
 bool PlVkRenderer::createSwapchain(int depth)
 {
+#ifdef Q_OS_LINUX
+    if (m_VulkanTiming) m_VulkanTiming->reset();
+#endif
+#ifdef HAS_WAYLAND
+    if (m_PresentationFeedback) m_PresentationFeedback->clear();
+#endif
+    // libplacebo requires every successful start_frame() to be balanced by a
+    // submit before replacing its swapchain. Normally this is already false;
+    // retaining the guard makes resize and device-reset paths safe too.
+    if (m_HasPendingSwapchainFrame) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Discarding pending Vulkan swapchain frame before recreation");
+        cancelVrrFrame();
+    }
+
     pl_swapchain_destroy(&m_Swapchain);
 
     pl_vulkan_swapchain_params vkSwapchainParams = {};
@@ -708,16 +1241,73 @@ bool PlVkRenderer::createSwapchain(int depth)
         // Don't let Qt take DRM master from us during pl_vulkan_create_swapchain()
         DrmMasterLocker locker;
 
+        const pl_color_space* colorspace = &m_LastColorspace;
+#ifdef Q_OS_DARWIN
+        if (pl_color_space_equal(colorspace, &pl_color_space_bt709)) {
+            colorspace = &pl_color_space_srgb;
+        }
+#endif
         m_Swapchain = pl_vulkan_create_swapchain(m_Vulkan, &vkSwapchainParams);
         if (m_Swapchain == nullptr) {
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                          "pl_vulkan_create_swapchain() failed");
             return false;
         }
+        // Restore before resize/start_frame chooses the new surface format.
+        // The next frame may have unchanged HDR metadata and skip re-hinting.
+        pl_swapchain_colorspace_hint(m_Swapchain, colorspace);
     }
 
     m_SwapchainDepth = depth;
     return true;
+}
+
+bool PlVkRenderer::canLatchAdaptivePresent() const
+{
+#ifdef Q_OS_LINUX
+    return m_VrrRequested && m_VrrFallbackReason == VrrFallbackReason::NoFallback &&
+        (supportsScheduledPresentation() ||
+         plVkPersistentPresentModeProvidesLatchProtection(m_VrrAdaptivePresentMode));
+#else
+    return false;
+#endif
+}
+
+bool PlVkRenderer::supportsScheduledPresentation() const
+{
+#if defined(Q_OS_LINUX) && defined(VK_EXT_present_timing)
+    return m_VrrRequested && m_VulkanTiming && m_VulkanTiming->scheduled();
+#else
+    return false;
+#endif
+}
+
+VrrCompositorCadence PlVkRenderer::compositorCadence() const
+{
+#ifdef Q_OS_LINUX
+    if (m_GamescopeRefreshPeriodUs) return VrrCompositorCadence::GamescopeFifo;
+#ifdef HAS_WAYLAND
+    if (m_WaylandFullRefreshPresent && m_PresentationFeedback)
+        return VrrCompositorCadence::WaylandFrameCallback;
+#endif
+#endif
+    return VrrCompositorCadence::Disabled;
+}
+
+bool PlVkRenderer::canPrepareBeforeFrameAdmission() const
+{
+#ifdef Q_OS_LINUX
+    return m_PrepareDuringGamescopePresent && m_DeferredTemplateValid &&
+        !m_VrrWindowChangePending.load();
+#else
+    return false;
+#endif
+}
+
+bool PlVkRenderer::waitForFrameAdmission()
+{
+    return m_VrrFallbackReason != VrrFallbackReason::NoFallback ||
+        m_VrrWindowChangePending.load() || waitForScheduledPresentSlot();
 }
 
 bool PlVkRenderer::prepareDecoderContext(AVCodecContext *context, AVDictionary **)
@@ -738,7 +1328,7 @@ bool PlVkRenderer::prepareDecoderContext(AVCodecContext *context, AVDictionary *
     return true;
 }
 
-bool PlVkRenderer::mapAvFrameToPlacebo(const AVFrame *frame, pl_frame* mappedFrame)
+bool PlVkRenderer::mapAvFrameToPlacebo(const AVFrame *frame, pl_frame* mappedFrame, pl_tex* textures)
 {
 #ifdef Q_OS_DARWIN
     if (frame->format == AV_PIX_FMT_VIDEOTOOLBOX) {
@@ -757,7 +1347,7 @@ bool PlVkRenderer::mapAvFrameToPlacebo(const AVFrame *frame, pl_frame* mappedFra
     {
         pl_avframe_params mapParams = {};
         mapParams.frame = frame;
-        mapParams.tex = m_Textures;
+        mapParams.tex = textures ? textures : m_Textures;
         if (!pl_map_avframe_ex(m_Vulkan->gpu, mappedFrame, &mapParams)) {
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                          "pl_map_avframe_ex() failed");
@@ -775,11 +1365,16 @@ bool PlVkRenderer::mapAvFrameToPlacebo(const AVFrame *frame, pl_frame* mappedFra
         mappedFrame->color.hdr.min_luma = PL_COLOR_HDR_BLACK;
     }
 
-    // HACK: AMF AV1 encoding on the host PC does not set full color range properly in the
-    // bitstream data, so libplacebo incorrectly renders the content as limited range.
-    //
-    // As a workaround, set full range manually in the mapped frame ourselves.
-    mappedFrame->repr.levels = PL_COLOR_LEVELS_FULL;
+    // HACK: AMF AV1 encoding on the host PC does not set full color range properly
+    // in the bitstream data, so libplacebo incorrectly renders that content as
+    // limited range. Force full range only when the host was asked for full-range
+    // video. An EGL probe can still request limited range; blindly overriding
+    // here would wash out that stream if playback later selects Vulkan.
+    if (const Session* session = Session::get()) {
+        if (vulkanShouldForceMappedFullRange(session->streamColorRange())) {
+            mappedFrame->repr.levels = PL_COLOR_LEVELS_FULL;
+        }
+    }
 
     return true;
 }
@@ -959,10 +1554,208 @@ void PlVkRenderer::endRenderTiming()
 #endif
 }
 
+void PlVkRenderer::queueRenderDeviceReset()
+{
+    SDL_Event event = {};
+    event.type = SDL_RENDER_DEVICE_RESET;
+    SDL_PushEvent(&event);
+}
+
+void PlVkRenderer::recoverFromScheduledPresentationFailure(const char* reason)
+{
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Vulkan VRR: %s; restoring worker pacing", reason);
+    // The renderer will be constructed again for this window, so remember
+    // the failure until the stream window is destroyed.
+    SDL_SetWindowData(m_Window, "moonlight.vulkan-scheduled-failed", m_Window);
+    m_VrrFallbackReason = VrrFallbackReason::AdaptivePresentationUnavailable;
+    queueRenderDeviceReset();
+}
+
+void PlVkRenderer::finishVrrRenderTiming()
+{
+    if (!m_VrrRenderTimingActive) {
+        return;
+    }
+
+#ifndef PLVK_USE_EARLY_RENDER_TO_WAIT
+    endRenderTiming();
+#endif
+    m_VrrRenderTimingActive = false;
+}
+
 bool PlVkRenderer::submitSwapchainFrame()
 {
     std::lock_guard<std::mutex> lock(m_CommandLock);
     return pl_swapchain_submit_frame(m_Swapchain);
+}
+
+bool PlVkRenderer::submitPendingSwapchainFrame()
+{
+    if (!m_HasPendingSwapchainFrame) {
+        finishVrrRenderTiming();
+        return true;
+    }
+
+    // A frame is consumed even if submit reports failure. Never retry it:
+    // libplacebo's start_frame()/submit_frame() pairing is exactly once.
+    m_HasPendingSwapchainFrame = false;
+    const bool submitted = m_Swapchain != nullptr && submitSwapchainFrame();
+    SDL_zero(m_SwapchainFrame);
+    finishVrrRenderTiming();
+    return submitted;
+}
+
+bool PlVkRenderer::acquireVrrSwapchainFrame()
+{
+    if (m_Vulkan == nullptr || m_Vulkan->gpu == nullptr ||
+        m_Swapchain == nullptr || m_Window == nullptr) {
+        return false;
+    }
+
+    if (pl_gpu_is_failed(m_Vulkan->gpu)) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "GPU is in failed state during Vulkan VRR preparation. Recreating renderer.");
+        queueRenderDeviceReset();
+        return false;
+    }
+
+    // This should only happen after cancellation interrupted the worker. Do
+    // not resize or start another image until the old one was submitted.
+    if (m_HasPendingSwapchainFrame) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Vulkan VRR replacing an unpresented swapchain frame");
+        cancelVrrFrame();
+    }
+
+    if (!waitForScheduledPresentSlot()) return false;
+    const bool acquired = acquirePendingSwapchainFrame(
+        "pl_render_image() failed during Vulkan VRR render wait");
+#if defined(Q_OS_LINUX) && defined(VK_EXT_present_timing)
+    if (!acquired && supportsScheduledPresentation() && !m_VulkanTiming->swapchainTimed() &&
+            !m_VrrWindowChangePending.load() && !m_VrrSuspended)
+        recoverFromScheduledPresentationFailure("timed swapchain stopped accepting frames");
+#endif
+    return acquired;
+}
+
+void PlVkRenderer::collectCaptureEstimate(VrrPresentFeedback& feedback)
+{
+#if defined(Q_OS_LINUX) && defined(VK_EXT_present_timing)
+    if (m_VulkanTiming && m_VulkanTiming->scheduled()) {
+        m_VulkanTiming->collectScheduledEstimate(feedback);
+        if (feedback.latchTimeKind == Vrr13::PresentationTimeKind::DisplayEstimate &&
+                !m_LoggedPresentationFeedback) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Vulkan VRR: received Gamescope scheduled scanout prediction (clock uncertainty %llu us)",
+                        static_cast<unsigned long long>(feedback.presentationUncertaintyUs));
+            m_LoggedPresentationFeedback = true;
+        }
+    }
+#else
+    (void) feedback;
+#endif
+}
+
+bool PlVkRenderer::waitForScheduledPresentSlot()
+{
+#if defined(Q_OS_LINUX) && defined(VK_EXT_present_timing)
+    if (!supportsScheduledPresentation()) return true;
+
+    const uint64_t giveUpUs = LiGetMicroseconds() + 8000;
+    for (;;) {
+        uint64_t paintedId = 0;
+#ifdef HAS_WAYLAND
+        Vrr13::Ns observed = 0;
+        if (m_PresentationFeedback && m_PresentationFeedback->pollPainted(paintedId, observed) && m_GpuTrace) {
+            const auto timeUs = uint64_t(observed / 1000);
+            m_GpuTrace->record({"wayland_frame_done", -1, 0, timeUs, timeUs, paintedId});
+        }
+#endif
+        const uint64_t pendingSinceUs = m_VulkanTiming->pendingSinceUs();
+        if (m_VulkanTiming->slotAvailable(paintedId)) {
+            if (m_GamescopeRefreshPeriodUs && pendingSinceUs)
+                m_LastGamescopeRetirementUs = LiGetMicroseconds();
+            return true;
+        }
+        const uint64_t nowUs = LiGetMicroseconds();
+        if (pendingSinceUs && nowUs >= pendingSinceUs && nowUs - pendingSinceUs > 250000) {
+            recoverFromScheduledPresentationFailure("timed present did not retire");
+            return false;
+        }
+        if (nowUs >= giveUpUs || m_VrrWindowChangePending.load()) return false;
+        if (m_GamescopeRefreshPeriodUs) {
+            const uint64_t sleepUs = gamescopeRetirementPollUs(nowUs,
+                m_LastGamescopeRetirementUs, m_GamescopeRefreshPeriodUs);
+            std::this_thread::sleep_for(std::chrono::microseconds(std::min(sleepUs, giveUpUs - nowUs)));
+        }
+        else {
+            SDL_Delay(1);
+        }
+    }
+#else
+    return true;
+#endif
+}
+
+bool PlVkRenderer::acquirePendingSwapchainFrame(
+    const char* earlyRenderFailureMessage)
+{
+#ifndef PLVK_USE_EARLY_RENDER_TO_WAIT
+    (void) earlyRenderFailureMessage;
+#endif
+
+#ifndef Q_OS_WIN32
+    // With libplacebo's Vulkan backend, swap_buffers() waits for queued
+    // presents. Both the legacy and VRR paths need that before acquiring an
+    // image so their final submit can remain non-blocking.
+    pl_swapchain_swap_buffers(m_Swapchain);
+#endif
+
+    int vkDrawableW;
+    int vkDrawableH;
+    SDL_Vulkan_GetDrawableSize(m_Window, &vkDrawableW, &vkDrawableH);
+    if (!pl_swapchain_resize(m_Swapchain, &vkDrawableW, &vkDrawableH)) {
+        // Swapchain (re)creation can fail while the window is occluded.
+        return false;
+    }
+
+    if (!pl_swapchain_start_frame(m_Swapchain, &m_SwapchainFrame)) {
+        return false;
+    }
+
+    m_HasPendingSwapchainFrame = true;
+#ifdef Q_OS_LINUX
+    updatePreparationTarget();
+    if (m_DeferredAcquireEnabled) {
+        const auto fbo = m_SwapchainFrame.fbo;
+        m_DeferredTemplateValid = fbo && fbo->params.format && fbo->params.blit_dst &&
+            (fbo->params.format->caps & PL_FMT_CAP_BLITTABLE) &&
+            (fbo->params.format->caps & PL_FMT_CAP_RENDERABLE);
+        if (m_DeferredTemplateValid) {
+            m_DeferredTemplate = m_SwapchainFrame;
+            m_DeferredTemplate.fbo = nullptr;
+            m_DeferredTextureParams = plVkOffscreenRenderTargetParams(fbo);
+        }
+    }
+#endif
+
+#ifdef PLVK_USE_EARLY_RENDER_TO_WAIT
+    // Preserve the MoltenVK drawable-acquisition workaround for the rare
+    // non-Windows platform where this path is enabled. It does not present.
+    pl_frame targetFrame;
+    pl_frame_from_swapchain(&targetFrame, &m_SwapchainFrame);
+    targetFrame.num_overlays = 1;
+    targetFrame.overlays = &m_EmptyOverlay;
+
+    beginRenderTiming();
+    if (!pl_render_image(m_Renderer, nullptr, &targetFrame, &pl_render_fast_params)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "%s",
+                    earlyRenderFailureMessage);
+    }
+    endRenderTiming();
+#endif
+
+    return true;
 }
 
 void PlVkRenderer::waitToRender()
@@ -971,9 +1764,7 @@ void PlVkRenderer::waitToRender()
     if (pl_gpu_is_failed(m_Vulkan->gpu)) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "GPU is in failed state. Recreating renderer.");
-        SDL_Event event;
-        event.type = SDL_RENDER_DEVICE_RESET;
-        SDL_PushEvent(&event);
+        queueRenderDeviceReset();
         return;
     }
 
@@ -981,149 +1772,1177 @@ void PlVkRenderer::waitToRender()
     // or resize it, and a device reset has already been requested, so skip this
     // frame and let the main thread recreate the renderer.
     if (m_Swapchain == nullptr) {
-        SDL_Event event;
-        event.type = SDL_RENDER_DEVICE_RESET;
-        SDL_PushEvent(&event);
+        queueRenderDeviceReset();
         return;
     }
 
-#ifndef Q_OS_WIN32
-    // With libplacebo's Vulkan backend, all swap_buffers does is wait for queued
-    // presents to finish. This happens to be exactly what we want to do here, since
-    // it lets us wait to select a queued frame for rendering until we know that we
-    // can present without blocking in renderFrame().
-    //
-    // NB: This seems to cause performance problems with the Windows display stack
-    // (particularly on Nvidia) so we will only do this for non-Windows platforms.
-    pl_swapchain_swap_buffers(m_Swapchain);
-#endif
-
-    // Handle the swapchain being resized
-    int vkDrawableW, vkDrawableH;
-    SDL_Vulkan_GetDrawableSize(m_Window, &vkDrawableW, &vkDrawableH);
-    if (!pl_swapchain_resize(m_Swapchain, &vkDrawableW, &vkDrawableH)) {
-        // Swapchain (re)creation can fail if the window is occluded
-        return;
-    }
-
-    // Get the next swapchain buffer for rendering. If this fails, renderFrame()
-    // will try again.
-    //
-    // NB: After calling this successfully, we *MUST* call pl_swapchain_submit_frame(),
-    // hence the implementation of cleanupRenderContext() which does just this in case
-    // renderFrame() wasn't called after waitToRender().
-    if (pl_swapchain_start_frame(m_Swapchain, &m_SwapchainFrame)) {
-        m_HasPendingSwapchainFrame = true;
-
-#ifdef PLVK_USE_EARLY_RENDER_TO_WAIT
-        // This is a workaround for MoltenVK which lazily fetches a drawable when the
-        // swapchain frame is first modified (rather than in pl_swapchain_start_frame()).
-        // By rendering an empty overlay on the swapchain here, we will trigger this wait
-        // in the desired context (before we've latched the next frame to present), rather
-        // than in the renderFrame() path where delays directly increase video latency.
-        pl_frame targetFrame;
-        pl_frame_from_swapchain(&targetFrame, &m_SwapchainFrame);
-        targetFrame.num_overlays = 1;
-        targetFrame.overlays = &m_EmptyOverlay;
-
-        beginRenderTiming();
-        if (!pl_render_image(m_Renderer, nullptr, &targetFrame, &pl_render_fast_params)) {
-            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                        "pl_render_image() failed during render wait");
-        }
-        endRenderTiming();
-#endif
-    }
+    acquirePendingSwapchainFrame("pl_render_image() failed during render wait");
 }
 
 void PlVkRenderer::cleanupRenderContext()
 {
-    // We have to submit a pending swapchain frame before shutting down
-    // in order to release a mutex that pl_swapchain_start_frame() acquires.
-    if (m_HasPendingSwapchainFrame) {
-        pl_swapchain_submit_frame(m_Swapchain);
-        m_HasPendingSwapchainFrame = false;
+    // We have to submit a pending swapchain frame before shutting down in
+    // order to release a mutex that pl_swapchain_start_frame() acquires.
+    cancelVrrFrame();
+#ifdef Q_OS_LINUX
+    // The render context is about to stop servicing retirement polls. Finish
+    // outstanding commands before dropping the AVFrame references they own.
+    releaseAllVrrSourceFrames();
+#endif
+}
+
+IVrrFramePresenter* PlVkRenderer::getVrrFramePresenter()
+{
+    // Return the presenter on every platform so a direct capability query gets
+    // the concrete Windows Vulkan rejection rather than an opaque null.
+    return this;
+}
+
+VrrFallbackReason PlVkRenderer::checkSupport() const
+{
+    const char* videoDriver = SDL_GetCurrentVideoDriver();
+    const bool adaptiveMode = supportsScheduledPresentation() ||
+                              m_VrrAdaptivePresentMode == VK_PRESENT_MODE_MAILBOX_KHR ||
+                              m_VrrAdaptivePresentMode == VK_PRESENT_MODE_IMMEDIATE_KHR ||
+                              (m_VrrAdaptivePresentMode == VK_PRESENT_MODE_FIFO_KHR &&
+                               isGamescopeWsiPresentation(videoDriver));
+    if (m_VrrFallbackReason != VrrFallbackReason::NoFallback) {
+        return m_VrrFallbackReason;
+    }
+
+    return m_VrrRequested && m_Vulkan != nullptr && m_Swapchain != nullptr &&
+        m_Renderer != nullptr && adaptiveMode ? VrrFallbackReason::NoFallback :
+        VrrFallbackReason::InitializationFailed;
+}
+
+void PlVkRenderer::gpuRenderInfo(void* opaque, const pl_render_info* info)
+{
+    auto self = static_cast<PlVkRenderer*>(opaque);
+    if (!self->m_GpuTrace || !info || !info->pass) return;
+    // libplacebo owns asynchronous timer queries. These are historical samples
+    // for this shader signature, NOT execution times of the identifying frame.
+    const auto pass = info->pass;
+    const auto now = LiGetMicroseconds();
+    GpuTrace::Row row{"shader_history", self->m_GpuTracePts,
+        self->m_GpuTraceOutputUs, now, now, pass->signature,
+        info->stage, info->index, pass->num_samples,
+        static_cast<int64_t>(pass->last), static_cast<int64_t>(pass->average)};
+    if (pass->shader && pass->shader->description) {
+        SDL_strlcpy(row.detail, pass->shader->description, sizeof(row.detail));
+    }
+    self->m_GpuTrace->record(row);
+}
+
+uint64_t PlVkRenderer::waitForDecode(AVFrame* frame)
+{
+#if defined(HAVE_PYROWAVE) && defined(Q_OS_LINUX)
+    if (frame != nullptr && m_PyroWavePool && m_PyroWavePool->ownsFrame(frame)) {
+        // These AVFrames use planar software format descriptors, but their
+        // pixels are still being decoded on Vulkan. Establish completion
+        // before the worker maps source time and learns decode/flip overlap.
+        const uint64_t startUs = LiGetMicroseconds();
+        const VkResult status = m_PyroWavePool->waitForFrame(
+            frame, kVulkanGpuReadyTimeoutUs * 1000);
+        const uint64_t endUs = LiGetMicroseconds();
+        if (m_GpuTrace) m_GpuTrace->record({"pyrowave_decode_sync", frame->pts,
+            uint64_t(frame->pkt_dts), startUs, endUs, 0, status});
+        if (status != VK_SUCCESS) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "PyroWave GPU decode completion wait failed: %d", int(status));
+            m_VrrFallbackReason = VrrFallbackReason::AdaptivePresentationUnavailable;
+            queueRenderDeviceReset();
+            // Failed waits are not completion observations. checkSupport()
+            // rejects this frame before it can be prepared or presented.
+            return 0;
+        }
+        return endUs >= startUs ? endUs - startUs : 0;
+    }
+#endif
+#ifdef HAVE_LIBVA
+    if (frame == nullptr || frame->format != AV_PIX_FMT_VAAPI ||
+            frame->hw_frames_ctx == nullptr) {
+        return 0;
+    }
+    auto hwFrameCtx = (AVHWFramesContext*)frame->hw_frames_ctx->data;
+    if (hwFrameCtx->device_ctx == nullptr ||
+            hwFrameCtx->device_ctx->type != AV_HWDEVICE_TYPE_VAAPI) {
+        return 0;
+    }
+    auto vaDeviceContext = (AVVAAPIDeviceContext*)hwFrameCtx->device_ctx->hwctx;
+    const auto surface = static_cast<VASurfaceID>(reinterpret_cast<uintptr_t>(frame->data[3]));
+    // Do not probe VA status for diagnostics here. On the Deck this query
+    // can block for milliseconds behind driver work, before the required
+    // synchronization even begins. Time the existing sync without adding
+    // another driver call to the frame-delivery path.
+    const auto cpuBeforeSync = m_GpuTrace ? GpuTrace::ThreadSample::capture() : GpuTrace::ThreadSample{};
+    if (m_GpuTrace) {
+        const auto now = LiGetMicroseconds();
+        m_GpuTrace->record({"decode_sync_enter", frame->pts, uint64_t(frame->pkt_dts),
+            now, now, surface});
+    }
+    const uint64_t startUs = LiGetMicroseconds();
+    // libplacebo syncs the surface again when it imports the frame; that
+    // second sync returns at once because this one already waited.
+    const VAStatus status = vaSyncSurface(
+        vaDeviceContext->display,
+        (VASurfaceID)(uintptr_t)frame->data[3]);
+    const uint64_t endUs = LiGetMicroseconds();
+    if (m_GpuTrace) m_GpuTrace->recordThreadSpan({"decode_sync", frame->pts, uint64_t(frame->pkt_dts),
+        startUs, endUs, surface, status}, cpuBeforeSync);
+    if (status != VA_STATUS_SUCCESS) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "vaSyncSurface() failed before Vulkan VRR preparation: %d (%s)",
+                     status, vaErrorStr(status));
+        // This is the hardware path's explicit decode-readiness barrier.
+        // Do not rely on a later mapping call to reject an unsynchronized VA
+        // surface: make prepareFrame() fail its support check and enter the
+        // normal renderer recovery path before any Vulkan read is recorded.
+        m_VrrFallbackReason =
+            VrrFallbackReason::AdaptivePresentationUnavailable;
+        queueRenderDeviceReset();
+    }
+    return endUs >= startUs ? endUs - startUs : 0;
+#else
+    (void) frame;
+    return 0;
+#endif
+}
+
+#ifdef Q_OS_LINUX
+bool PlVkRenderer::vrrSourceFrameBusy(const pl_frame& frame) const
+{
+    if (m_Vulkan == nullptr || m_Vulkan->gpu == nullptr) {
+        return true;
+    }
+
+    for (int plane = 0; plane < frame.num_planes; ++plane) {
+        const pl_tex texture = frame.planes[plane].texture;
+        if (texture != nullptr && pl_tex_poll(m_Vulkan->gpu, texture, 0)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void PlVkRenderer::retireCompletedVrrSourceFrames()
+{
+    if (m_Vulkan == nullptr || m_Vulkan->gpu == nullptr) {
+        return;
+    }
+
+    for (auto frame = m_VrrRetainedSourceFrames.begin();
+         frame != m_VrrRetainedSourceFrames.end();) {
+        const auto pollStartUs = m_GpuTrace ? LiGetMicroseconds() : 0;
+        if (vrrSourceFrameBusy(frame->frame)) {
+            if (m_GpuTrace) frame->lastBusyUs = pollStartUs;
+            ++frame;
+            continue;
+        }
+
+        if (m_GpuTrace) {
+            const auto now = LiGetMicroseconds();
+            m_GpuTrace->record({"source_retired", frame->pts, frame->outputUs, frame->lastBusyUs, now});
+        }
+        if (frame->poolOwner) {
+            av_frame_free(&frame->poolOwner);
+        } else {
+            pl_unmap_avframe(m_Vulkan->gpu, &frame->frame);
+        }
+        frame = m_VrrRetainedSourceFrames.erase(frame);
     }
 }
 
-void PlVkRenderer::renderFrame(AVFrame *frame)
+bool PlVkRenderer::ensureVrrSourceRetentionSlot()
 {
-    pl_frame mappedFrame, targetFrame;
-
-    // If waitToRender() failed to get the next swapchain frame, skip
-    // rendering this frame. It probably means the window is occluded.
-    if (!m_HasPendingSwapchainFrame) {
-        return;
+    retireCompletedVrrSourceFrames();
+    if (m_VrrRetainedSourceFrames.size() <
+            kVulkanRetainedSourceFrameLimit) {
+        return true;
     }
 
-    if (!mapAvFrameToPlacebo(frame, &mappedFrame)) {
-        // Submit the pending swapchain frame so swapchain state stays consistent
-        m_HasPendingSwapchainFrame = false;
-        if (!pl_swapchain_submit_frame(m_Swapchain)) {
+    // A two-entry bound accounts for the pacer's current/deferred surface
+    // allowance. Backpressure here is exceptional: normally the previous
+    // source read retires while the worker waits for its presentation target.
+    // Keep the same fault bound as the former output-completion wait.
+    ++m_VrrSourceRetirementWaits;
+    const uint64_t waitStartUs = LiGetMicroseconds();
+    uint64_t nowUs = waitStartUs;
+    unsigned int pollCount = 0;
+    while (m_VrrRetainedSourceFrames.size() >=
+           kVulkanRetainedSourceFrameLimit) {
+        if (m_VrrWindowChangePending.load() || m_VrrSuspended) {
+            m_VrrSourceRetirementWaitUs += nowUs >= waitStartUs ?
+                nowUs - waitStartUs : 0;
+            return false;
+        }
+        if (m_Vulkan == nullptr || m_Vulkan->gpu == nullptr ||
+                pl_gpu_is_failed(m_Vulkan->gpu)) {
+            m_VrrSourceRetirementWaitUs += nowUs >= waitStartUs ?
+                nowUs - waitStartUs : 0;
+            queueRenderDeviceReset();
+            return false;
+        }
+        if ((nowUs >= waitStartUs &&
+             nowUs - waitStartUs >= kVulkanGpuReadyTimeoutUs) ||
+                ++pollCount >= kVulkanGpuReadyPollLimit) {
+            const uint64_t waitedUs = nowUs >= waitStartUs ?
+                nowUs - waitStartUs : 0;
+            m_VrrSourceRetirementWaitUs += waitedUs;
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                         "pl_swapchain_submit_frame() failed");
-            SDL_Event event;
-            event.type = SDL_RENDER_DEVICE_RESET;
-            SDL_PushEvent(&event);
+                         "Vulkan VRR source retirement timed out after %llu us with %zu mappings retained",
+                         static_cast<unsigned long long>(waitedUs),
+                         m_VrrRetainedSourceFrames.size());
+            m_VrrFallbackReason =
+                VrrFallbackReason::AdaptivePresentationUnavailable;
+            queueRenderDeviceReset();
+            return false;
         }
+
+        std::this_thread::yield();
+        retireCompletedVrrSourceFrames();
+        nowUs = LiGetMicroseconds();
+    }
+
+    m_VrrSourceRetirementWaitUs += nowUs >= waitStartUs ?
+        nowUs - waitStartUs : 0;
+    return true;
+}
+
+void PlVkRenderer::retainVrrSourceFrame(pl_frame& frame, AVFrame* owner)
+{
+    SDL_assert(m_VrrRetainedSourceFrames.size() <
+               kVulkanRetainedSourceFrameLimit);
+    m_VrrRetainedSourceFrames.push_back({frame, m_GpuTracePts, m_GpuTraceOutputUs, 0, owner});
+    if (m_GpuTrace) {
+        const auto now = LiGetMicroseconds();
+        m_GpuTrace->record({"source_retained", m_GpuTracePts, m_GpuTraceOutputUs,
+            now, now, 0, int64_t(m_VrrRetainedSourceFrames.size())});
+    }
+    SDL_zero(frame);
+    ++m_VrrRetainedSourceFrameTotal;
+    m_VrrSourceRetentionHighWater = std::max(
+        m_VrrSourceRetentionHighWater,
+        m_VrrRetainedSourceFrames.size());
+}
+
+void PlVkRenderer::releaseAllVrrSourceFrames()
+{
+    if (m_VrrRetainedSourceFrames.empty() || m_Vulkan == nullptr ||
+            m_Vulkan->gpu == nullptr) {
         return;
     }
 
-    // Adjust the swapchain if the colorspace of incoming frames has changed
-    if (!pl_color_space_equal(&mappedFrame.color, &m_LastColorspace)) {
-        m_LastColorspace = mappedFrame.color;
-        SDL_assert(pl_color_space_equal(&mappedFrame.color, &m_LastColorspace));
-
-#ifdef Q_OS_DARWIN
-        // There is a gamma mismatch on macOS between what libplacebo thinks BT.709
-        // should use and what the Metal layer actually displays. Use sRGB for the
-        // swapchain when the incoming frames are BT.709 as a workaround.
-        if (pl_color_space_equal(&mappedFrame.color, &pl_color_space_bt709)) {
-            pl_swapchain_colorspace_hint(m_Swapchain, &pl_color_space_srgb);
+    // Teardown is the intended use for pl_gpu_finish(). Once it returns, all
+    // retained source mappings can be unreferenced without recycling external
+    // decoder memory while Vulkan still reads it. A failed device has no
+    // useful completion to wait for; libplacebo teardown handles that state.
+    if (!pl_gpu_is_failed(m_Vulkan->gpu)) {
+        pl_gpu_finish(m_Vulkan->gpu);
+    }
+    for (auto& frame : m_VrrRetainedSourceFrames) {
+        if (m_GpuTrace) {
+            const auto now = LiGetMicroseconds();
+            m_GpuTrace->record({"source_teardown", frame.pts, frame.outputUs, now, now});
         }
-        else
+        if (frame.poolOwner) {
+            av_frame_free(&frame.poolOwner);
+        } else {
+            pl_unmap_avframe(m_Vulkan->gpu, &frame.frame);
+        }
+    }
+    m_VrrRetainedSourceFrames.clear();
+}
 #endif
-        {
-            pl_swapchain_colorspace_hint(m_Swapchain, &mappedFrame.color);
+
+bool PlVkRenderer::waitForVrrGpuReady(VrrPresentFeedback& feedback)
+{
+#ifdef Q_OS_LINUX
+    if (m_Vulkan == nullptr || m_Vulkan->gpu == nullptr ||
+            m_SwapchainFrame.fbo == nullptr ||
+            m_VrrWindowChangePending.load() || m_VrrSuspended) {
+        return false;
+    }
+
+    // pl_tex_poll() is libplacebo's image-local completion primitive. It
+    // returns true while the texture still has outstanding GPU references and
+    // false once those references have completed. It does not provide a GPU
+    // timestamp, so the CPU timestamps below deliberately describe an
+    // observation bracket rather than pretending to be an exact completion
+    // instant.
+    feedback.gpuReadyAttempted = true;
+    const uint64_t waitStartUs = LiGetMicroseconds();
+    feedback.gpuReadyPollStartUs = waitStartUs;
+    feedback.gpuReadyWaitStartUs = waitStartUs;
+
+    bool pending = pl_tex_poll(m_Vulkan->gpu, m_SwapchainFrame.fbo, 0);
+    uint64_t nowUs = LiGetMicroseconds();
+    unsigned int pollCount = 1;
+    while (pending) {
+        if (m_VrrWindowChangePending.load() || m_VrrSuspended ||
+                pl_gpu_is_failed(m_Vulkan->gpu)) {
+            feedback.gpuReadyWaitResultValid = true;
+            // Result 2 is the shared diagnostic value for an interrupted or
+            // failed observation. It is intentionally distinct from the
+            // timeout value (1) and from successful completion (0).
+            feedback.gpuReadyWaitResult = 2;
+            feedback.gpuReadyPollEndUs = nowUs;
+            feedback.gpuReadyTimeUs = nowUs;
+            // The timestamps are retained for failure diagnosis, but the
+            // timing-valid bit means a completed readiness sample, matching
+            // the D3D11 presenter contract and keeping failed waits out of
+            // the training distribution.
+            feedback.gpuReadyTimingValid = false;
+            return false;
+        }
+
+        if (nowUs >= waitStartUs &&
+                nowUs - waitStartUs >= kVulkanGpuReadyTimeoutUs) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "Vulkan VRR GPU readiness poll timed out after %llu us",
+                         static_cast<unsigned long long>(nowUs - waitStartUs));
+            feedback.gpuReadyWaitResultValid = true;
+            feedback.gpuReadyWaitResult = 1;
+            feedback.gpuReadyPollEndUs = nowUs;
+            feedback.gpuReadyTimeUs = nowUs;
+            feedback.gpuReadyTimingValid = false;
+            return false;
+        }
+
+        // A zero-time poll never blocks in libplacebo. Yield between polls so
+        // the decoder and compositor can make progress while retaining a
+        // short completion-observation interval for the readiness predictor.
+        std::this_thread::yield();
+        pending = pl_tex_poll(m_Vulkan->gpu, m_SwapchainFrame.fbo, 0);
+        nowUs = LiGetMicroseconds();
+        // A completion observed on the final allowed poll is still a valid
+        // success. Only reject a live texture that remains pending after the
+        // bound, otherwise the limit would turn an exact boundary completion
+        // into a false renderer failure.
+        if (!pending) {
+            break;
+        }
+        if (++pollCount >= kVulkanGpuReadyPollLimit) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "Vulkan VRR GPU readiness poll exceeded %u iterations",
+                         kVulkanGpuReadyPollLimit);
+            feedback.gpuReadyWaitResultValid = true;
+            // Treat the iteration guard as the same bounded timeout outcome
+            // as the elapsed-time limit. Result 2 remains reserved for a
+            // lifecycle interruption or an actual failed GPU observation.
+            feedback.gpuReadyWaitResult = 1;
+            feedback.gpuReadyPollEndUs = nowUs;
+            feedback.gpuReadyTimeUs = nowUs;
+            feedback.gpuReadyTimingValid = false;
+            return false;
         }
     }
 
+    if (pl_gpu_is_failed(m_Vulkan->gpu)) {
+        feedback.gpuReadyWaitResultValid = true;
+        feedback.gpuReadyWaitResult = 2;
+        feedback.gpuReadyPollEndUs = nowUs;
+        feedback.gpuReadyTimeUs = nowUs;
+        feedback.gpuReadyTimingValid = false;
+        return false;
+    }
+
+    feedback.gpuReadyPollEndUs = nowUs;
+    feedback.gpuReadyTimeUs = nowUs;
+    feedback.gpuReadyWaitResultValid = true;
+    feedback.gpuReadyWaitResult = 0;
+    feedback.gpuReadyTimingValid = nowUs >= waitStartUs;
+    return feedback.gpuReadyTimingValid;
+#else
+    (void) feedback;
+    return false;
+#endif
+}
+
+#ifdef Q_OS_LINUX
+struct PlVkRenderer::PreparedImage : VrrPreparedFrame {
+    explicit PreparedImage(PlVkRenderer* renderer) : owner(renderer) {}
+    ~PreparedImage() override
+    {
+        av_frame_free(&source);
+        if (texture) {
+            QMutexLocker lock(&owner->m_PreparationLock);
+            owner->m_PreparationFreeTextures.push_back(texture);
+        }
+    }
+    PlVkRenderer* owner;
+    AVFrame* source = nullptr;
+    pl_tex texture = nullptr;
+    pl_tex_params params = {};
+    pl_swapchain_frame target = {};
+    pl_color_space sourceColor = {};
+    std::atomic_bool handedOff { false };
+};
+
+void PlVkRenderer::updatePreparationTarget()
+{
+    QMutexLocker lock(&m_PreparationLock);
+    // Only VAAPI and PyroWave frames on the Mailbox path opt into offscreen staging.
+    // Other backends retain their existing synchronization and native policy.
+    const auto texture = m_SwapchainFrame.fbo;
+    // Experimental: the extra render/copy completion waits regress 4K
+    // throughput. Keep the direct asynchronous retained-source path as the
+    // default until staged preparation demonstrates a live benefit.
+    m_PreparationTargetValid = qEnvironmentVariableIntValue("MOONLIGHT_VRR_OFFSCREEN_PREPARATION") == 1 &&
+        m_VrrRequested && !m_PreparationStopping &&
+        m_VrrAdaptivePresentMode == VK_PRESENT_MODE_MAILBOX_KHR &&
+        m_Vulkan->gpu->limits.thread_safe && texture && texture->params.format &&
+        (texture->params.format->caps & PL_FMT_CAP_BLITTABLE);
+    if (!m_PreparationTargetValid) return;
+    m_PreparationTarget = m_SwapchainFrame;
+    m_PreparationTarget.fbo = nullptr; // Never hand a swapchain texture across threads.
+    m_PreparationTextureParams = plVkOffscreenRenderTargetParams(texture);
+}
+
+int PlVkRenderer::preparationThreadProc(void* opaque)
+{
+    auto self = static_cast<PlVkRenderer*>(opaque);
+    const VideoThreadPriority priority("VRRPrepare");
+    for (;;) {
+        std::shared_ptr<PreparedImage> image;
+        {
+            QMutexLocker lock(&self->m_PreparationLock);
+            while (!self->m_PreparationStopping && self->m_PreparationQueue.empty())
+                self->m_PreparationChanged.wait(&self->m_PreparationLock);
+            if (self->m_PreparationStopping) break;
+            image = std::move(self->m_PreparationQueue.front());
+            self->m_PreparationQueue.pop_front();
+            self->m_PreparingImage = image;
+        }
+        if (!image->cancelled()) self->prepareImage(image);
+        else image->complete(false);
+        {
+            QMutexLocker lock(&self->m_PreparationLock);
+            // Do not put the next expensive render ahead of the current
+            // image's final swapchain copy on the shared GPU queue.
+            while (!self->m_PreparationStopping && !image->cancelled() &&
+                    image->timing.readyUs && !image->handedOff.load())
+                self->m_PreparationChanged.wait(&self->m_PreparationLock, 1);
+            self->m_PreparingImage.reset();
+        }
+    }
+    return 0;
+}
+
+void PlVkRenderer::prepareImage(const std::shared_ptr<PreparedImage>& image)
+{
+    image->timing.startUs = LiGetMicroseconds();
+    image->timing.decodeWaitUs = waitForDecode(image->source);
+    image->timing.decodeReadyUs = image->timing.decodeWaitUs > 200 ?
+        LiGetMicroseconds() : uint64_t(image->source->pkt_dts);
+    if (image->cancelled() ||
+            m_VrrFallbackReason.load() != VrrFallbackReason::NoFallback) {
+        image->complete(false);
+        return;
+    }
+    image->timing.renderStartUs = LiGetMicroseconds();
+    if (!m_PreparationRenderer)
+        m_PreparationRenderer = pl_renderer_create(m_Log, m_Vulkan->gpu);
+    {
+        QMutexLocker lock(&m_PreparationLock);
+        if (!m_PreparationFreeTextures.empty()) {
+            image->texture = m_PreparationFreeTextures.back();
+            m_PreparationFreeTextures.pop_back();
+        }
+    }
+    if (!m_PreparationRenderer ||
+            !pl_tex_recreate(m_Vulkan->gpu, &image->texture, &image->params)) {
+        image->complete(false);
+        return;
+    }
+    image->target.fbo = image->texture;
+    pl_frame source = {}, target = {};
+    bool rendered;
+    {
+        std::lock_guard<std::mutex> commandLock(m_CommandLock);
+        if (!mapAvFrameToPlacebo(image->source, &source, m_PreparationTextures)) {
+            image->complete(false);
+            return;
+        }
+        image->sourceColor = source.color;
+        pl_frame_from_swapchain(&target, &image->target);
+        rendered = renderMappedImage(m_PreparationRenderer, source, target,
+                                     pl_render_fast_params);
+        pl_gpu_flush(m_Vulkan->gpu);
+    }
+    image->timing.renderEndUs = LiGetMicroseconds();
+    bool pending = true;
+    while ((pending = pl_tex_poll(m_Vulkan->gpu, image->texture, 1000000))) {
+        if (pl_gpu_is_failed(m_Vulkan->gpu) ||
+                LiGetMicroseconds() - image->timing.renderEndUs >= kVulkanGpuReadyTimeoutUs)
+            break;
+    }
+    if (pending || !rendered) {
+        // Even an abandoned output owns GPU reads of the decoder mapping.
+        // Drain those reads on this preparation thread before unmapping it.
+        pl_gpu_finish(m_Vulkan->gpu);
+    }
+    if (pending) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "Vulkan VRR offscreen preparation exceeded its GPU completion bound");
+        m_VrrFallbackReason = VrrFallbackReason::AdaptivePresentationUnavailable;
+        queueRenderDeviceReset();
+    }
+    image->timing.readyUs = LiGetMicroseconds();
+    unmapAvFrameFromPlacebo(image->source, &source);
+    if (m_GpuTrace) {
+        m_GpuTrace->record({"stage_render", image->source->pts,
+            uint64_t(image->source->pkt_dts), image->timing.renderStartUs,
+            image->timing.renderEndUs, 0, rendered});
+        m_GpuTrace->record({"stage_output_ready", image->source->pts,
+            uint64_t(image->source->pkt_dts), image->timing.renderEndUs,
+            image->timing.readyUs, 0, !pending});
+    }
+    // The output is independent of its decoder surface now. Keeping this
+    // clone through the pacing hold would unnecessarily pin the decoder pool.
+    av_frame_free(&image->source);
+    image->complete(rendered && !pending && !image->cancelled() &&
+                    !pl_gpu_is_failed(m_Vulkan->gpu));
+}
+#endif
+
+std::shared_ptr<VrrPreparedFrame> PlVkRenderer::queueFramePreparation(AVFrame* frame, uint64_t)
+{
+#ifdef Q_OS_LINUX
+    if (!frame || frame->pkt_dts <= 0) return {};
+    bool preparable = frame->format == AV_PIX_FMT_VAAPI;
+#ifdef HAVE_PYROWAVE
+    preparable = preparable || (m_PyroWavePool && m_PyroWavePool->ownsFrame(frame));
+#endif
+    if (!preparable) return {};
+    std::shared_ptr<PreparedImage> evicted;
+    auto image = std::make_shared<PreparedImage>(this);
+    {
+        QMutexLocker lock(&m_PreparationLock);
+        if (!m_PreparationTargetValid || m_PreparationStopping) return {};
+        image->params = m_PreparationTextureParams;
+        image->target = m_PreparationTarget;
+        image->source = av_frame_clone(frame);
+        if (!image->source) return {};
+        if (!m_PreparationThread) {
+            m_PreparationThread = SDL_CreateThread(preparationThreadProc, "VRRPrepare", this);
+            if (!m_PreparationThread) return {};
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "Vulkan VRR: bounded offscreen preparation enabled (three admitted waiting frames)");
+        }
+        if (m_PreparationQueue.size() >= 3) {
+            evicted = std::move(m_PreparationQueue.front());
+            m_PreparationQueue.pop_front();
+            evicted->cancel();
+            evicted->complete(false);
+        }
+        m_PreparationQueue.push_back(image);
+        m_PreparationChanged.wakeOne();
+    }
+    return image;
+#else
+    (void) frame;
+    return {};
+#endif
+}
+
+void PlVkRenderer::stopFramePreparation()
+{
+#ifdef Q_OS_LINUX
+    std::deque<std::shared_ptr<PreparedImage>> discarded;
+    {
+        QMutexLocker lock(&m_PreparationLock);
+        m_PreparationStopping = true;
+        if (m_PreparingImage) m_PreparingImage->cancel();
+        discarded.swap(m_PreparationQueue);
+        for (auto& image : discarded) {
+            image->cancel();
+            image->complete(false);
+        }
+        m_PreparationChanged.wakeAll();
+    }
+    if (m_PreparationThread) {
+        SDL_WaitThread(m_PreparationThread, nullptr);
+        m_PreparationThread = nullptr;
+    }
+#endif
+}
+
+VrrPrepareResult PlVkRenderer::activatePreparedFrame(
+    const std::shared_ptr<VrrPreparedFrame>& prepared, AVFrame* frame,
+    uint64_t decodeBoundary, [[maybe_unused]] const VrrPresentRequest& request)
+{
+#ifdef Q_OS_LINUX
+    (void) decodeBoundary;
+    const auto image = std::static_pointer_cast<PreparedImage>(prepared);
+    VrrPrepareResult result;
+    if (image->cancelled() || m_VrrSuspended ||
+            checkSupport() != VrrFallbackReason::NoFallback) return result;
+    m_GpuTracePts = frame->pts;
+    m_GpuTraceOutputUs = uint64_t(frame->pkt_dts);
+    // The preparation thread never touches the swapchain or its lock pair.
+    if (!pl_color_space_equal(&image->sourceColor, &m_LastColorspace)) {
+        m_LastColorspace = image->sourceColor;
+        pl_swapchain_colorspace_hint(m_Swapchain, &m_LastColorspace);
+    }
+    const bool windowChanged = m_VrrWindowChangePending.exchange(false);
+    if (windowChanged && m_VulkanTiming) m_VulkanTiming->reset();
+#ifdef HAS_WAYLAND
+    if (windowChanged && m_PresentationFeedback) m_PresentationFeedback->clear();
+#endif
+    const uint64_t acquireStart = LiGetMicroseconds();
+    if (!acquireVrrSwapchainFrame()) return result;
+    const uint64_t acquireEnd = LiGetMicroseconds();
+    const auto actual = m_SwapchainFrame.fbo;
+    if (actual->params.w != image->params.w || actual->params.h != image->params.h ||
+            actual->params.format != image->params.format ||
+            m_SwapchainFrame.flipped != image->target.flipped ||
+            !pl_color_space_equal(&m_SwapchainFrame.color_space, &image->target.color_space) ||
+            !pl_color_repr_equal(&m_SwapchainFrame.color_repr, &image->target.color_repr)) {
+        // The output epoch changed. Render the same source into the newly
+        // acquired target; never show an image encoded for the old output.
+        m_VrrPreparingFrame = true;
+        m_VrrRenderSucceeded = false;
+        renderFrame(frame);
+        m_VrrPreparingFrame = false;
+        pl_gpu_flush(m_Vulkan->gpu);
+    }
+    else {
+        pl_tex_blit_params blit = {};
+        blit.src = image->texture;
+        blit.dst = actual;
+        pl_tex_blit(m_Vulkan->gpu, &blit);
+        pl_gpu_flush(m_Vulkan->gpu);
+        m_VrrRenderSucceeded = true;
+    }
+    // Only the short final copy is left on the pacing thread. The expensive
+    // decode/render/completion stage overlaps the preceding frame's cadence hold.
+    m_VrrGpuReadyFeedback = {};
+    m_GpuTracePts = frame->pts;
+    m_GpuTraceOutputUs = uint64_t(frame->pkt_dts);
+    result.cancellationMaySubmit = true;
+    result.acquireUs = acquireEnd - acquireStart;
+    result.renderUs = LiGetMicroseconds() - acquireEnd;
+    result.timingValid = true;
+    result.prepared = m_VrrRenderSucceeded && waitForVrrGpuReady(m_VrrGpuReadyFeedback);
+    if (!result.prepared &&
+            ((m_VrrGpuReadyFeedback.gpuReadyWaitResultValid &&
+              m_VrrGpuReadyFeedback.gpuReadyWaitResult == 1) ||
+             pl_gpu_is_failed(m_Vulkan->gpu))) {
+        m_VrrFallbackReason = VrrFallbackReason::AdaptivePresentationUnavailable;
+        queueRenderDeviceReset();
+    }
+    if (m_GpuTrace) m_GpuTrace->record({"stage_copy", m_GpuTracePts,
+        m_GpuTraceOutputUs, acquireEnd, LiGetMicroseconds(), 0, result.prepared});
+    result.feedback = m_VrrGpuReadyFeedback;
+    result.sourceFrameReusable = result.prepared;
+    m_VrrFramePrepared = result.prepared;
+    image->handedOff.store(true);
+    m_PreparationChanged.wakeAll();
+    return result;
+#else
+    (void) prepared;
+    return prepareFrame(frame, decodeBoundary, request);
+#endif
+}
+
+VrrPrepareResult PlVkRenderer::prepareFrame(AVFrame* frame,
+                                            uint64_t decodeBoundary)
+{
+    return prepareFrame(frame, decodeBoundary, VrrPresentRequest{});
+}
+
+VrrPrepareResult PlVkRenderer::prepareFrame(AVFrame* frame,
+                                            uint64_t decodeBoundary,
+                                            const VrrPresentRequest&)
+{
+    (void) decodeBoundary;
+    VrrPrepareResult result;
+    if (frame == nullptr || checkSupport() != VrrFallbackReason::NoFallback ||
+            m_VrrSuspended) {
+        return result;
+    }
+
+    // The contract has one worker, but make a duplicate preparation safe.
+    if (m_VrrFramePrepared || m_HasPendingSwapchainFrame) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Vulkan VRR discarded an unpresented prepared frame");
+        result.cancellationMaySubmit = m_HasPendingSwapchainFrame;
+        return result;
+    }
+
+#ifdef Q_OS_LINUX
+    // Retained source mappings are the completion authority for the
+    // asynchronous hardware path. Reserve space before acquiring a swapchain
+    // image so a retirement timeout never leaves an image mutex held.
+    const auto retentionStartUs = m_GpuTrace ? LiGetMicroseconds() : 0;
+    const bool retentionReady = ensureVrrSourceRetentionSlot();
+    if (m_GpuTrace) m_GpuTrace->record({"source_capacity", frame->pts, uint64_t(frame->pkt_dts),
+        retentionStartUs, LiGetMicroseconds(), 0, retentionReady, int64_t(m_VrrRetainedSourceFrames.size())});
+    if (!retentionReady) {
+        return result;
+    }
+#endif
+
+    // Clear readiness evidence only after the duplicate-frame guard above;
+    // an already-acquired frame keeps its telemetry until present/cancel.
+    m_VrrGpuReadyFeedback = {};
+    m_GpuTracePts = frame->pts;
+    m_GpuTraceOutputUs = uint64_t(frame->pkt_dts);
+
+    // A size/display callback arrives on the main thread. Clear the current
+    // generation before acquisition; a concurrent new callback remains set
+    // and makes presentFrame() safely abandon this image.
+    const bool windowChanged = m_VrrWindowChangePending.exchange(false);
+#ifdef Q_OS_LINUX
+    if (windowChanged && m_VulkanTiming) m_VulkanTiming->reset();
+#endif
+#ifdef HAS_WAYLAND
+    if (windowChanged && m_PresentationFeedback) m_PresentationFeedback->clear();
+#else
+    (void) windowChanged;
+#endif
+    // VrrPacingWorker already waited at the immutable decoder-output boundary.
+    // libplacebo's AV_HWFRAME_MAP_READ import validates that dependency again;
+    // another explicit vaSyncSurface() here only re-synchronizes the same VA
+    // surface and cannot make it ready sooner.
+    bool deferred = false;
+#ifdef Q_OS_LINUX
+    m_DeferredPreparedTexture = nullptr;
+    if (m_DeferredAcquireEnabled && m_DeferredTemplateValid && !windowChanged &&
+            m_Vulkan != nullptr && !pl_gpu_is_failed(m_Vulkan->gpu)) {
+        int drawableW, drawableH;
+        SDL_Vulkan_GetDrawableSize(m_Window, &drawableW, &drawableH);
+        pl_tex& texture = m_DeferredTextures[m_DeferredIndex];
+        deferred = drawableW == m_DeferredTextureParams.w &&
+            drawableH == m_DeferredTextureParams.h &&
+            pl_tex_recreate(m_Vulkan->gpu, &texture, &m_DeferredTextureParams);
+        if (deferred) {
+            m_SwapchainFrame = m_DeferredTemplate;
+            m_SwapchainFrame.fbo = texture;
+            m_VrrRenderIntoDeferred = true;
+        }
+    }
+#endif
+    const uint64_t acquireStartUs = LiGetMicroseconds();
+    if (!deferred && !acquireVrrSwapchainFrame()) {
+        return result;
+    }
+    const uint64_t acquireEndUs = LiGetMicroseconds();
+    result.acquireUs = acquireEndUs >= acquireStartUs ?
+        acquireEndUs - acquireStartUs : 0;
+    if (m_GpuTrace && !deferred) m_GpuTrace->record({"acquire", m_GpuTracePts, m_GpuTraceOutputUs,
+        acquireStartUs, acquireEndUs});
+    // Leaves the deferred target on every early return below.
+    const auto leaveDeferred = [this, deferred]() {
+        if (!deferred) return;
+        m_VrrRenderIntoDeferred = false;
+        SDL_zero(m_SwapchainFrame);
+    };
+
+    if (m_VrrWindowChangePending.load()) {
+        leaveDeferred();
+        result.cancellationMaySubmit = m_HasPendingSwapchainFrame;
+        return result;
+    }
+
+    m_VrrPreparingFrame = true;
+    m_VrrRenderSucceeded = false;
+    m_VrrRenderTimingActive = false;
+#ifdef Q_OS_LINUX
+    m_VrrCurrentSourceRetained = false;
+#endif
+    renderFrame(frame);
+    const uint64_t renderEndUs = LiGetMicroseconds();
+    result.renderUs = renderEndUs >= acquireEndUs ? renderEndUs - acquireEndUs : 0;
+
+    // pl_render_image() records work for the acquired image. Flush it now so
+    // GPU rendering can overlap the worker's target wait, but retain the
+    // swapchain frame: only presentFrame() is allowed to submit its
+    // display transition/present.
+    if (m_VrrRenderSucceeded && m_Vulkan != nullptr && m_Vulkan->gpu != nullptr) {
+        pl_gpu_flush(m_Vulkan->gpu);
+    }
+    const uint64_t flushEndUs = LiGetMicroseconds();
+    if (m_GpuTrace) m_GpuTrace->record({"render_flush", m_GpuTracePts, m_GpuTraceOutputUs,
+        renderEndUs, flushEndUs, 0, m_VrrRenderSucceeded});
+    result.flushUs = flushEndUs >= renderEndUs ? flushEndUs - renderEndUs : 0;
+    result.timingValid = true;
+
+    m_VrrPreparingFrame = false;
+
+    if (!m_VrrRenderSucceeded || m_VrrWindowChangePending.load()) {
+        leaveDeferred();
+        if (m_Vulkan != nullptr && m_Vulkan->gpu != nullptr &&
+            pl_gpu_is_failed(m_Vulkan->gpu)) {
+            queueRenderDeviceReset();
+        }
+        result.cancellationMaySubmit = m_HasPendingSwapchainFrame;
+        return result;
+    }
+
+#ifdef Q_OS_LINUX
+    // Restore VRR14's asynchronous hardware-render handoff. Decode readiness
+    // is established by the import path, and a retained mapped source remains
+    // owned until its Vulkan reads retire. libplacebo's swapchain
+    // submission signals a render-complete semaphore that vkQueuePresentKHR
+    // waits on; a CPU output wait is not needed for this handoff. Avoid
+    // serializing that wait with the next frame's vaSyncSurface(). Rendering
+    // executes during the remaining target hold, using VRR14's render-start
+    // scheduling and the current controller's preserved preparation lead.
+    // The render-complete semaphore applies to every presentation mode, not
+    // just Mailbox. As in VRR14, CPU submission spacing is not proof of GPU
+    // completion or physical flip spacing. Keep the software/import fallback
+    // when no mapped source was retained; it must not release backing storage
+    // while GPU reads are outstanding.
+    const bool asynchronousHardwareSource = m_VrrCurrentSourceRetained;
+    if (m_GpuTrace) m_GpuTrace->record({"output_wait_mode", m_GpuTracePts, m_GpuTraceOutputUs,
+        flushEndUs, flushEndUs, 0, asynchronousHardwareSource});
+    if (!asynchronousHardwareSource && !waitForVrrGpuReady(result.feedback)) {
+        leaveDeferred();
+        m_VrrGpuReadyFeedback = result.feedback;
+        result.cancellationMaySubmit = m_HasPendingSwapchainFrame;
+        const bool gpuReadinessTimedOut =
+            result.feedback.gpuReadyWaitResultValid &&
+            result.feedback.gpuReadyWaitResult == 1;
+        const bool gpuFailed =
+            m_Vulkan != nullptr && m_Vulkan->gpu != nullptr &&
+            pl_gpu_is_failed(m_Vulkan->gpu);
+        if (gpuReadinessTimedOut || gpuFailed) {
+            m_VrrFallbackReason = VrrFallbackReason::AdaptivePresentationUnavailable;
+            queueRenderDeviceReset();
+        }
+        return result;
+    }
+    retireCompletedVrrSourceFrames();
+    if (deferred) {
+        m_DeferredPreparedTexture = m_SwapchainFrame.fbo;
+        m_DeferredIndex ^= 1;
+        leaveDeferred();
+    }
+#endif
+
+    m_VrrFramePrepared = true;
+    result.prepared = true;
+    result.cancellationMaySubmit = true;
+#ifdef Q_OS_LINUX
+    result.sourceFrameReusable = m_VrrRetainedSourceFrames.empty();
+    m_VrrCurrentSourceRetained = false;
+#else
+    result.sourceFrameReusable = true;
+#endif
+    m_VrrGpuReadyFeedback = result.feedback;
+    return result;
+}
+
+VrrPresentFeedback PlVkRenderer::presentAdaptive(const VrrPresentRequest& request)
+{
+#ifndef Q_OS_LINUX
+    (void) request;
+#endif
+#ifdef Q_OS_LINUX
+    const pl_tex deferredTexture = m_DeferredPreparedTexture;
+    m_DeferredPreparedTexture = nullptr;
+    if (deferredTexture && m_VrrFramePrepared && !m_HasPendingSwapchainFrame &&
+            !m_VrrSuspended && !m_VrrWindowChangePending.load()) {
+        // Acquire only now, so no swapchain image is held across the target
+        // wait, then copy the prepared image into it on the GPU.
+        const uint64_t acquireStartUs = LiGetMicroseconds();
+        bool copied = acquireVrrSwapchainFrame();
+        const uint64_t acquireEndUs = LiGetMicroseconds();
+        if (m_GpuTrace) m_GpuTrace->record({"acquire", m_GpuTracePts, m_GpuTraceOutputUs,
+            acquireStartUs, acquireEndUs, 1});
+        if (copied) {
+            // An abandoned started frame is still submitted, so always fill
+            // it; the blit scales if the window size changed meanwhile.
+            const auto fbo = m_SwapchainFrame.fbo;
+            copied = fbo && fbo->params.blit_dst &&
+                fbo->params.format == deferredTexture->params.format;
+            if (copied) {
+                std::lock_guard<std::mutex> lock(m_CommandLock);
+                pl_tex_blit_params blit = {};
+                blit.src = deferredTexture;
+                blit.dst = fbo;
+                pl_tex_blit(m_Vulkan->gpu, &blit);
+            }
+        }
+        if (!copied) {
+            return cancelFrame();
+        }
+    }
+#endif
+    if (!m_VrrFramePrepared || !m_HasPendingSwapchainFrame ||
+        m_VrrSuspended ||
+        m_VrrWindowChangePending.load()) {
+        return cancelFrame();
+    }
+
+    if (m_Vulkan == nullptr || m_Vulkan->gpu == nullptr ||
+        pl_gpu_is_failed(m_Vulkan->gpu)) {
+        VrrPresentFeedback feedback = cancelFrame();
+        queueRenderDeviceReset();
+        return feedback;
+    }
+
+    m_VrrFramePrepared = false;
+    const uint64_t presentationId = ++m_PresentationId;
+#ifdef Q_OS_LINUX
+    // At full refresh the compositor's FIFO orders commits. An additional
+    // clock target can make a frame miss the next repaint.
+    if (m_VulkanTiming) m_VulkanTiming->begin(presentationId,
+        compositorCadence() != VrrCompositorCadence::Disabled ? 0 : request.displayTargetUs);
+#endif
+#ifdef HAS_WAYLAND
+    // Attach the request to the next native surface commit, never an empty
+    // commit or a CPU completion event. Only this worker presents this surface.
+    if (m_PresentationFeedback) m_PresentationFeedback->request(presentationId, supportsScheduledPresentation());
+#endif
+    if (m_GpuTrace && m_SwapchainFrame.fbo) {
+        const auto begin = LiGetMicroseconds();
+        const bool busy = pl_tex_poll(m_Vulkan->gpu, m_SwapchainFrame.fbo, 0);
+        m_GpuTrace->record({"output_status_before_present", m_GpuTracePts, m_GpuTraceOutputUs,
+            begin, LiGetMicroseconds(), presentationId, busy});
+    }
+    const uint64_t submissionTimeUs = LiGetMicroseconds();
+    const bool submitted = submitPendingSwapchainFrame();
+    if (m_GpuTrace) m_GpuTrace->record({"present", m_GpuTracePts, m_GpuTraceOutputUs,
+        submissionTimeUs, LiGetMicroseconds(), presentationId, submitted});
+#ifdef Q_OS_LINUX
+    // The target wait often gives the source reads enough time to finish.
+    // Reclaim completed mappings promptly; an incomplete one remains owned by
+    // the bounded queue and is checked again before the next preparation.
+    retireCompletedVrrSourceFrames();
+#endif
+
+    VrrPresentFeedback feedback = m_VrrGpuReadyFeedback;
+    m_VrrGpuReadyFeedback = {};
+    feedback.nativeBackendValid = true;
+    feedback.nativeBackend = VrrNativePresentationBackend::Vulkan;
+    feedback.nativePresentResultValid = true;
+    // libplacebo exposes a boolean submit result here rather than VkResult.
+    feedback.nativePresentResult = submitted ? 0 : -1;
+    if (!submitted) {
+#ifdef Q_OS_LINUX
+        if (m_VulkanTiming) m_VulkanTiming->finish(feedback);
+#endif
+#ifdef HAS_WAYLAND
+        if (m_PresentationFeedback) m_PresentationFeedback->clear();
+#endif
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "pl_swapchain_submit_frame() failed on Vulkan VRR path");
+        queueRenderDeviceReset();
+        feedback.cancelled = true;
+        return feedback;
+    }
+
+#if defined(HAS_WAYLAND) && defined(Q_OS_LINUX)
+    if (m_GamescopeRepaint) m_GamescopeRepaint->request();
+#endif
+    feedback.presented = true;
+    feedback.submissionTimeValid = true;
+    feedback.submissionTimeUs = submissionTimeUs;
+#ifdef Q_OS_LINUX
+    if (m_VulkanTiming) {
+        m_VulkanTiming->finish(feedback);
+        if (supportsScheduledPresentation() && !feedback.presented) {
+            feedback.submissionTimeValid = false;
+            feedback.cancelled = true;
+        }
+        if (feedback.latchSampleValid && !m_LoggedPresentationFeedback) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Vulkan VRR: received Gamescope WSI presentation estimate (clock uncertainty %llu us)",
+                        static_cast<unsigned long long>(feedback.presentationUncertaintyUs));
+            m_LoggedPresentationFeedback = true;
+        }
+    }
+#endif
+#ifdef HAS_WAYLAND
+    if (m_PresentationFeedback) {
+        feedback.submissionIdValid = true;
+        feedback.submissionId = presentationId;
+        Vrr13::Feedback sample;
+        // Return the oldest usable completion; subsequent submissions drain
+        // delayed feedback in order without collapsing intervals.
+        while (m_PresentationFeedback->poll(sample)) {
+            // Keep every native outcome in the independent GPU trace before
+            // filtering it for controller use. Otherwise missing identities
+            // cannot distinguish discarded images from rejected timestamps.
+            if (m_GpuTrace) {
+                const char* event = "wayland_unavailable";
+                const char* reason = "unavailable";
+                switch (sample.outcome) {
+                case Vrr13::Outcome::Presented:
+                    event = "wayland_presented";
+                    reason = sample.presented <= 0 || sample.presented > sample.observed ?
+                        "invalid_timestamp" :
+                        sample.observed - sample.presented > 100 * Vrr13::Millisecond ?
+                        "stale" : sample.uncertainty > 500000 ? "uncertain" : "accepted";
+                    break;
+                case Vrr13::Outcome::Discarded:
+                    event = "wayland_discarded"; reason = "discarded"; break;
+                case Vrr13::Outcome::Reset:
+                    event = "wayland_reset"; reason = "clock_or_output_reset"; break;
+                case Vrr13::Outcome::Unavailable:
+                    break;
+                }
+                GpuTrace::Row row{event, -1, 0,
+                    sample.presented > 0 ? uint64_t(sample.presented / 1000) : 0,
+                    sample.observed > 0 ? uint64_t(sample.observed / 1000) : 0,
+                    sample.id, int64_t(sample.sequence), int64_t(sample.flags),
+                    int64_t(sample.refresh), sample.uncertainty, int64_t(sample.quality)};
+                SDL_strlcpy(row.detail, reason, sizeof(row.detail));
+                m_GpuTrace->record(row);
+            }
+            if (sample.outcome != Vrr13::Outcome::Presented ||
+                sample.presented <= 0 || sample.presented > sample.observed ||
+                sample.observed - sample.presented > 100 * Vrr13::Millisecond ||
+                sample.uncertainty > 500000) continue;
+            feedback.latchSampleValid = true;
+            feedback.latchTimeKind = Vrr13::PresentationTimeKind::DisplayEvent;
+            feedback.latchSubmissionId = sample.id;
+            feedback.latchTimeUs = uint64_t(sample.presented / 1000);
+            feedback.presentationUncertaintyUs = uint64_t((sample.uncertainty + 999) / 1000);
+            if (!m_LoggedPresentationFeedback) {
+                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                            "Vulkan VRR: received Wayland presentation timestamp (clock uncertainty %llu us)",
+                            static_cast<unsigned long long>(feedback.presentationUncertaintyUs));
+                m_LoggedPresentationFeedback = true;
+            }
+            break;
+        }
+    }
+#else
+    (void) presentationId;
+#endif
+    return feedback;
+}
+
+bool PlVkRenderer::cancelVrrFrame()
+{
+    const bool hadPendingFrame = m_HasPendingSwapchainFrame;
+#ifdef Q_OS_LINUX
+    m_DeferredPreparedTexture = nullptr;
+    m_VrrRenderIntoDeferred = false;
+#endif
+    m_VrrPreparingFrame = false;
+    m_VrrFramePrepared = false;
+    m_VrrRenderSucceeded = false;
+#ifdef Q_OS_LINUX
+    m_VrrCurrentSourceRetained = false;
+    retireCompletedVrrSourceFrames();
+#endif
+
+    const bool submitted = submitPendingSwapchainFrame();
+#ifdef Q_OS_LINUX
+    retireCompletedVrrSourceFrames();
+#endif
+    if (!submitted && hadPendingFrame) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "pl_swapchain_submit_frame() failed while abandoning Vulkan VRR frame");
+        if (m_VrrRequested) {
+            queueRenderDeviceReset();
+        }
+    }
+    // Direct cleanup/replacement callers do not consume a VrrPresentFeedback;
+    // never let readiness evidence from the abandoned image leak into a later
+    // frame. cancelFrame() copies this member before reaching here.
+    m_VrrGpuReadyFeedback = {};
+    return hadPendingFrame && submitted;
+}
+
+VrrPresentFeedback PlVkRenderer::cancelFrame()
+{
+    VrrPresentFeedback feedback = m_VrrGpuReadyFeedback;
+    m_VrrGpuReadyFeedback = {};
+    feedback.cancelled = true;
+    const bool nativeSubmitAttempted = m_HasPendingSwapchainFrame;
+    const uint64_t submissionTimeUs = LiGetMicroseconds();
+    feedback.presented = cancelVrrFrame();
+    if (nativeSubmitAttempted) {
+        feedback.nativeBackendValid = true;
+        feedback.nativeBackend = VrrNativePresentationBackend::Vulkan;
+        feedback.nativePresentResultValid = true;
+        feedback.nativePresentResult = feedback.presented ? 0 : -1;
+    }
+    if (feedback.presented) {
+        feedback.submissionTimeValid = true;
+        feedback.submissionTimeUs = submissionTimeUs;
+    }
+    return feedback;
+}
+
+void PlVkRenderer::setSuspended(bool suspended)
+{
+#ifdef Q_OS_LINUX
+    if (m_VulkanTiming) m_VulkanTiming->reset();
+#endif
+#ifdef HAS_WAYLAND
+    if (m_PresentationFeedback) m_PresentationFeedback->clear();
+#endif
+    m_VrrSuspended = suspended;
+    if (!suspended) {
+        // Re-run resize/start-frame after restoration without replacing the
+        // persistent swapchain.
+        m_VrrWindowChangePending.store(true);
+    }
+}
+
+bool PlVkRenderer::restoreFixedPresentation(VrrFallbackReason reason)
+{
+    // Pacer calls this synchronously after it failed to create the VRR worker,
+    // before any frame or legacy render thread exists. Restore the ordinary
+    // fixed FIFO renderer rather than retaining the adaptive VRR swapchain.
+    cancelVrrFrame();
+    m_VrrRequested = false;
+#if defined(Q_OS_LINUX) && defined(VK_EXT_present_timing)
+    if (m_VulkanTiming && m_VulkanTiming->scheduled()) {
+        pl_swapchain_destroy(&m_Swapchain);
+        m_VulkanTiming.reset();
+    }
+#endif
+    m_VrrSuspended = false;
+    m_VrrWindowChangePending.store(false);
+    m_VrrFallbackReason = reason == VrrFallbackReason::NoFallback ?
+        VrrFallbackReason::InitializationFailed : reason;
+    m_VkPresentMode = VK_PRESENT_MODE_FIFO_KHR;
+
+    if (!createSwapchain(1)) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "Failed to recreate Vulkan FIFO swapchain after VRR worker startup failure");
+        return false;
+    }
+
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "Vulkan VRR worker startup fallback selected immutable %s swapchain presentation",
+                vulkanPresentModeName(m_VkPresentMode));
+    return true;
+}
+
+bool PlVkRenderer::renderMappedImage(pl_renderer renderer, const pl_frame& source,
+                                     pl_frame targetFrame, const pl_render_params& params)
+{
+#ifdef Q_OS_LINUX
+    QMutexLocker renderLock(&m_ImageRenderLock);
+#endif
     // Reserve enough space to avoid allocating under the overlay lock
     pl_overlay_part overlayParts[Overlay::OverlayMax] = {};
-    std::vector<pl_tex> texturesToDestroy;
     std::vector<pl_overlay> overlays;
-    texturesToDestroy.reserve(Overlay::OverlayMax);
     overlays.reserve(Overlay::OverlayMax);
 
-    pl_frame_from_swapchain(&targetFrame, &m_SwapchainFrame);
 
     // We perform minimal processing under the overlay lock to avoid blocking threads updating the overlay
     SDL_AtomicLock(&m_OverlayLock);
     for (int i = 0; i < Overlay::OverlayMax; i++) {
         // If we have a staging overlay, we need to transfer ownership to us
         if (m_Overlays[i].hasStagingOverlay) {
-            if (m_Overlays[i].hasOverlay) {
-                texturesToDestroy.push_back(m_Overlays[i].overlay.tex);
-            }
-
-            // Copy the overlay fields from the staging area
-            m_Overlays[i].overlay = m_Overlays[i].stagingOverlay;
-
-            // We now own the staging overlay
+            // The background upload has completed. Reuse the previous texture
+            // as the next staging image instead of allocating on every refresh.
+            std::swap(m_Overlays[i].overlay, m_Overlays[i].stagingOverlay);
             m_Overlays[i].hasStagingOverlay = false;
-            SDL_zero(m_Overlays[i].stagingOverlay);
             m_Overlays[i].hasOverlay = true;
         }
 
-        // If we have an overlay but it's been disabled, free the overlay texture
-        if (m_Overlays[i].hasOverlay && !Session::get()->getOverlayManager().isOverlayEnabled((Overlay::OverlayType)i)) {
-            texturesToDestroy.push_back(m_Overlays[i].overlay.tex);
-            SDL_zero(m_Overlays[i].overlay);
-            m_Overlays[i].hasOverlay = false;
-        }
-
-        // We have an overlay to draw
-        if (m_Overlays[i].hasOverlay) {
+        if (m_Overlays[i].hasOverlay &&
+            Session::get()->getOverlayManager().isOverlayEnabled((Overlay::OverlayType)i)) {
             // Position the overlay
             overlayParts[i].src = { 0, 0, (float)m_Overlays[i].overlay.tex->params.w, (float)m_Overlays[i].overlay.tex->params.h };
             if (i == Overlay::OverlayStatusUpdate) {
@@ -1148,10 +2967,10 @@ void PlVkRenderer::renderFrame(AVFrame *frame)
     SDL_AtomicUnlock(&m_OverlayLock);
 
     SDL_Rect src;
-    src.x = mappedFrame.crop.x0;
-    src.y = mappedFrame.crop.y0;
-    src.w = mappedFrame.crop.x1 - mappedFrame.crop.x0;
-    src.h = mappedFrame.crop.y1 - mappedFrame.crop.y0;
+    src.x = source.crop.x0;
+    src.y = source.crop.y0;
+    src.w = source.crop.x1 - source.crop.x0;
+    src.h = source.crop.y1 - source.crop.y0;
 
     SDL_Rect dst;
     dst.x = targetFrame.crop.x0;
@@ -1167,18 +2986,134 @@ void PlVkRenderer::renderFrame(AVFrame *frame)
     targetFrame.crop.x1 = dst.x + dst.w;
     targetFrame.crop.y1 = dst.y + dst.h;
 
+    targetFrame.num_overlays = int(overlays.size());
+    targetFrame.overlays = overlays.data();
+    return pl_render_image(renderer, &source, &targetFrame, &params);
+}
+
+void PlVkRenderer::renderFrame(AVFrame *frame)
+{
+    pl_frame mappedFrame = {}, targetFrame = {};
+
+    // If waitToRender() failed to get the next swapchain frame, skip
+    // rendering this frame. It probably means the window is occluded.
+    if (!m_HasPendingSwapchainFrame && !m_VrrRenderIntoDeferred) {
+        return;
+    }
+
+    const auto mapStartUs = m_GpuTrace ? LiGetMicroseconds() : 0;
+    const bool mapped = mapAvFrameToPlacebo(frame, &mappedFrame);
+    if (m_GpuTrace && m_VrrPreparingFrame) m_GpuTrace->record({"surface_import",
+        m_GpuTracePts, m_GpuTraceOutputUs, mapStartUs, LiGetMicroseconds(), 0, mapped});
+    if (!mapped) {
+        // This function logs internally.
+        // Submit the pending swapchain frame so swapchain state stays consistent
+        // (VRR preparation cancels its own frame through cancelVrrFrame()).
+        if (m_HasPendingSwapchainFrame && !m_VrrPreparingFrame &&
+                !submitPendingSwapchainFrame()) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "pl_swapchain_submit_frame() failed");
+            queueRenderDeviceReset();
+        }
+        return;
+    }
+
+    // Adjust the swapchain if the colorspace of incoming frames has changed
+    if (!pl_color_space_equal(&mappedFrame.color, &m_LastColorspace)) {
+        m_LastColorspace = mappedFrame.color;
+        SDL_assert(pl_color_space_equal(&mappedFrame.color, &m_LastColorspace));
+
+#ifdef Q_OS_DARWIN
+        // There is a gamma mismatch on macOS between what libplacebo thinks BT.709
+        // should use and what the Metal layer actually displays. Use sRGB for the
+        // swapchain when the incoming frames are BT.709 as a workaround.
+        if (pl_color_space_equal(&mappedFrame.color, &pl_color_space_bt709)) {
+            pl_swapchain_colorspace_hint(m_Swapchain, &pl_color_space_srgb);
+        }
+        else
+#endif
+        {
+            pl_swapchain_colorspace_hint(m_Swapchain, &mappedFrame.color);
+        }
+    }
+
+    pl_frame_from_swapchain(&targetFrame, &m_SwapchainFrame);
+
+#if defined(HAVE_PYROWAVE) && defined(Q_OS_LINUX)
+    if (!m_LoggedPyroWaveRenderFormat && m_PyroWavePool &&
+            m_PyroWavePool->ownsFrame(frame) && m_SwapchainFrame.fbo) {
+        const auto& output = m_SwapchainFrame.fbo->params;
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "PyroWave render formats: source %s %dx%d primaries=%d transfer=%d; "
+                    "output %s %dx%d depth=%d primaries=%d transfer=%d",
+                    av_get_pix_fmt_name(static_cast<AVPixelFormat>(frame->format)),
+                    frame->width, frame->height, int(mappedFrame.color.primaries),
+                    int(mappedFrame.color.transfer), output.format->name, output.w, output.h,
+                    targetFrame.repr.bits.color_depth, int(targetFrame.color.primaries),
+                    int(targetFrame.color.transfer));
+        m_LoggedPyroWaveRenderFormat = true;
+    }
+#endif
+
 #ifndef PLVK_USE_EARLY_RENDER_TO_WAIT
     // For PLVK_USE_EARLY_RENDER_TO_WAIT, we already timed our early render in waitToRender()
     beginRenderTiming();
+    if (m_VrrPreparingFrame) {
+        // VRR leaves this timing span open until its final submit, matching
+        // the legacy render-to-present measurement without submitting here.
+        m_VrrRenderTimingActive = true;
+    }
 #endif
 
     // Render the video image and overlays into the swapchain buffer
-    targetFrame.num_overlays = (int)overlays.size();
-    targetFrame.overlays = overlays.data();
-    if (!pl_render_image(m_Renderer, &mappedFrame, &targetFrame, &pl_render_fast_params)) {
+    auto renderParams = pl_render_fast_params;
+    if (m_GpuTrace && m_VrrPreparingFrame) {
+        renderParams.info_callback = gpuRenderInfo;
+        renderParams.info_priv = this;
+    }
+    const auto renderCpu = m_GpuTrace ? GpuTrace::ThreadSample::capture() : GpuTrace::ThreadSample{};
+    const auto renderStartUs = m_GpuTrace ? LiGetMicroseconds() : 0;
+    const bool renderSucceeded = renderMappedImage(m_Renderer, mappedFrame,
+                                                    targetFrame, renderParams);
+    if (m_GpuTrace && m_VrrPreparingFrame) m_GpuTrace->recordThreadSpan({"render_commands",
+        m_GpuTracePts, m_GpuTraceOutputUs, renderStartUs, LiGetMicroseconds(), 0, renderSucceeded}, renderCpu);
+    if (!renderSucceeded) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "pl_render_image() failed");
         // NB: We must fallthrough to call pl_swapchain_submit_frame()
+    }
+
+    if (m_VrrPreparingFrame) {
+        // The VRR worker owns the target wait. It calls presentFrame()
+        // later, so retain the acquired image instead of submitting here.
+        // Overlay lifetime can end now because libplacebo retains the recorded
+        // work. On Linux hardware mappings, retain the mapped AVFrame and its
+        // imported source textures until their GPU reads actually retire.
+        m_VrrRenderSucceeded = renderSucceeded;
+#ifdef Q_OS_LINUX
+        const AVPixFmtDescriptor* pixelFormat =
+            frame != nullptr ? av_pix_fmt_desc_get(
+                static_cast<AVPixelFormat>(frame->format)) : nullptr;
+        if (pixelFormat != nullptr &&
+                (pixelFormat->flags & AV_PIX_FMT_FLAG_HWACCEL)) {
+            retainVrrSourceFrame(mappedFrame);
+            m_VrrCurrentSourceRetained = true;
+        }
+#ifdef HAVE_PYROWAVE
+        else if (frame && m_PyroWavePool && m_PyroWavePool->ownsFrame(frame)) {
+            // PyroWave uses planar software descriptors for GPU-owned planes.
+            // Retain its pool reference until the recorded reads retire, just
+            // as libplacebo's hardware mapping retains an imported VA surface.
+            // Presentation still waits on Vulkan's render-complete semaphore.
+            // Allocation failure keeps the synchronous completion fallback.
+            if (AVFrame* owner = av_frame_clone(frame)) {
+                retainVrrSourceFrame(mappedFrame, owner);
+                m_VrrCurrentSourceRetained = true;
+            }
+        }
+#endif
+#endif
+        goto UnmapExit;
     }
 
     // Submit the frame for display and swap buffers
@@ -1193,6 +3128,9 @@ void PlVkRenderer::renderFrame(AVFrame *frame)
         SDL_PushEvent(&event);
         goto UnmapExit;
     }
+#if defined(HAS_WAYLAND) && defined(Q_OS_LINUX)
+    if (m_GamescopeRepaint && frame && renderSucceeded) m_GamescopeRepaint->request();
+#endif
 
 #ifndef PLVK_USE_EARLY_RENDER_TO_WAIT
     endRenderTiming();
@@ -1222,10 +3160,6 @@ void PlVkRenderer::renderFrame(AVFrame *frame)
 #endif
 
 UnmapExit:
-    // Delete any textures that need to be destroyed
-    for (pl_tex& texture : texturesToDestroy) {
-        pl_tex_destroy(m_Vulkan->gpu, &texture);
-    }
 
     unmapAvFrameFromPlacebo(frame, &mappedFrame);
 }
@@ -1331,6 +3265,8 @@ bool PlVkRenderer::createOverlay(pl_overlay* overlay, SDL_Surface* surface)
     overlay->coords = PL_OVERLAY_COORDS_DST_FRAME;
     overlay->repr = pl_color_repr_rgb;
     overlay->color = pl_color_space_srgb;
+    overlay->parts = nullptr;
+    overlay->num_parts = 0;
     return true;
 }
 
@@ -1363,6 +3299,9 @@ void PlVkRenderer::notifyOverlayUpdated(Overlay::OverlayType type)
         return;
     }
 
+    if (!m_OverlayCompletion) m_OverlayCompletion = std::make_unique<OverlayCompletion>(m_Vulkan);
+    if (!m_OverlayCompletion->wait(m_Overlays[type].stagingOverlay.tex)) return;
+
     // Make this staging overlay visible to the render thread
     SDL_AtomicLock(&m_OverlayLock);
     SDL_assert(!m_Overlays[type].hasStagingOverlay);
@@ -1372,6 +3311,19 @@ void PlVkRenderer::notifyOverlayUpdated(Overlay::OverlayType type)
 
 bool PlVkRenderer::notifyWindowChanged(PWINDOW_STATE_CHANGE_INFO info)
 {
+    if (info == nullptr) {
+        return false;
+    }
+
+    if (m_VrrRequested &&
+        (info->stateChangeFlags &
+         (WINDOW_STATE_CHANGE_SIZE | WINDOW_STATE_CHANGE_DISPLAY))) {
+        // This callback runs outside the pacing worker. Do not touch
+        // libplacebo here; the worker observes this flag before final submit
+        // and balances any acquired frame before resizing on its next prepare.
+        m_VrrWindowChangePending.store(true);
+    }
+
     // We can transparently handle size and display changes
     return !(info->stateChangeFlags & ~(WINDOW_STATE_CHANGE_SIZE | WINDOW_STATE_CHANGE_DISPLAY));
 }
@@ -1467,4 +3419,28 @@ AVPixelFormat PlVkRenderer::getPreferredPixelFormat(int videoFormat)
     else {
         return AV_PIX_FMT_VULKAN;
     }
+}
+
+QString PlVkRenderer::getCalibrationIdentity()
+{
+    if (!m_Vulkan) return {};
+    VkPhysicalDeviceProperties properties{};
+    fn_vkGetPhysicalDeviceProperties(m_Vulkan->phys_device, &properties);
+    // Persistent presentation mode changes acquisition/native service, so
+    // Immediate and nontearing Mailbox must not seed each other's readiness.
+    QString identity = QString("Vulkan|%1|%2|%3|%4|present-mode=%5")
+        .arg(properties.vendorID).arg(properties.deviceID).arg(properties.driverVersion)
+        .arg(QString::fromLatin1(QByteArray(reinterpret_cast<const char*>(properties.pipelineCacheUUID),
+                                          VK_UUID_SIZE).toHex()))
+        .arg(static_cast<int>(m_VkPresentMode));
+    if (supportsScheduledPresentation()) {
+        const bool gamescope = isGamescopeWsiPresentation(SDL_GetCurrentVideoDriver());
+        if (compositorCadence() != VrrCompositorCadence::Disabled) {
+            identity += gamescope ? "|scheduled=gamescope-source-paced" : "|scheduled=wayland-refresh";
+        }
+        else {
+            identity += "|scheduled=timed";
+        }
+    }
+    return identity;
 }

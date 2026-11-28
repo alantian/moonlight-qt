@@ -50,7 +50,7 @@ win32 {
     }
 
     INCLUDEPATH += $$PWD/../libs/windows/include
-    LIBS += cfgmgr32.lib ws2_32.lib iphlpapi.lib shell32.lib advapi32.lib winmm.lib dxva2.lib ole32.lib gdi32.lib user32.lib d3d9.lib dwmapi.lib dbghelp.lib hid.lib
+    LIBS += dcomp.lib advapi32.lib cfgmgr32.lib ws2_32.lib iphlpapi.lib shell32.lib winmm.lib dxva2.lib ole32.lib gdi32.lib user32.lib d3d9.lib dwmapi.lib dbghelp.lib hid.lib
 }
 macx:!disable-prebuilts {
     !exists($$PWD/../libs/mac) {
@@ -191,6 +191,9 @@ SOURCES += \
     settings/compatfetcher.cpp \
     settings/mappingfetcher.cpp \
     settings/streamingpreferences.cpp \
+    diagnostics/diagnosticcapture.cpp \
+    diagnostics/gputrace.cpp \
+    diagnostics/diagnosticzip.cpp \
     streaming/input/abstouch.cpp \
     streaming/input/gamepad.cpp \
     streaming/input/dualsensehaptics.cpp \
@@ -201,6 +204,8 @@ SOURCES += \
     streaming/input/reltouch.cpp \
     streaming/session.cpp \
     streaming/hostruntimecontrol.cpp \
+    streaming/gpuperformancehold.cpp \
+    streaming/gamescopecomposition.cpp \
     streaming/audio/audio.cpp \
     streaming/audio/renderers/sdlaud.cpp \
     gui/computermodel.cpp \
@@ -212,15 +217,18 @@ SOURCES += \
     settings/mappingmanager.cpp \
     gui/sdlgamepadkeynavigation.cpp \
     streaming/video/overlaymanager.cpp \
+    streaming/vrrratepolicy.cpp \
     streaming/video/pyrowave/pyrowavecalibrator.cpp \
     backend/systemproperties.cpp \
     backend/networkbuffers.cpp \
     wm.cpp
 
 HEADERS += \
+    streaming/input/dualsensetriggers.h \
+    streaming/video/videothreadpriority.h \
+    streaming/video/timinggraph.h \
     streaming/input/dualsensehid.h \
     streaming/input/dualsensebtaudio.h \
-    streaming/input/dualsensetriggers.h \
     ../third-party/saxense/packet.h \
     SDL_compat.h \
     backend/nvaddress.h \
@@ -251,6 +259,13 @@ HEADERS += \
     streaming/session.h \
     streaming/videocallbacks.h \
     streaming/hostruntimecontrol.h \
+    settings/vrrtimingoptions.h \
+    diagnostics/diagnosticcapture.h \
+    diagnostics/gputrace.h \
+    diagnostics/diagnosticzip.h \
+    streaming/gpuperformancehold.h \
+    streaming/video/amddecodepolicy.h \
+    streaming/gamescopecomposition.h \
     streaming/video/pyrowave/pyrowavecalibrator.h \
     streaming/video/pyrowave/pyrowavecalibrationpolicy.h \
     streaming/video/pyrowave/pyrowavebandwidth.h \
@@ -262,6 +277,7 @@ HEADERS += \
     gui/onlinecomputerentries.h \
     gui/appmodel.h \
     streaming/video/decoder.h \
+    streaming/vrrratepolicy.h \
     streaming/bandwidth.h \
     streaming/streamutils.h \
     backend/autoupdatechecker.h \
@@ -269,8 +285,11 @@ HEADERS += \
     settings/mappingmanager.h \
     gui/sdlgamepadkeynavigation.h \
     streaming/video/overlaymanager.h \
+    streaming/video/clientpacingwarning.h \
+    streaming/video/pyrowave/pyrowavepacketlosswarning.h \
     backend/systemproperties.h \
-    backend/networkbuffers.h
+    backend/networkbuffers.h \
+    windowsvblankvirtualization.h
 
 # Platform-specific renderers and decoders
 ffmpeg {
@@ -282,15 +301,42 @@ ffmpeg {
         streaming/video/ffmpeg-renderers/genhwaccel.cpp \
         streaming/video/ffmpeg-renderers/sdlvid.cpp \
         streaming/video/ffmpeg-renderers/swframemapper.cpp \
-        streaming/video/ffmpeg-renderers/pacer/pacer.cpp
+        streaming/video/ffmpeg-renderers/pacer/pacer.cpp \
+        streaming/video/ffmpeg-renderers/pacer/vrrpacingworker.cpp \
+        streaming/video/ffmpeg-renderers/pacer/vrrpacingtrace.cpp \
+        streaming/video/ffmpeg-renderers/pacer/vrr/vrrtimingcontroller.cpp \
+        streaming/video/ffmpeg-renderers/pacer/vrr/vrrtargetwaiter.cpp
 
     HEADERS += \
         streaming/video/ffmpeg.h \
+        streaming/video/incomingframetiming.h \
         streaming/video/ffmpeg-renderers/renderer.h \
         streaming/video/ffmpeg-renderers/genhwaccel.h \
         streaming/video/ffmpeg-renderers/sdlvid.h \
         streaming/video/ffmpeg-renderers/swframemapper.h \
-        streaming/video/ffmpeg-renderers/pacer/pacer.h
+        streaming/video/ffmpeg-renderers/pacer/pacer.h \
+        streaming/video/ffmpeg-renderers/pacer/pacertelemetry.h \
+        streaming/video/ffmpeg-renderers/pacer/vrrpacingworker.h \
+        streaming/video/ffmpeg-renderers/ivrrframepresenter.h \
+        streaming/video/ffmpeg-renderers/pacer/vrr/vrrtypes.h \
+        streaming/video/ffmpeg-renderers/pacer/vrr/inputbuffer.h \
+        streaming/video/ffmpeg-renderers/pacer/vrr/inputgoalbuffer.h \
+        streaming/video/ffmpeg-renderers/pacer/vrr/intervalscore.h \
+        streaming/video/ffmpeg-renderers/pacer/vrr/phasetrajectory.h \
+        streaming/video/ffmpeg-renderers/pacer/vrr/presentationtiming.h \
+        streaming/video/ffmpeg-renderers/pacer/vrr/prediction.h \
+        streaming/video/ffmpeg-renderers/pacer/vrr/readinesswindow.h \
+        streaming/video/ffmpeg-renderers/pacer/vrr/smoothnessfeedback.h \
+        streaming/video/ffmpeg-renderers/pacer/vrr/vrrtimingcontroller.h \
+        streaming/video/ffmpeg-renderers/pacer/vrr/inputlayercadence.h \
+        streaming/video/ffmpeg-renderers/pacer/vrr/receivedriftclock.h \
+        streaming/video/ffmpeg-renderers/pacer/vrr/inputcoveragehistory.h \
+        streaming/video/ffmpeg-renderers/pacer/vrr/extrabufferslew.h \
+        streaming/video/ffmpeg-renderers/pacer/vrr/sourcegapsmoothing.h \
+        streaming/video/ffmpeg-renderers/pacer/vrr/vrrframedroppolicy.h \
+        streaming/video/ffmpeg-renderers/pacer/vrr/vrrcatchup.h \
+        streaming/video/ffmpeg-renderers/pacer/vrr/receivedeadline.h \
+        streaming/video/ffmpeg-renderers/pacer/vrr/vrrtargetwaiter.h
 }
 libva {
     message(VAAPI renderer selected)
@@ -378,7 +424,14 @@ libplacebo {
         streaming/video/ffmpeg-renderers/plvk.cpp \
         streaming/video/ffmpeg-renderers/plvk_c.c
     HEADERS += \
-        streaming/video/ffmpeg-renderers/plvk.h
+        streaming/video/ffmpeg-renderers/plvk.h \
+        streaming/video/ffmpeg-renderers/vrrpreparedframe.h \
+        streaming/video/ffmpeg-renderers/plvkpresentation.h \
+        streaming/video/ffmpeg-renderers/plvkswapchain.h
+    linux {
+        SOURCES += streaming/video/ffmpeg-renderers/vulkantiming.cpp
+        HEADERS += streaming/video/ffmpeg-renderers/vulkantiming.h
+    }
 
     macx {
         SOURCES += streaming/video/ffmpeg-renderers/plvk_objc.mm
@@ -426,14 +479,23 @@ win32:!winrt {
     SOURCES += \
         streaming/video/ffmpeg-renderers/dxva2.cpp \
         streaming/video/ffmpeg-renderers/d3d11va.cpp \
+        streaming/video/ffmpeg-renderers/d3d11composition.cpp \
         streaming/video/ffmpeg-renderers/d3d11pyrowave.cpp \
         streaming/video/ffmpeg-renderers/pacer/dxvsyncsource.cpp
 
     HEADERS += \
         streaming/video/ffmpeg-renderers/dxva2.h \
         streaming/video/ffmpeg-renderers/d3d11va.h \
+        streaming/video/ffmpeg-renderers/d3d11composition.h \
+        streaming/video/ffmpeg-renderers/compositionpresentpolicy.h \
         streaming/video/ffmpeg-renderers/d3d11pyrowave.h \
         streaming/video/pyrowave/pyrowavesurfaces.h \
+        streaming/video/ffmpeg-renderers/presentationclock.h \
+        streaming/video/ffmpeg-renderers/dxgipresent.h \
+        streaming/video/ffmpeg-renderers/dxgiwaitable.h \
+        streaming/video/ffmpeg-renderers/d3d11decodecompletion.h \
+        streaming/video/ffmpeg-renderers/d3d11fencewait.h \
+        streaming/video/ffmpeg-renderers/d3d11presentpolicy.h \
         streaming/video/ffmpeg-renderers/pacer/dxvsyncsource.h
 }
 macx {
@@ -442,10 +504,12 @@ macx {
     SOURCES += \
         streaming/video/ffmpeg-renderers/vt_base.mm \
         streaming/video/ffmpeg-renderers/vt_avsamplelayer.mm \
-        streaming/video/ffmpeg-renderers/vt_metal.mm
+        streaming/video/ffmpeg-renderers/vt_metal.mm \
+        streaming/video/ffmpeg-renderers/macdisplaytiming.mm
 
     HEADERS += \
-        streaming/video/ffmpeg-renderers/vt.h
+        streaming/video/ffmpeg-renderers/vt.h \
+        streaming/video/ffmpeg-renderers/macdisplaytiming.h
 }
 discord-rpc {
     message(Discord integration enabled)
@@ -474,17 +538,29 @@ gpuslow {
     DEFINES += GL_IS_SLOW VULKAN_IS_SLOW
 }
 wayland {
+    linux {
+        SOURCES += streaming/video/ffmpeg-renderers/gamescoperepaint.cpp \
+                   streaming/video/ffmpeg-renderers/protocols/gamescope-private-protocol.c
+        HEADERS += streaming/video/ffmpeg-renderers/gamescoperepaint.h \
+                   streaming/video/ffmpeg-renderers/protocols/gamescope-private-client-protocol.h
+    }
     message(Wayland extensions enabled)
 
     DEFINES += HAS_WAYLAND
     SOURCES += streaming/video/ffmpeg-renderers/pacer/waylandvsyncsource.cpp
+    SOURCES += streaming/video/ffmpeg-renderers/waylandfeedback/wayland.cpp \
+               streaming/video/ffmpeg-renderers/protocols/presentation-time-protocol.c
+    HEADERS += streaming/video/ffmpeg-renderers/waylandfeedback/wayland.h
     HEADERS += streaming/video/ffmpeg-renderers/pacer/waylandvsyncsource.h
 }
 
 # PyroWave decoding runs on Vulkan. Windows shares D3D11 surfaces; Linux
 # presents the decoded planes through libplacebo. Nonary's macOS path (MoltenVK
 # images exported to Metal, sources listed below) presents through its Metal
-# VRR presenter, which is not ported, so macOS builds leave PyroWave off.
+# VRR presenter in vt_metal.mm. That presenter now comes with the VRR pacer
+# port, but this fork cannot build or test macOS, so macOS builds still leave
+# PyroWave off; enabling it is a matching macx block plus the SUBDIRS entry in
+# moonlight-qt.pro, as on Nonary/moonlight-qt.
 win32:!winrt:contains(QT_ARCH, x86_64):!disable-pyrowave {
     message(PyroWave decoder enabled)
     CONFIG += pyrowave
@@ -523,6 +599,7 @@ pyrowave {
     else:unix: LIBS += -L$$OUT_PWD/../pyrowave/ -lpyrowave
     win32: LIBS += -luser32
 }
+
 
 RESOURCES += \
     resources.qrc \
@@ -655,3 +732,8 @@ macx {
 
 VERSION = "$$cat(version.txt)"
 DEFINES += VERSION_STR=\\\"$$cat(version.txt)\\\"
+
+SOURCES += $$PWD/streaming/video/ffmpeg-renderers/pacer/vrr/profile.cpp
+
+# Compact presentation-only stats formatter.
+HEADERS += streaming/video/performancestats.h

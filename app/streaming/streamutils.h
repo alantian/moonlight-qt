@@ -26,6 +26,15 @@ public:
     static
     int getDisplayRefreshRate(SDL_Window* window);
 
+    // Unlike getDisplayRefreshRate(), this does not guess 60 Hz.  It is used
+    // to decide whether a session may enter the opt-in VRR path, where an
+    // invented refresh rate would produce an invalid pacing configuration.
+    static
+    bool tryGetDisplayRefreshRate(SDL_Window* window, int& outHz, bool preferNativeMaximum = true);
+
+    static bool ultraLowLatencyVrrPlatformSupported();
+    static bool supportsUltraLowLatencyVrr(SDL_Window* window, int refreshHz, bool hdr = false);
+
     static
     bool hasFastAes();
 
