@@ -2736,6 +2736,25 @@ void Session::exec()
             SDL_PumpEvents();
             SDL_FlushEvent(SDL_RENDER_DEVICE_RESET);
 
+            // Fixed presentation keeps stock Moonlight's rule: judge V-sync
+            // against the streaming window's current display on every decoder
+            // (re)creation. The initialize() snapshot came from the test window
+            // and goes stale when the window moves to a display with another
+            // refresh rate. Only an active VRR session keeps its snapshot.
+            if (!m_PresentationSettings.enableVrr) {
+                int displayHz = StreamUtils::getDisplayRefreshRate(m_Window);
+                bool enableVsync = m_Preferences->enableVsync;
+                if (enableVsync && displayHz + 5 < m_StreamConfig.fps) {
+                    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                                "Disabling V-sync because refresh rate limit exceeded");
+                    enableVsync = false;
+                }
+                m_PresentationSettings.effectiveVsync = enableVsync;
+                // A rejected VRR request keeps its paced fixed-V-sync fallback.
+                m_PresentationSettings.enableFramePacing = enableVsync &&
+                    (m_Preferences->framePacing || m_Preferences->enableVrr);
+            }
+
             // Choose a new decoder (hopefully the same one, but possibly not
             // if a GPU was removed).  Reset paths intentionally reuse the
             // presentation snapshot from Session::initialize() rather than
