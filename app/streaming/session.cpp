@@ -1637,6 +1637,7 @@ bool Session::startConnectionAsync()
                       enableGameOptimizations,
                       m_Preferences->playAudioOnHost,
                       m_InputHandler->getAttachedGamepadMask(),
+                      m_InputHandler->getAttachedPlayStationGamepadMask(),
                       !m_Preferences->multiController,
                       rtspSessionUrl,
                       launchWarning);

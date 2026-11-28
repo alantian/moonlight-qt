@@ -132,6 +132,8 @@ public:
 
     int getAttachedGamepadMask();
 
+    int getAttachedPlayStationGamepadMask();
+
     void raiseAllKeys();
 
     void notifyMouseLeave();
