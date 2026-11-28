@@ -131,9 +131,7 @@ bool NvComputer::isEqualSerialized(const NvComputer &that) const
 
 void NvComputer::sortAppList()
 {
-    std::stable_sort(appList.begin(), appList.end(), [](const NvApp& app1, const NvApp& app2) {
-       return app1.name.toLower() < app2.name.toLower();
-    });
+    std::stable_sort(appList.begin(), appList.end(), NvApp::lessThan);
 }
 
 NvComputer::NvComputer(NvHTTP& http, QString serverInfo)

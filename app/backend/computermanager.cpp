@@ -757,6 +757,55 @@ bool ComputerManager::requestHostSleep(NvComputer* computer)
     return true;
 }
 
+class PendingHostActionTask : public QObject, public QRunnable
+{
+    Q_OBJECT
+public:
+    PendingHostActionTask(NvAddress address, uint16_t port, QSslCertificate certificate, NvApp app, bool autoConfirm)
+        : m_Address(address), m_Port(port), m_Certificate(certificate), m_App(app), m_AutoConfirm(autoConfirm) {}
+signals:
+    void completed(QString message, bool success);
+private:
+    void run() override
+    {
+        QString message;
+        bool success = true;
+        try {
+            NvHTTP http(m_Address, m_Port, m_Certificate, true);
+            bool needsConfirmation;
+            message = http.performHostAction(m_App, needsConfirmation);
+            if (needsConfirmation && m_AutoConfirm) {
+                message = http.performHostAction(m_App, needsConfirmation);
+            }
+        } catch (const GfeHttpResponseException& e) {
+            success = false;
+            message = e.toQString();
+        } catch (const QtNetworkReplyException& e) {
+            success = false;
+            message = e.toQString();
+        }
+        emit completed(message, success);
+    }
+    NvAddress m_Address;
+    uint16_t m_Port;
+    QSslCertificate m_Certificate;
+    NvApp m_App;
+    bool m_AutoConfirm;
+};
+
+void ComputerManager::performHostAction(NvComputer* computer, const NvApp& app, bool autoConfirm)
+{
+    QReadLocker lock(&computer->lock);
+    const QString uuid = computer->uuid;
+    // Snapshot transport state; the worker never retains a possibly deleted computer.
+    auto* task = new PendingHostActionTask(computer->activeAddress, computer->activeHttpsPort,
+                                           computer->serverCert, app, autoConfirm);
+    connect(task, &PendingHostActionTask::completed, this, [this, uuid](const QString& message, bool success) {
+        emit hostActionCompleted(uuid, message, success);
+    });
+    QThreadPool::globalInstance()->start(task);
+}
+
 void ComputerManager::stopPollingAsync()
 {
     QWriteLocker lock(&m_Lock);

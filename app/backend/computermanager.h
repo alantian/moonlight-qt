@@ -238,6 +238,11 @@ public:
 
     bool requestHostSleep(NvComputer* computer);
 
+    // Vibeshine Disconnect Monitor/Input / Terminate tiles (see NvHTTP::performHostAction).
+    // If autoConfirm is set and the host asks for the tile to be launched again to
+    // confirm, that second request is sent once (the user already confirmed in our UI).
+    void performHostAction(NvComputer* computer, const NvApp& app, bool autoConfirm);
+
     QVector<NvComputer*> getComputers();
 
     // True if any known host advertises PyroWave (see NvComputer::isPyroWaveKnownAdvertised())
@@ -260,6 +265,8 @@ signals:
     void quitAppCompleted(QVariant error);
 
     void hostSleepCompleted(QString uuid, QString error);
+
+    void hostActionCompleted(QString uuid, QString message, bool success);
 
 private slots:
     void handleAboutToQuit();

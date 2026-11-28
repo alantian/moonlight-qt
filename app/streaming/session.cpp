@@ -1396,9 +1396,12 @@ private:
     void run() override
     {
         // Only quit the running app if our session terminated gracefully
+        // Never quit the host app from a Vibeshine remote-session join: the
+        // game belongs to another client (or keeps running for it).
         bool shouldQuit =
                 !m_Session->m_UnexpectedTermination &&
-                m_Session->m_Preferences->quitAppAfter;
+                m_Session->m_Preferences->quitAppAfter &&
+                !m_Session->m_App.isHostControl();
 
         // Notify the UI
         if (shouldQuit) {
@@ -1724,9 +1727,12 @@ bool Session::startConnectionAsync()
 {
     m_HostLaunchWarning.clear();
     // The UI should have ensured the old game was already quit
-    // if we decide to stream a different game.
+    // if we decide to stream a different game. Vibeshine host controls
+    // (Remote Monitor/Input, Resume, the running-game copy) join beside
+    // the running game instead.
     Q_ASSERT(m_Computer->currentGameId == 0 ||
-             m_Computer->currentGameId == m_App.id);
+             m_Computer->currentGameId == m_App.id ||
+             m_App.isHostControl());
 
     bool enableGameOptimizations;
     if (m_Computer->isNvidiaServerSoftware) {
@@ -1756,7 +1762,9 @@ bool Session::startConnectionAsync()
 
     try {
         NvHTTP http(m_Computer);
-        http.startApp(m_Computer->currentGameId != 0 ? "resume" : "launch",
+        // Vibeshine dispatches its host controls only from /launch; /resume
+        // would just reattach to the running game.
+        http.startApp((m_Computer->currentGameId != 0 && !m_App.isHostControl()) ? "resume" : "launch",
                       m_Computer->isNvidiaServerSoftware,
                       m_App.id, &m_StreamConfig,
                       enableGameOptimizations,
@@ -1771,6 +1779,12 @@ bool Session::startConnectionAsync()
                       rtspSessionUrl,
                       launchWarning);
     } catch (const GfeHttpResponseException& e) {
+        if (e.getStatusCode() == 410 && m_App.isHostControl()) {
+            // Vibeshine finished a host control without a stream; its message
+            // is the result, not an error.
+            emit displayLaunchError(QString::fromUtf8(e.getStatusMessage()));
+            return false;
+        }
         emit displayLaunchError(tr("Host returned error: %1").arg(e.toQString()));
         return false;
     } catch (const QtNetworkReplyException& e) {
@@ -1909,6 +1923,11 @@ bool Session::startConnectionAsync()
     }
 
     m_HostLaunchWarning = LaunchWarning::text(launchWarning);
+    if (m_App.hostControl() == NvApp::HostControl::RemoteInput) {
+        // Vibeshine Remote Input streams a black picture; make that expected.
+        QString note = tr("Input only: your keyboard, mouse and controllers drive the host. No video is streamed.");
+        m_HostLaunchWarning = m_HostLaunchWarning.isEmpty() ? note : note + "\n" + m_HostLaunchWarning;
+    }
     emit connectionStarted();
     return true;
 }

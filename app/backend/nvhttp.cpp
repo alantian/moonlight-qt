@@ -17,6 +17,8 @@
 #include <QNetworkProxy>
 #include <QUdpSocket>
 #include <stdexcept>
+#include <QRandomGenerator>
+#include <climits>
 
 #define FAST_FAIL_TIMEOUT_MS 2000
 #define REQUEST_TIMEOUT_MS 5000
@@ -412,6 +414,48 @@ NvHTTP::startApp(QString verb,
     launchWarning = LaunchWarning::parse(response);
 }
 
+QString
+NvHTTP::performHostAction(const NvApp& app, bool& needsConfirmation)
+{
+    needsConfirmation = false;
+
+    // The host requires the usual launch parameters to be present even though
+    // an action never creates a stream. Use a throwaway input key.
+    QByteArray riKey(16, 0);
+    for (int i = 0; i < riKey.size(); i++) {
+        riKey[i] = (char)QRandomGenerator::global()->generate();
+    }
+
+    QString response =
+            openConnectionToString(m_BaseUrlHttps,
+                                   "launch",
+                                   "appid="+QString::number(app.id)+
+                                   "&appuuid="+QString::fromLatin1(QUrl::toPercentEncoding(app.uuid))+
+                                   "&rikey="+riKey.toHex()+
+                                   "&rikeyid="+QString::number(QRandomGenerator::global()->bounded(1, INT_MAX))+
+                                   "&localAudioPlayMode=0",
+                                   LAUNCH_TIMEOUT_MS);
+
+    qInfo() << "Host action response:" << response;
+
+    try {
+        verifyResponseStatus(response);
+    } catch (const GfeHttpResponseException& e) {
+        if (e.getStatusCode() == 410) {
+            // 410 is Vibeshine's (Apollo-style) "action completed, no stream"
+            // reply. The same code also carries "launch ... again within 60
+            // seconds to confirm" prompts; only the wording tells them apart.
+            QString message = QString::fromUtf8(e.getStatusMessage());
+            needsConfirmation = message.contains(QLatin1String("again within"), Qt::CaseInsensitive);
+            return message;
+        }
+        throw;
+    }
+
+    // A 200 means the host unexpectedly treated this as a normal launch.
+    return QString();
+}
+
 void
 NvHTTP::quitApp()
 {
@@ -546,6 +590,10 @@ NvHTTP::getAppList()
                 }
                 else if (XML_NAME_EQUALS(name, "IsAppCollectorGame")) {
                     apps.last().isAppCollectorGame = xmlReader.readElementText() == "1";
+                }
+                else if (XML_NAME_EQUALS(name, "UUID")) {
+                    // Sunshine-family hosts; used to recognise Vibeshine host controls
+                    apps.last().uuid = xmlReader.readElementText().trimmed();
                 }
                 else if (XML_NAME_EQUALS(name, "ArtVersion")) {
                     // Vibeshine extension used as part of the box art cache key

@@ -33,8 +33,14 @@ CenteredGridView {
         currentIndex = -1
     }
 
+    function hostActionCompleted(message, success)
+    {
+        hostActionDialog.showResult(message, success)
+    }
+
     StackView.onActivated: {
         appModel.computerLost.connect(computerLost)
+        appModel.hostActionCompleted.connect(hostActionCompleted)
         activated = true
 
         // Highlight the first item if a gamepad is connected
@@ -58,6 +64,7 @@ CenteredGridView {
 
     StackView.onDeactivating: {
         appModel.computerLost.disconnect(computerLost)
+        appModel.hostActionCompleted.disconnect(hostActionCompleted)
         activated = false
     }
 
@@ -176,6 +183,31 @@ CenteredGridView {
             }
         }
 
+        // Vibeshine remote-session controls: label them even when the host
+        // provides artwork, so they read as host controls, not games.
+        Rectangle {
+            visible: model.hostControl !== "" && !appIcon.isPlaceholder
+            anchors.left: appIcon.left
+            anchors.right: appIcon.right
+            anchors.bottom: appIcon.bottom
+            height: hostControlLabel.implicitHeight + 12
+            color: "#C0202020"
+
+            Label {
+                id: hostControlLabel
+                anchors.fill: parent
+                text: model.name
+                font.pointSize: 13
+                leftPadding: 8
+                rightPadding: 8
+                verticalAlignment: Text.AlignVCenter
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                elide: Text.ElideRight
+                maximumLineCount: 2
+            }
+        }
+
         Loader {
             id: appNameTextLoader
             active: appIcon.isPlaceholder
@@ -205,6 +237,36 @@ CenteredGridView {
 
         function launchOrResumeSelectedApp(quitExistingApp)
         {
+            if (model.hostAction) {
+                // Vibeshine Disconnect/Terminate: the host performs the action
+                // and replies with a message; there is no stream to start.
+                if (!quitExistingApp) {
+                    // Never fire an action from Direct Launch
+                    return
+                }
+                if (model.hostControl === "terminate") {
+                    terminateDialog.appIndex = index
+                    terminateDialog.open()
+                }
+                else {
+                    hostActionDialog.start(model.name, index, false)
+                }
+                return
+            }
+
+            if (model.hostControl !== "") {
+                // Vibeshine Remote Monitor/Input, Resume and the running-game copy
+                // join beside the running game, so never ask to quit it.
+                var hostControlSegue = Qt.createComponent("StreamSegue.qml")
+                stackView.push(hostControlSegue.createObject(stackView, {
+                                                   "appName": model.name,
+                                                   "session": appModel.createSessionForApp(index),
+                                                   "isResume": model.hostControl === "resume" ||
+                                                               model.hostControl === "runningGame"
+                                               }))
+                return
+            }
+
             var runningId = appModel.getRunningAppId()
             if (runningId !== 0 && runningId !== model.appid) {
                 if (quitExistingApp) {
@@ -309,7 +371,7 @@ CenteredGridView {
                     checked: model.directLaunch
                     text: qsTr("Direct Launch")
                     onTriggered: appModel.setAppDirectLaunch(model.index, !model.directLaunch)
-                    enabled: !model.hidden
+                    enabled: !model.hidden && !model.hostAction
 
                     ToolTip.text: qsTr("Launch this app immediately when the host is selected, bypassing the app selection grid.")
                     ToolTip.delay: 1000
@@ -372,6 +434,48 @@ CenteredGridView {
         }
 
         onAccepted: quitApp()
+    }
+
+    NavigableMessageDialog {
+        id: terminateDialog
+        property int appIndex: 0
+        title: qsTr("Terminate stream")
+        text: qsTr("Close the active stream and its app on the host? Remote Monitor and Remote Input clients stay connected.")
+        standardButtons: Dialog.Yes | Dialog.No
+
+        onAccepted: hostActionDialog.start(title, appIndex, true)
+    }
+
+    NavigableMessageDialog {
+        id: hostActionDialog
+        property bool pending: false
+
+        function start(actionName, appIndex, autoConfirm)
+        {
+            title = actionName
+            text = qsTr("Waiting for the host...")
+            imageSrc = ""
+            showSpinner = true
+            standardButtons = Dialog.NoButton
+            pending = true
+            open()
+            appModel.performHostAction(appIndex, autoConfirm)
+        }
+
+        function showResult(message, success)
+        {
+            pending = false
+            showSpinner = false
+            text = message.length > 0 ? message : qsTr("Done.")
+            imageSrc = success ? "qrc:/res/baseline-check_circle_outline-24px.svg" :
+                                 "qrc:/res/baseline-error_outline-24px.svg"
+            standardButtons = Dialog.Ok
+            if (!visible) {
+                open()
+            }
+        }
+
+        closePolicy: pending ? Popup.NoAutoClose : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
     }
 
     ScrollBar.vertical: ScrollBar {}
