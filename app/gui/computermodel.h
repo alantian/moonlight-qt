@@ -16,7 +16,8 @@ class ComputerModel : public QAbstractListModel
         WakeableRole,
         StatusUnknownRole,
         ServerSupportedRole,
-        DetailsRole
+        DetailsRole,
+        SleepSupportedRole
     };
 
 public:
@@ -41,6 +42,9 @@ public:
 
     Q_INVOKABLE void wakeComputer(int computerIndex);
 
+    // Vibeshine power action v1 (only offered when serverinfo advertises it)
+    Q_INVOKABLE bool requestHostSleep(int computerIndex);
+
     Q_INVOKABLE void renameComputer(int computerIndex, QString name);
 
     Q_INVOKABLE Session* createSessionForCurrentGame(int computerIndex);
@@ -48,6 +52,7 @@ public:
 signals:
     void pairingCompleted(QVariant error);
     void connectionTestCompleted(int result, QString blockedPorts);
+    void hostSleepCompleted(QString computerName, QString error);
 
 private slots:
     void handleComputerStateChanged(NvComputer* computer);

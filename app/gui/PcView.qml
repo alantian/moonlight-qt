@@ -79,6 +79,7 @@ CenteredGridView {
         model.initialize(ComputerManager)
         model.pairingCompleted.connect(pairingComplete)
         model.connectionTestCompleted.connect(testConnectionDialog.connectionTestComplete)
+        model.hostSleepCompleted.connect(sleepResultDialog.sleepComplete)
         return model
     }
 
@@ -190,6 +191,15 @@ CenteredGridView {
                     text: qsTr("Wake PC")
                     onTriggered: computerModel.wakeComputer(index)
                     visible: !model.online && model.wakeable
+                }
+                NavigableMenuItem {
+                    text: qsTr("Sleep Host")
+                    onTriggered: {
+                        sleepPcDialog.pcIndex = index
+                        sleepPcDialog.pcName = model.name
+                        sleepPcDialog.open()
+                    }
+                    visible: model.sleepSupported
                 }
                 NavigableMenuItem {
                     text: qsTr("Test Network")
@@ -318,6 +328,40 @@ CenteredGridView {
 
         onAccepted: {
             computerModel.deleteComputer(pcIndex)
+        }
+    }
+
+    NavigableMessageDialog {
+        id: sleepPcDialog
+        property int pcIndex : -1
+        property string pcName : ""
+        title: qsTr("Sleep Host")
+        text: qsTr("Put '%1' to sleep? All host applications and streaming sessions must be closed first. You will need Wake-on-LAN or physical access to wake it again.").arg(pcName)
+        standardButtons: Dialog.Yes | Dialog.No
+
+        onAccepted: {
+            if (!computerModel.requestHostSleep(pcIndex)) {
+                sleepResultDialog.sleepComplete(pcName, qsTr("Sleep is unavailable or a request is already pending."))
+            }
+        }
+    }
+
+    NavigableMessageDialog {
+        id: sleepResultDialog
+        title: qsTr("Sleep Host")
+        standardButtons: Dialog.Ok
+
+        function sleepComplete(pcName, error)
+        {
+            if (error.length > 0) {
+                text = error
+                imageSrc = "qrc:/res/baseline-error_outline-24px.svg"
+            }
+            else {
+                text = qsTr("'%1' accepted the sleep request.").arg(pcName)
+                imageSrc = "qrc:/res/baseline-check_circle_outline-24px.svg"
+            }
+            open()
         }
     }
 

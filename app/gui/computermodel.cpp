@@ -12,6 +12,18 @@ void ComputerModel::initialize(ComputerManager* computerManager)
             this, &ComputerModel::handleComputerStateChanged);
     connect(m_ComputerManager, &ComputerManager::pairingCompleted,
             this, &ComputerModel::handlePairingCompleted);
+    connect(m_ComputerManager, &ComputerManager::hostSleepCompleted,
+            this, [this](const QString& uuid, const QString& error) {
+        QString name = uuid;
+        for (NvComputer* computer : m_Computers) {
+            QReadLocker lock(&computer->lock);
+            if (computer->uuid == uuid) {
+                name = computer->name;
+                break;
+            }
+        }
+        emit hostSleepCompleted(name, error);
+    });
 
     m_Computers = m_ComputerManager->getComputers();
 }
@@ -42,6 +54,11 @@ QVariant ComputerModel::data(const QModelIndex& index, int role) const
         return computer->state == NvComputer::CS_UNKNOWN;
     case ServerSupportedRole:
         return computer->isSupportedServerVersion;
+    case SleepSupportedRole:
+        // Advertised only by Vibeshine to paired clients with sleep permission
+        return computer->state == NvComputer::CS_ONLINE &&
+               computer->pairState == NvComputer::PS_PAIRED &&
+               computer->sleepActionSupportedAndAllowed;
     case DetailsRole: {
         QString state, pairState;
 
@@ -110,6 +127,7 @@ QHash<int, QByteArray> ComputerModel::roleNames() const
     names[StatusUnknownRole] = "statusUnknown";
     names[ServerSupportedRole] = "serverSupported";
     names[DetailsRole] = "details";
+    names[SleepSupportedRole] = "sleepSupported";
 
     return names;
 }
@@ -170,6 +188,13 @@ void ComputerModel::wakeComputer(int computerIndex)
 
     DeferredWakeHostTask* wakeTask = new DeferredWakeHostTask(m_Computers[computerIndex]);
     QThreadPool::globalInstance()->start(wakeTask);
+}
+
+bool ComputerModel::requestHostSleep(int computerIndex)
+{
+    Q_ASSERT(computerIndex >= 0 && computerIndex < m_Computers.count());
+
+    return m_ComputerManager->requestHostSleep(m_Computers[computerIndex]);
 }
 
 void ComputerModel::renameComputer(int computerIndex, QString name)

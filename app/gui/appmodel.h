@@ -19,7 +19,6 @@ class AppModel : public QAbstractListModel
         AppIdRole,
         DirectLaunchRole,
         AppCollectorGameRole,
-        SleepActionRole,
     };
 
 public:
@@ -38,8 +37,6 @@ public:
 
     Q_INVOKABLE void quitRunningApp();
 
-    Q_INVOKABLE void requestHostSleep();
-
     Q_INVOKABLE void setAppHidden(int appIndex, bool hidden);
 
     Q_INVOKABLE void setAppDirectLaunch(int appIndex, bool directLaunch);
@@ -57,7 +54,6 @@ private slots:
 
 signals:
     void computerLost();
-    void hostSleepCompleted(QString error);
 
 private:
     void updateAppList(QVector<NvApp> newList);
@@ -66,9 +62,7 @@ private:
 
     bool isAppCurrentlyVisible(const NvApp& app);
 
-    void updateSleepAction();
-    bool m_SleepActionVisible = false;
-    NvComputer* m_Computer = nullptr;
+    NvComputer* m_Computer;
     BoxArtManager m_BoxArtManager;
     ComputerManager* m_ComputerManager;
     QVector<NvApp> m_VisibleApps, m_AllApps;
