@@ -162,7 +162,7 @@ public:
 signals:
     void stageStarting(QString stage);
 
-    void stageFailed(QString stage, int errorCode, QString failingPorts);
+    void stageFailed(QString stage, int errorCode, QString failingPorts, QString hint);
 
     void connectionStarted();
 
