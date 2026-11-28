@@ -769,10 +769,26 @@ bool PlVkRenderer::supportsUltraLowLatencyOnWindow(SDL_Window* window, int refre
 }
 #endif
 
+pl_render_params PlVkRenderer::videoRenderParams() const
+{
+    pl_render_params params = pl_render_fast_params;
+    if (m_HighQualityUpscaling) {
+        // Only the upscaler changes: downscaling, debanding, peak detection
+        // and the rest of the fast path stay as they are.
+        params.upscaler = &pl_filter_ewa_lanczossharp;
+    }
+    return params;
+}
+
 bool PlVkRenderer::initialize(PDECODER_PARAMETERS params)
 {
     m_Window = params->window;
     m_MaxVideoFps = params->frameRate;
+    m_HighQualityUpscaling = params->enableVideoSuperResolution;
+    if (m_HighQualityUpscaling) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Video Super Resolution: using libplacebo EWA Lanczos (sharp) upscaling");
+    }
 
     unsigned int instanceExtensionCount = 0;
     if (!SDL_Vulkan_GetInstanceExtensions(params->window, &instanceExtensionCount, nullptr)) {
@@ -2266,7 +2282,7 @@ void PlVkRenderer::prepareImage(const std::shared_ptr<PreparedImage>& image)
         image->sourceColor = source.color;
         pl_frame_from_swapchain(&target, &image->target);
         rendered = renderMappedImage(m_PreparationRenderer, source, target,
-                                     pl_render_fast_params);
+                                     videoRenderParams());
         pl_gpu_flush(m_Vulkan->gpu);
     }
     image->timing.renderEndUs = LiGetMicroseconds();
@@ -3066,7 +3082,7 @@ void PlVkRenderer::renderFrame(AVFrame *frame)
 #endif
 
     // Render the video image and overlays into the swapchain buffer
-    auto renderParams = pl_render_fast_params;
+    auto renderParams = videoRenderParams();
     if (m_GpuTrace && m_VrrPreparingFrame) {
         renderParams.info_callback = gpuRenderInfo;
         renderParams.info_priv = this;
