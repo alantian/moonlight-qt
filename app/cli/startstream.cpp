@@ -126,9 +126,11 @@ public:
                 if (-1 != index) {
                     app = m_Computer->appList[index];
                     m_TimeoutTimer->stop();
-                    // Vibeshine host controls (e.g. another Remote Monitor
-                    // screen) join beside the running game; never quit it.
-                    if (isNotStreaming() || isStreamingApp(app) || app.isHostControl()) {
+                    // Vibeshine streamable host controls (e.g. another Remote
+                    // Monitor screen) join beside the running game; never quit it.
+                    // Host actions (Disconnect/Terminate) don't get that bypass.
+                    if (isNotStreaming() || isStreamingApp(app) ||
+                            (app.isHostControl() && !app.isHostAction())) {
                         m_State = StateStartSession;
                         session = new Session(m_Computer, app, m_Preferences);
                         emit q->sessionCreated(app.name, session);

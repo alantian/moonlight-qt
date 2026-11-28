@@ -1,9 +1,5 @@
 #include "appmodel.h"
 
-#include <QCoreApplication>
-#include <QDebug>
-#include <QProcess>
-
 AppModel::AppModel(QObject *parent)
     : QAbstractListModel(parent)
 {
@@ -247,31 +243,6 @@ bool AppModel::isMonitorOwnerList(const QVector<NvApp>& appList)
 bool AppModel::isExtraMonitorScreenTile(const NvApp& app) const
 {
     return m_MonitorOwner && app.hostControl() == NvApp::HostControl::RemoteMonitor;
-}
-
-bool AppModel::launchExtraMonitorScreen(int appIndex)
-{
-    Q_ASSERT(appIndex >= 0 && appIndex < m_VisibleApps.count());
-    const NvApp& app = m_VisibleApps.at(appIndex);
-    if (!isExtraMonitorScreenTile(app)) {
-        return false;
-    }
-
-    QString computerUuid;
-    {
-        QReadLocker lock(&m_Computer->lock);
-        computerUuid = m_Computer->uuid;
-    }
-
-    // "moonlight stream <host uuid> <app>": the CLI resolves the host by UUID
-    // and the synthetic tile by its host-provided name. Each process runs one
-    // stream; the host gives every new /launch rikey its own screen.
-    QStringList args { QStringLiteral("stream"), computerUuid, app.name };
-    bool ok = QProcess::startDetached(QCoreApplication::applicationFilePath(), args);
-    if (!ok) {
-        qWarning() << "Failed to start another Moonlight process for an extra Remote Monitor screen";
-    }
-    return ok;
 }
 
 void AppModel::updateAppList(QVector<NvApp> newList)
