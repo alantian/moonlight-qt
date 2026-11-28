@@ -41,7 +41,10 @@ QStringList DeepLinkParser::supportedSchemes()
 bool DeepLinkParser::isDeepLink(const QString& arg)
 {
     for (const QString& scheme : supportedSchemes()) {
-        if (arg.startsWith(scheme + "://", Qt::CaseInsensitive)) {
+        // Match "scheme:" rather than "scheme://": a link such as
+        // "moonlight:stream" must still be treated as an untrusted deeplink
+        // (and refused), never passed through to the CLI parsers.
+        if (arg.startsWith(scheme + ":", Qt::CaseInsensitive)) {
             return true;
         }
     }
