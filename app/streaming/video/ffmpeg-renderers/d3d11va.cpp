@@ -1719,6 +1719,10 @@ bool D3D11VARenderer::renderVideo(AVFrame* frame, uint64_t decodeBoundary)
 
     bool frameChanged = hasFrameFormatChanged(frame);
 
+    if (m_VsrActive && !m_VsrOutputView && !setupVsrOutputResources()) {
+        disableVideoSuperResolution("failed to create the output texture");
+    }
+
     if (m_VsrActive) {
         // Scale (and convert to RGB) with the GPU vendor's super resolution
         // video processor. m_VideoTexture holds the copied decoder output.
@@ -4625,8 +4629,11 @@ bool D3D11VARenderer::setupVsrFrameResources()
         return false;
     }
 
+    // The output texture is created on the render thread (renderVideo() and
+    // notifyWindowChanged(), both under the presentation lock). This runs on
+    // the decoder thread from get_format, which can overlap a window resize.
     m_VsrStateDirty = true;
-    return setupVsrOutputResources();
+    return true;
 }
 
 bool D3D11VARenderer::setupVsrOutputResources()
@@ -4643,8 +4650,13 @@ bool D3D11VARenderer::setupVsrOutputResources()
     dst.h = m_DisplayHeight;
     StreamUtils::scaleSourceToDestinationSurface(&src, &dst);
     if (dst.w <= 0 || dst.h <= 0) {
-        // Minimized or degenerate window. Keep the existing output.
-        return m_VsrOutputTexture != nullptr;
+        // Minimized or degenerate window. Keep the existing output, or use
+        // a placeholder until the next resize provides a real size.
+        if (m_VsrOutputTexture) {
+            return true;
+        }
+        dst.w = SDL_max(dst.w, 1);
+        dst.h = SDL_max(dst.h, 1);
     }
 
     D3D11_TEXTURE2D_DESC texDesc = {};
