@@ -24,7 +24,7 @@ set "PATH=..\..\libs\windows\lib\x64;%PATH%"
 release\tst_dualsensehaptics.exe
 ```
 
-The opt-in `tests/tests.pro` tree also builds this suite, and Windows CI runs it.
+This suite is standalone: it is not part of `moonlight-qt.pro` and CI does not run it.
 The test uses a recording HID output and a virtual controller; it does not open
 a physical controller. It exercises the production worker and resampler, checks
 both channels and the Bluetooth CRC, bounded queue behavior, packet loss and
