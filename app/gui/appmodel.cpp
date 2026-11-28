@@ -12,6 +12,8 @@ void AppModel::initialize(ComputerManager* computerManager, int computerIndex, b
     m_ComputerManager = computerManager;
     connect(m_ComputerManager, &ComputerManager::computerStateChanged,
             this, &AppModel::handleComputerStateChanged);
+    connect(m_ComputerManager, &ComputerManager::hostActionCompleted,
+            this, &AppModel::handleHostActionCompleted);
 
     Q_ASSERT(computerIndex >= 0 && computerIndex < m_ComputerManager->getComputers().count());
     m_Computer = m_ComputerManager->getComputers().at(computerIndex);
@@ -31,7 +33,7 @@ QString AppModel::getRunningAppName()
     if (m_CurrentGameId != 0) {
         for (int i = 0; i < m_AllApps.count(); i++) {
             if (m_AllApps[i].id == m_CurrentGameId) {
-                return m_AllApps[i].name;
+                return displayName(m_AllApps[i]);
             }
         }
     }
@@ -79,7 +81,7 @@ QVariant AppModel::data(const QModelIndex &index, int role) const
     switch (role)
     {
     case NameRole:
-        return app.name;
+        return displayName(app);
     case RunningRole:
         return m_Computer->currentGameId == app.id;
     case BoxArtRole:
@@ -93,6 +95,22 @@ QVariant AppModel::data(const QModelIndex &index, int role) const
         return app.directLaunch;
     case AppCollectorGameRole:
         return app.isAppCollectorGame;
+    case HostControlRole:
+        switch (app.hostControl()) {
+        case NvApp::HostControl::None:              return QString();
+        case NvApp::HostControl::Resume:            return QStringLiteral("resume");
+        case NvApp::HostControl::DisconnectMonitor: return QStringLiteral("disconnectMonitor");
+        case NvApp::HostControl::DisconnectInput:   return QStringLiteral("disconnectInput");
+        case NvApp::HostControl::Terminate:         return QStringLiteral("terminate");
+        case NvApp::HostControl::RemoteMonitor:     return QStringLiteral("remoteMonitor");
+        case NvApp::HostControl::RemoteInput:       return QStringLiteral("remoteInput");
+        case NvApp::HostControl::RunningGame:       return QStringLiteral("runningGame");
+        }
+        return QString();
+    case HostActionRole:
+        return app.isHostAction();
+    case AppUuidRole:
+        return app.uuid;
     default:
         return QVariant();
     }
@@ -109,6 +127,9 @@ QHash<int, QByteArray> AppModel::roleNames() const
     names[AppIdRole] = "appid";
     names[DirectLaunchRole] = "directLaunch";
     names[AppCollectorGameRole] = "appCollectorGame";
+    names[HostControlRole] = "hostControl";
+    names[HostActionRole] = "hostAction";
+    names[AppUuidRole] = "appUuid";
 
     return names;
 }
@@ -116,6 +137,54 @@ QHash<int, QByteArray> AppModel::roleNames() const
 void AppModel::quitRunningApp()
 {
     m_ComputerManager->quitRunningApp(m_Computer);
+}
+
+QString AppModel::displayName(const NvApp& app)
+{
+    switch (app.hostControl()) {
+    case NvApp::HostControl::None:
+        return app.name;
+    case NvApp::HostControl::RunningGame:
+        // Resume-only copy of the game another client started
+        return tr("Join %1").arg(app.name.trimmed());
+    case NvApp::HostControl::Resume:
+        return tr("Resume session");
+    case NvApp::HostControl::RemoteMonitor:
+        return tr("Join as extra monitor");
+    case NvApp::HostControl::RemoteInput:
+        return tr("Join as input only");
+    case NvApp::HostControl::DisconnectMonitor:
+        return tr("Disconnect monitor");
+    case NvApp::HostControl::DisconnectInput:
+        return tr("Disconnect input");
+    case NvApp::HostControl::Terminate:
+        return tr("Terminate stream");
+    }
+    return app.name;
+}
+
+void AppModel::performHostAction(int appId, QString appUuid, bool autoConfirm)
+{
+    // Look the tile up again: the list may have been refreshed (and rows
+    // shifted) while a confirmation dialog was open. Never send a stale
+    // index's app, which could launch a regular game.
+    for (const NvApp& app : std::as_const(m_VisibleApps)) {
+        if (app.id == appId && app.uuid == appUuid && app.isHostAction()) {
+            m_ComputerManager->performHostAction(m_Computer, app, autoConfirm);
+            return;
+        }
+    }
+
+    emit hostActionCompleted(tr("This action is no longer offered by the host."), false);
+}
+
+void AppModel::handleHostActionCompleted(QString uuid, QString message, bool success)
+{
+    if (uuid != m_Computer->uuid) {
+        return;
+    }
+
+    emit hostActionCompleted(message, success);
 }
 
 bool AppModel::isAppCurrentlyVisible(const NvApp& app)
@@ -189,7 +258,7 @@ void AppModel::updateAppList(QVector<NvApp> newList)
                 found = true;
                 break;
             }
-            else if (existingApp.name.toLower() > newApp.name.toLower()) {
+            else if (NvApp::lessThan(newApp, existingApp)) {
                 insertionIndex = i;
                 break;
             }

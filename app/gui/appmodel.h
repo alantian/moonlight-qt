@@ -19,6 +19,9 @@ class AppModel : public QAbstractListModel
         AppIdRole,
         DirectLaunchRole,
         AppCollectorGameRole,
+        HostControlRole,
+        HostActionRole,
+        AppUuidRole,
     };
 
 public:
@@ -37,6 +40,12 @@ public:
 
     Q_INVOKABLE void quitRunningApp();
 
+    // Vibeshine host action tiles (Disconnect Monitor/Input, Terminate)
+    Q_INVOKABLE void performHostAction(int appId, QString appUuid, bool autoConfirm);
+
+    // User-facing label for an app (friendly names for Vibeshine host controls)
+    static QString displayName(const NvApp& app);
+
     Q_INVOKABLE void setAppHidden(int appIndex, bool hidden);
 
     Q_INVOKABLE void setAppDirectLaunch(int appIndex, bool directLaunch);
@@ -52,8 +61,12 @@ private slots:
 
     void handleBoxArtLoaded(NvComputer* computer, NvApp app, QUrl image);
 
+    void handleHostActionCompleted(QString uuid, QString message, bool success);
+
 signals:
     void computerLost();
+
+    void hostActionCompleted(QString message, bool success);
 
 private:
     void updateAppList(QVector<NvApp> newList);

@@ -206,6 +206,14 @@ public:
              QString& rtspSessionUrl,
              LaunchWarning::Warning& launchWarning);
 
+    // Vibeshine remote-session action tiles (Disconnect Monitor/Input, Terminate):
+    // the host performs the action inside /launch and answers status 410 with a
+    // human-readable message instead of starting a stream. Returns that message
+    // (needsConfirmation = the host asks to launch the tile again to confirm).
+    // Throws GfeHttpResponseException for any other non-success status.
+    QString
+    performHostAction(const NvApp& app, bool& needsConfirmation);
+
     QVector<NvApp>
     getAppList();
 
