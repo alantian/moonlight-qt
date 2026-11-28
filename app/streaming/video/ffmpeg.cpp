@@ -1020,6 +1020,14 @@ void FFmpegVideoDecoder::stringifyVideoStats(VIDEO_STATS& stats, char* output, i
     if (stats.renderedFrames != 0) {
         char rttString[32];
 
+        // Only PyroWave skips stale frames before decoding; keep the stock
+        // overlay unchanged for the other codecs.
+        char skippedString[64] = "";
+        if (m_PyroWaveActive) {
+            snprintf(skippedString, sizeof(skippedString), "Frames skipped before decoding: %.2f%%\n",
+                     (float)stats.decoderSkippedFrames / stats.totalFrames * 100);
+        }
+
         if (stats.lastRtt != 0) {
             snprintf(rttString, sizeof(rttString), "%u ms (variance: %u ms)", stats.lastRtt, stats.lastRttVariance);
         }
@@ -1031,14 +1039,14 @@ void FFmpegVideoDecoder::stringifyVideoStats(VIDEO_STATS& stats, char* output, i
                        length - offset,
                        "Frames dropped by your network connection: %.2f%%\n"
                        "Frames dropped due to network jitter: %.2f%%\n"
-                       "Frames skipped before decoding: %.2f%%\n"
+                       "%s"
                        "Average network latency: %s\n"
                        "Average decoding time: %.2f ms\n"
                        "Average frame queue delay: %.2f ms\n"
                        "Average rendering time (including monitor V-sync latency): %.2f ms\n",
                        (float)stats.networkDroppedFrames / stats.totalFrames * 100,
                        (float)stats.pacerDroppedFrames / stats.decodedFrames * 100,
-                       (float)stats.decoderSkippedFrames / stats.totalFrames * 100,
+                       skippedString,
                        rttString,
                        (double)(stats.totalDecodeTimeUs / 1000.0) / stats.decodedFrames,
                        (double)(stats.totalPacerTimeUs / 1000.0) / stats.renderedFrames,
