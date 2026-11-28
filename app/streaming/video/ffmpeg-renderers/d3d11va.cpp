@@ -684,11 +684,14 @@ bool D3D11VARenderer::createDeviceByAdapterIndex(int adapterIndex, bool* adapter
     else {
         // Preserve existing Intel/separate-device binding; avoid the extra
         // full-frame copy on eligible single-device streams only at 4K+.
+        // The 4K binding is part of the VRR pacer work; other sessions keep
+        // stock Moonlight's rule (Intel or separate devices only).
         m_BindDecoderOutputTextures = d3d11ShouldBindDecoderOutputTextures(
             adapterDesc.VendorId == 0x8086, separateDevices,
             m_FenceType != SupportedFenceType::None ||
                 featureLevel >= D3D_FEATURE_LEVEL_11_1,
-            m_DecoderParams.width, m_DecoderParams.height);
+            m_DecoderParams.enableVrr ? m_DecoderParams.width : 0,
+            m_DecoderParams.enableVrr ? m_DecoderParams.height : 0);
     }
 
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,

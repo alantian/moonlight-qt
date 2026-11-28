@@ -1,4 +1,5 @@
 #include <QGuiApplication>
+#include <QSettings>
 #include "streaming/video/amddecodepolicy.h"
 #include <QStyleHints>
 #include <QQmlApplicationEngine>
@@ -542,7 +543,12 @@ int main(int argc, char *argv[])
     // may happen in Qt/SDL before VAAPI decoder probing. Request low-latency
     // VCN decode here, before any graphics initialization. This changes only
     // this process; it neither modifies system power policy nor skips fences.
-    if (qgetenv("MOONLIGHT_AMD_LOW_LATENCY_DECODE") != "0") {
+    // Stock Moonlight leaves Mesa's options alone. Only request this when the
+    // saved VRR setting is on (or MOONLIGHT_AMD_LOW_LATENCY_DECODE=1), and let
+    // MOONLIGHT_AMD_LOW_LATENCY_DECODE=0 opt out.
+    const QByteArray amdLowLatencyDecode = qgetenv("MOONLIGHT_AMD_LOW_LATENCY_DECODE");
+    if (amdLowLatencyDecode == "1" ||
+            (amdLowLatencyDecode != "0" && QSettings().value("enablevrr", false).toBool())) {
         const QByteArray flags = qEnvironmentVariableIsSet("AMD_DEBUG") ?
             qgetenv("AMD_DEBUG") : qgetenv("R600_DEBUG");
         qputenv("AMD_DEBUG", withAmdLowLatencyDecode(flags));

@@ -30,7 +30,7 @@ public:
     // to decide whether a session may enter the opt-in VRR path, where an
     // invented refresh rate would produce an invalid pacing configuration.
     static
-    bool tryGetDisplayRefreshRate(SDL_Window* window, int& outHz);
+    bool tryGetDisplayRefreshRate(SDL_Window* window, int& outHz, bool preferNativeMaximum = true);
 
     static bool ultraLowLatencyVrrPlatformSupported();
     static bool supportsUltraLowLatencyVrr(SDL_Window* window, int refreshHz, bool hdr = false);

@@ -214,7 +214,9 @@ void StreamUtils::screenSpaceToNormalizedDeviceCoords(SDL_Rect* src, SDL_FRect* 
 int StreamUtils::getDisplayRefreshRate(SDL_Window* window)
 {
     int refreshHz;
-    if (tryGetDisplayRefreshRate(window, refreshHz)) {
+    // Fixed pacing keeps stock Moonlight's SDL display mode rate; only VRR
+    // qualification uses the native macOS presentation maximum.
+    if (tryGetDisplayRefreshRate(window, refreshHz, false)) {
         return refreshHz;
     }
 
@@ -225,7 +227,7 @@ int StreamUtils::getDisplayRefreshRate(SDL_Window* window)
     return 60;
 }
 
-bool StreamUtils::tryGetDisplayRefreshRate(SDL_Window* window, int& outHz)
+bool StreamUtils::tryGetDisplayRefreshRate(SDL_Window* window, int& outHz, bool preferNativeMaximum)
 {
     outHz = 0;
 
@@ -238,11 +240,15 @@ bool StreamUtils::tryGetDisplayRefreshRate(SDL_Window* window, int& outHz)
 #ifdef Q_OS_DARWIN
     // ProMotion's current SDL mode can have no fixed refresh. Use the native
     // presentation maximum, rather than qualifying adaptive pacing at 60 Hz.
-    const auto nativeTiming = queryMacDisplayTiming(window);
-    if (nativeTiming.hasValidTiming()) {
-        outHz = nativeTiming.maximumFramesPerSecond;
-        return true;
+    if (preferNativeMaximum) {
+        const auto nativeTiming = queryMacDisplayTiming(window);
+        if (nativeTiming.hasValidTiming()) {
+            outHz = nativeTiming.maximumFramesPerSecond;
+            return true;
+        }
     }
+#else
+    Q_UNUSED(preferNativeMaximum);
 #endif
 
     int displayIndex = SDL_GetWindowDisplayIndex(window);

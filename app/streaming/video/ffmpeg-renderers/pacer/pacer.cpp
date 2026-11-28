@@ -160,7 +160,13 @@ int Pacer::vsyncThread(void *context)
 {
     Pacer* me = reinterpret_cast<Pacer*>(context);
 
-    const VideoThreadPriority priority("VSync", VideoThreadPriority::Role::Deadline);
+    // The fixed pacing path keeps stock Moonlight's thread priorities; only
+    // the opt-in VRR worker uses VideoThreadPriority (MMCSS on Windows).
+#if SDL_VERSION_ATLEAST(2, 0, 9)
+    SDL_SetThreadPriority(SDL_THREAD_PRIORITY_TIME_CRITICAL);
+#else
+    SDL_SetThreadPriority(SDL_THREAD_PRIORITY_HIGH);
+#endif
 
     bool async = me->m_VsyncSource->isAsync();
     for (;;) {
@@ -210,7 +216,11 @@ int Pacer::renderThread(void* context)
 {
     Pacer* me = reinterpret_cast<Pacer*>(context);
 
-    const VideoThreadPriority priority("Render");
+    if (SDL_SetThreadPriority(SDL_THREAD_PRIORITY_HIGH) < 0) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Unable to set render thread to high priority: %s",
+                    SDL_GetError());
+    }
 
     for (;;) {
         // Wait for the renderer to be ready for the next frame

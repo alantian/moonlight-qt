@@ -3,6 +3,8 @@
 #include "ffmpeg.h"
 #include "performancestats.h"
 #include "videothreadpriority.h"
+
+#include <optional>
 #include "utils.h"
 #include "streaming/session.h"
 #include "diagnostics/gputrace.h"
@@ -721,7 +723,7 @@ bool FFmpegVideoDecoder::initializeAVCodecContext(const AVCodec* decoder, enum A
     // The VRR worker's Smooth profile may hold one more waiting frame than the
     // classic pacer.
     m_VideoDecoderCtx->extra_hw_frames = PACER_MAX_OUTSTANDING_FRAMES +
-        static_cast<int>(VrrLargestQueuedFrames - VrrMaximumQueuedFrames);
+        (params->enableVrr ? static_cast<int>(VrrLargestQueuedFrames - VrrMaximumQueuedFrames) : 0);
 
     // For non-hwaccel decoders, set the pix_fmt to hint to the decoder which
     // format should be used. This is necessary for certain decoders like the
@@ -1267,6 +1269,9 @@ void FFmpegVideoDecoder::stringifyVideoStatsBody(VIDEO_STATS& stats, char* outpu
     // Trace capture and overlay presentation are independent. The overlay keeps
     // Moonlight's stats plus a short VRR summary; the log gets the breakdown.
     const bool advancedStats = detailed;
+    // Only sessions that asked for VRR pacing show the VRR rows.
+    const bool vrrStats = (m_Pacer != nullptr && m_Pacer->captureLatencyRequested()) ||
+                          stats.vrrTelemetryActive || stats.vrrPresentedFrames != 0;
 
     // Start with an empty string
     output[offset] = 0;
@@ -1437,19 +1442,27 @@ void FFmpegVideoDecoder::stringifyVideoStatsBody(VIDEO_STATS& stats, char* outpu
             snprintf(rttString, sizeof(rttString), "N/A");
         }
 
+        // The decoder-wait breakdown is part of Nonary's VRR stats; sessions
+        // without VRR pacing keep Moonlight's original row.
+        char decoderWaitString[64] = "";
+        if (vrrStats) {
+            snprintf(decoderWaitString, sizeof(decoderWaitString), " (waiting for the decoder %.2f ms)",
+                     (double)(stats.totalDecodeQueueTimeUs / 1000.0) / stats.decodedFrames);
+        }
+
         ret = snprintf(&output[offset],
                        length - offset,
                        "Frames dropped by your network connection: %.2f%%\n"
                        "Frames dropped due to network jitter: %.2f%%\n"
                        "%s"
                        "Average network latency: %s\n"
-                       "Average decoding time: %.2f ms (waiting for the decoder %.2f ms)\n",
+                       "Average decoding time: %.2f ms%s\n",
                        (float)stats.networkDroppedFrames / stats.totalFrames * 100,
                        (float)stats.pacerDroppedFrames / stats.decodedFrames * 100,
                        skippedString,
                        rttString,
                        (double)(stats.totalDecodeTimeUs / 1000.0) / stats.decodedFrames,
-                       (double)(stats.totalDecodeQueueTimeUs / 1000.0) / stats.decodedFrames);
+                       decoderWaitString);
         if (ret < 0 || ret >= length - offset) {
             SDL_assert(false);
             return;
@@ -1479,6 +1492,10 @@ void FFmpegVideoDecoder::stringifyVideoStatsBody(VIDEO_STATS& stats, char* outpu
     }
 
     // The decoder owns this rolling history across its one-second stats windows.
+    if (!vrrStats) {
+        // Not a VRR session: the remaining rows are VRR-only
+        return;
+    }
     if (const auto incoming = m_IncomingFrameTiming.score()) {
         ret = snprintf(&output[offset], length - offset,
                        "Incoming smoothness: %.2f%%\n", *incoming);
@@ -2869,7 +2886,12 @@ int FFmpegVideoDecoder::decoderThreadProcThunk(void *context)
 
 void FFmpegVideoDecoder::decoderThreadProc()
 {
-    const VideoThreadPriority priority("FFDecoder");
+    // Stock Moonlight leaves the decoder thread at normal priority. Raise it
+    // only for the opt-in VRR pacer, as Nonary's fork does for every session.
+    std::optional<VideoThreadPriority> priority;
+    if (m_Pacer != nullptr && m_Pacer->isVrrActive()) {
+        priority.emplace("FFDecoder");
+    }
 
     while (!SDL_AtomicGet(&m_DecoderThreadShouldQuit)) {
         if (m_FramesIn == m_FramesOut) {
