@@ -579,6 +579,8 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_InputHandler(nullptr),
       m_MouseEmulationRefCount(0),
       m_FlushingWindowEventsRef(0),
+      m_VirtualDisplayRequest(-1),
+      m_VirtualDisplayScaleFactor(0),
       m_ShouldExit(false),
       m_AsyncConnectionSuccess(false),
       m_PortTestResults(0),
@@ -1172,6 +1174,42 @@ bool Session::validateLaunch(SDL_Window* testWindow)
         }
     }
 
+    // Virtual display options are Vibeshine/Apollo extensions. Only send them
+    // to hosts that advertise VirtualDisplayCapable so stock hosts see the
+    // exact same launch request as before.
+    m_VirtualDisplayRequest = -1;
+    m_VirtualDisplayScaleFactor = 0;
+    if (m_Computer->virtualDisplayCapable) {
+        switch (m_Preferences->virtualDisplayMode) {
+        case StreamingPreferences::VDM_ALWAYS:
+            if (!m_Computer->virtualDisplayDriverReady) {
+                // Forcing it would fail; inherit the host policy instead.
+                emitLaunchWarning(tr("The virtual display driver on %1 is not ready. Streaming will use the host's default display.").arg(m_Computer->name));
+            }
+            else {
+                m_VirtualDisplayRequest = 1;
+                if ((m_SupportedVideoFormats & VIDEO_FORMAT_MASK_10BIT) && !m_Computer->virtualDisplayHdrCapable) {
+                    emitLaunchWarning(tr("The virtual display on %1 doesn't support HDR.").arg(m_Computer->name));
+                }
+            }
+            break;
+        case StreamingPreferences::VDM_NEVER:
+            m_VirtualDisplayRequest = 0;
+            break;
+        case StreamingPreferences::VDM_AUTO:
+        default:
+            break;
+        }
+
+        if (m_Preferences->virtualDisplayScale > 0 && m_Preferences->virtualDisplayScale != 100) {
+            m_VirtualDisplayScaleFactor = m_Preferences->virtualDisplayScale;
+        }
+    }
+    else if (m_Preferences->virtualDisplayMode == StreamingPreferences::VDM_ALWAYS) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Host does not advertise VirtualDisplayCapable; not requesting a virtual display");
+    }
+
     if (m_StreamConfig.width >= 3840) {
         // Only allow 4K on GFE 3.x+
         if (m_Computer->gfeVersion.isEmpty() || m_Computer->gfeVersion.startsWith("2.")) {
@@ -1641,6 +1679,8 @@ bool Session::startConnectionAsync()
                       !m_Preferences->multiController,
                       m_Preferences->requestHostVrr,
                       m_Preferences->getEffectiveClientName(),
+                      m_VirtualDisplayRequest,
+                      m_VirtualDisplayScaleFactor,
                       rtspSessionUrl,
                       launchWarning);
     } catch (const GfeHttpResponseException& e) {

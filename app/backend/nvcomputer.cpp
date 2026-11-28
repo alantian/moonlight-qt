@@ -61,6 +61,9 @@ NvComputer::NvComputer(QSettings& settings)
     this->pendingQuit = false;
     this->gpuModel = nullptr;
     this->isSupportedServerVersion = true;
+    this->virtualDisplayCapable = false;
+    this->virtualDisplayDriverReady = false;
+    this->virtualDisplayHdrCapable = false;
     this->externalPort = this->remoteAddress.port();
     this->activeHttpsPort = 0;
 }
@@ -162,6 +165,16 @@ NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
     else {
         this->maxLumaPixelsHEVC = 0;
     }
+
+    // Vibeshine (and Apollo) extensions. Booleans are serialized as "true"/"false"
+    // by Vibeshine's property tree; accept "1" as well. Absent on stock hosts.
+    auto xmlFlag = [&serverInfo](const char* tag) {
+        QString value = NvHTTP::getXmlString(serverInfo, tag).trimmed();
+        return value.compare("true", Qt::CaseInsensitive) == 0 || value == "1";
+    };
+    this->virtualDisplayCapable = xmlFlag("VirtualDisplayCapable");
+    this->virtualDisplayDriverReady = this->virtualDisplayCapable && xmlFlag("VirtualDisplayDriverReady");
+    this->virtualDisplayHdrCapable = this->virtualDisplayCapable && xmlFlag("VirtualDisplayHDRCapable");
 
     this->displayModes = NvHTTP::getDisplayModeList(serverInfo);
     std::stable_sort(this->displayModes.begin(), this->displayModes.end(),
@@ -568,6 +581,9 @@ bool NvComputer::update(const NvComputer& that)
     ASSIGN_IF_CHANGED(isSupportedServerVersion);
     ASSIGN_IF_CHANGED(isNvidiaServerSoftware);
     ASSIGN_IF_CHANGED(maxLumaPixelsHEVC);
+    ASSIGN_IF_CHANGED(virtualDisplayCapable);
+    ASSIGN_IF_CHANGED(virtualDisplayDriverReady);
+    ASSIGN_IF_CHANGED(virtualDisplayHdrCapable);
     ASSIGN_IF_CHANGED(gpuModel);
     ASSIGN_IF_CHANGED_AND_NONNULL(serverCert);
     ASSIGN_IF_CHANGED_AND_NONEMPTY(displayModes);

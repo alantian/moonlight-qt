@@ -174,6 +174,8 @@ public:
              bool persistGameControllersOnDisconnect,
              bool clientVrrRequested,
              QString clientName,
+             int virtualDisplay,
+             int scaleFactor,
              QString& rtspSessionUrl,
              LaunchWarning::Warning& launchWarning);
 

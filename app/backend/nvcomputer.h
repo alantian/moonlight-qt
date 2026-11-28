@@ -100,6 +100,10 @@ public:
     int serverCodecModeSupport;
     QString gpuModel;
     bool isSupportedServerVersion;
+    // Vibeshine/Apollo virtual display extensions (absent on stock Sunshine/GFE)
+    bool virtualDisplayCapable;
+    bool virtualDisplayDriverReady;
+    bool virtualDisplayHdrCapable;
 
     // Persisted traits
     NvAddress localAddress;

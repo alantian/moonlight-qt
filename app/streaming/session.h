@@ -262,6 +262,8 @@ private:
     int m_MouseEmulationRefCount;
     int m_FlushingWindowEventsRef;
     QStringList m_LaunchWarnings;
+    int m_VirtualDisplayRequest;
+    int m_VirtualDisplayScaleFactor;
     QString m_HostLaunchWarning;
     bool m_ShouldExit;
 

@@ -55,6 +55,8 @@
 #define SER_RENDERER "renderer"
 #define SER_REQUESTHOSTVRR "requesthostvrr"
 #define SER_CLIENTNAME "clientname"
+#define SER_VIRTUALDISPLAY "virtualdisplay"
+#define SER_VIRTUALDISPLAYSCALE "virtualdisplayscale"
 
 #define CURRENT_DEFAULT_VER 2
 
@@ -157,6 +159,9 @@ void StreamingPreferences::reload()
     enableHdr = settings.value(SER_HDR, false).toBool();
     requestHostVrr = settings.value(SER_REQUESTHOSTVRR, false).toBool();
     clientName = settings.value(SER_CLIENTNAME, QString()).toString();
+    virtualDisplayMode = static_cast<VirtualDisplayMode>(settings.value(SER_VIRTUALDISPLAY,
+                                                         static_cast<int>(VirtualDisplayMode::VDM_AUTO)).toInt());
+    virtualDisplayScale = settings.value(SER_VIRTUALDISPLAYSCALE, 100).toInt();
     captureSysKeysMode = static_cast<CaptureSysKeysMode>(settings.value(SER_CAPTURESYSKEYS,
                                                          static_cast<int>(CaptureSysKeysMode::CSK_OFF)).toInt());
     audioConfig = static_cast<AudioConfig>(settings.value(SER_AUDIOCFG,
@@ -354,6 +359,8 @@ void StreamingPreferences::save()
     settings.setValue(SER_HDR, enableHdr);
     settings.setValue(SER_REQUESTHOSTVRR, requestHostVrr);
     settings.setValue(SER_CLIENTNAME, clientName.trimmed());
+    settings.setValue(SER_VIRTUALDISPLAY, static_cast<int>(virtualDisplayMode));
+    settings.setValue(SER_VIRTUALDISPLAYSCALE, virtualDisplayScale);
     settings.setValue(SER_YUV444, enableYUV444);
     settings.setValue(SER_VIDEOCFG, static_cast<int>(videoCodecConfig));
     settings.setValue(SER_VIDEODEC, static_cast<int>(videoDecoderSelection));
