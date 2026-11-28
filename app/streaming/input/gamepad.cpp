@@ -791,8 +791,10 @@ void SdlInputHandler::handleControllerDeviceEvent(SDL_ControllerDeviceEvent* eve
             SDL_free((void*)mapping);
         }
 
-        // Only open the pad's HID/audio endpoints when the user wants native
+        // Only probe the pad's HID/audio endpoints when the user wants native
         // DualSense haptics; otherwise no PCM capabilities are advertised.
+        // The USB audio endpoint (and the Bluetooth speaker session) is only
+        // opened once the host actually sends PCM for this controller.
         state->hapticsAttached = m_DualSenseHaptics &&
             DualSenseHaptics::attach(state->index, state->controller);
         state->speakerPcmAttached = state->hapticsAttached &&

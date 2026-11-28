@@ -453,8 +453,21 @@ void testUsbWorkerRouting() {
         std::condition_variable deviceEvent;
         std::vector<float> output;
         bool changed = false;
+        int opens = 0;
+        int closes = 0;
 
         ~RecordingUsb() override { stop(); }
+
+        size_t openDevice() override {
+            { std::lock_guard<std::mutex> lock(deviceMutex); ++opens; }
+            deviceEvent.notify_all();
+            return 240;
+        }
+
+        void closeDevice() override {
+            { std::lock_guard<std::mutex> lock(deviceMutex); ++closes; }
+            deviceEvent.notify_all();
+        }
 
         void notify() override {
             { std::lock_guard<std::mutex> lock(deviceMutex); changed = true; }
@@ -472,9 +485,14 @@ void testUsbWorkerRouting() {
             return long(frames);
         }
 
-        bool waitForDevice(bool) override {
+        bool waitForDevice(bool rendering, std::chrono::milliseconds timeout) override {
             std::unique_lock<std::mutex> lock(deviceMutex);
-            deviceEvent.wait_for(lock, std::chrono::milliseconds(5), [&] { return changed; });
+            if (rendering)
+                deviceEvent.wait_for(lock, std::chrono::milliseconds(5), [&] { return changed; });
+            else if (timeout.count() >= 0)
+                deviceEvent.wait_for(lock, timeout, [&] { return changed; });
+            else
+                deviceEvent.wait(lock, [&] { return changed; });
             changed = false;
             return true;
         }
@@ -487,13 +505,24 @@ void testUsbWorkerRouting() {
         MlHapticsWrite16(haptics.data() + i * 4 + 2, uint16_t(-16384));
     }
     const auto owner = playback.speakerOwnerToken.load();
-    playback.receiveSpeaker(owner, 1, 0, 0, ML_SPEAKER_PCM_FLAG_DISCONTINUITY, speaker.data(), 240);
-    playback.receiveSpeaker(owner, 1, 1, 240, 0, speaker.data(), 240);
-    playback.receive(0, haptics.data(), 240);
+    playback.worker = std::thread([&] { playback.play(); SDL_TLSCleanup(); });
+    std::array<uint8_t, 960> silence{};
+    playback.receive(0, silence.data(), 240);
+    playback.receiveSpeaker(owner, 1, 0, 0, ML_SPEAKER_PCM_FLAG_DISCONTINUITY, silence.data(), 240);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    {
+        std::lock_guard<std::mutex> lock(playback.deviceMutex);
+        require(playback.opens == 0, "USB endpoint stays closed until audible PCM arrives");
+    }
+    playback.receiveSpeaker(owner, 2, 0, 0, ML_SPEAKER_PCM_FLAG_DISCONTINUITY, speaker.data(), 240);
+    playback.receiveSpeaker(owner, 2, 1, 240, 0, speaker.data(), 240);
     playback.receive(1, haptics.data(), 240);
-    playback.worker = std::thread([&] { playback.play(240); SDL_TLSCleanup(); });
+    playback.receive(2, haptics.data(), 240);
     {
         std::unique_lock<std::mutex> lock(playback.deviceMutex);
+        require(playback.opens == 1 || playback.deviceEvent.wait_for(lock, std::chrono::milliseconds(250),
+                    [&] { return playback.opens == 1; }),
+                "USB endpoint opens on the first PCM packet");
         require(playback.deviceEvent.wait_for(lock, std::chrono::milliseconds(250),
                     [&] { return playback.output.size() >= 960; }),
                 "USB worker writes a four-channel block");
@@ -502,7 +531,20 @@ void testUsbWorkerRouting() {
                     playback.output[i + 2] == 0.5f && playback.output[i + 3] == -0.5f,
                     "USB worker routes speaker and actuators to the correct channels");
         }
+        require(playback.deviceEvent.wait_for(lock, usbCloseDelay + std::chrono::seconds(1),
+                    [&] { return playback.closes == 1; }) && playback.opens == 1,
+                "idle USB endpoint closes after the inactivity delay");
     }
+    playback.receive(3, haptics.data(), 240);
+    {
+        std::unique_lock<std::mutex> lock(playback.deviceMutex);
+        require(playback.deviceEvent.wait_for(lock, std::chrono::milliseconds(250),
+                    [&] { return playback.opens == 2; }),
+                "USB endpoint reopens on later PCM");
+    }
+    playback.stop();
+    std::lock_guard<std::mutex> lock(playback.deviceMutex);
+    require(playback.closes == 2, "teardown closes an open USB endpoint");
 }
 #endif
 
@@ -537,6 +579,31 @@ static void testBluetoothSpeakerAndHaptics() {
             return true;
         }
     };
+    {
+        // Haptics alone must not start the pad's Bluetooth audio session.
+        Playback hapticsOnly;
+        auto output = std::make_unique<MixedOutput>();
+        auto* recorded = output.get();
+        hapticsOnly.output = std::move(output);
+        hapticsOnly.speaker = std::make_unique<DualSenseBtAudio>();
+        hapticsOnly.converter = SDL_NewAudioStream(AUDIO_S16LSB, 2, 48000, AUDIO_S8, 2, 3000);
+        require(hapticsOnly.converter != nullptr, "Bluetooth haptics resampler ready");
+        hapticsOnly.worker = std::thread([p = &hapticsOnly] { p->run(); });
+        std::array<uint8_t, 960> haptics{};
+        for (unsigned i = 0; i < 240; ++i) MlHapticsWrite16(haptics.data() + i * 4, 12000);
+        for (unsigned i = 0; i < 6; ++i) {
+            hapticsOnly.receive(i, haptics.data(), 240);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        { std::lock_guard<std::mutex> lock(hapticsOnly.mutex); hapticsOnly.stopped = true; }
+        hapticsOnly.wake.notify_all();
+        hapticsOnly.worker.join();
+        std::lock_guard<std::mutex> lock(recorded->mutex);
+        require(!recorded->reports.empty(), "Bluetooth haptics written without speaker PCM");
+        for (const auto& report : recorded->reports)
+            require(report.size() == SAXENSE_REPORT_BYTES && report[0] == 0x32,
+                    "speaker setup report is deferred until speaker PCM arrives");
+    }
     auto playback = std::make_shared<Playback>();
     auto output = std::make_unique<MixedOutput>();
     auto* recorded = output.get();
@@ -578,7 +645,14 @@ static void testBluetoothSpeakerAndHaptics() {
         std::lock_guard<std::mutex> lock(recorded->mutex);
         uint8_t reportSequence = 0;
         uint8_t audioSequence = 0;
+        bool setup = false;
         for (const auto &report : recorded->reports) {
+            // Reports before the deferred setup are plain SAxense haptics.
+            if (!setup && report.size() != DualSenseBtAudio::reportBytes) {
+                require(report[0] == 0x32 && report[10] == reportSequence++,
+                        "pre-setup Bluetooth haptics use the SAxense sequence");
+                continue;
+            }
             require(report[1] == uint8_t((reportSequence++ & 15) << 4),
                     "Bluetooth audio and actuator reports share the HID sequence");
             if (report.size() != DualSenseBtAudio::reportBytes) continue;
@@ -586,6 +660,11 @@ static void testBluetoothSpeakerAndHaptics() {
                     "Bluetooth audio report disables microphone capture");
             require(report[10] == audioSequence++,
                     "speaker sequence advances only for encoded speaker frames");
+            if (!setup) {
+                require(report[76] == 0x93, "deferred speaker setup report carries no haptics");
+                setup = true;
+                continue;
+            }
             uint32_t crc = UINT32_MAX;
             for (size_t n = 0; n < report.size() - 3; ++n) {
                 const uint8_t byte = n ? report[n - 1] : 0xa2;

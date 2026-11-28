@@ -236,8 +236,11 @@ struct Playback final : Backend {
     std::thread worker;
 #if defined(__linux__) || defined(_WIN32)
     std::unique_ptr<DualSenseBtAudio> speaker;
-    uint8_t firstReportSequence = 0;
-    bool speakerOutputReady() const override { return speaker && speaker->ready(); }
+    // The silent 0x36 setup report switches the pad into its audio session.
+    // It is sent on the first audible speaker PCM, not at connect. Worker only.
+    bool speakerConfigured = false;
+    bool speakerRejected = false; // Guarded by mutex.
+    bool speakerOutputReady() const override { return speaker && speaker->ready() && !speakerRejected; }
     bool dropIdleSpeakerSilence() const override { return true; }
 #endif
 
@@ -254,7 +257,7 @@ struct Playback final : Backend {
         uint8_t report[SAXENSE_REPORT_BYTES];
         saxense_packet(report, sequence, samples);
 #if defined(__linux__) || defined(_WIN32)
-        if (speaker) {
+        if (speakerConfigured) {
             // Speaker and haptics share one Bluetooth audio-session sequence.
             report[1] = uint8_t((sequence & 15) << 4);
             DualSenseBtAudio::checksum(report, sizeof(report));
@@ -266,8 +269,7 @@ struct Playback final : Backend {
     void run() {
         uint8_t sequence = 0;
 #if defined(__linux__) || defined(_WIN32)
-        sequence = firstReportSequence;
-        uint8_t audioSequence = firstReportSequence;
+        uint8_t audioSequence = 0;
 #endif
         uint32_t expected = 0;
         bool haveSequence = false;
@@ -278,6 +280,8 @@ struct Playback final : Backend {
         auto speakerLastNonzero = Clock::time_point{};
         auto speakerFirstNonzero = Clock::time_point{};
         bool speakerPrimed = false;
+        unsigned speakerSetupFailures = 0;
+        auto speakerSetupRetryAt = Clock::time_point{};
 #endif
         auto deadline = Clock::now();
         std::unique_lock<std::mutex> lock(mutex);
@@ -329,6 +333,41 @@ struct Playback final : Backend {
                 if (speakerFifo.size() > DualSenseBtAudio::inputFrames * 2 * 4)
                     speakerFifo.erase(speakerFifo.begin(), speakerFifo.end() - DualSenseBtAudio::inputFrames * 2);
             }
+            if (speaker && !speakerConfigured && !speakerRejected &&
+                speakerLastNonzero != Clock::time_point{} &&
+                now - speakerLastNonzero <= std::chrono::milliseconds(80) &&
+                now >= speakerSetupRetryAt) {
+                // First audible speaker PCM: send the deferred silent setup
+                // report. Some HID stacks allow haptic reports but reject the
+                // larger audio report; fall back to haptics-only output then.
+                // Unlike the old connect-time probe this write competes with
+                // live haptics traffic, so retry transient failures first.
+                lock.unlock();
+                const std::array<int16_t, DualSenseBtAudio::inputFrames * 2> silence{};
+                std::array<uint8_t, DualSenseBtAudio::reportBytes> report{};
+                const bool configured = speaker->make(sequence, audioSequence, silence.data(), nullptr, report, false) &&
+                                        output->configure(report.data(), report.size());
+                lock.lock();
+                ++sequence;
+                ++audioSequence;
+                if (configured) {
+                    speakerConfigured = true;
+                    SDL_LogInfo(SDL_LOG_CATEGORY_INPUT, "DualSense Bluetooth speaker audio session started");
+                } else {
+                    speakerFifo.clear();
+                    speakerLastNonzero = {};
+                    speakerFirstNonzero = {};
+                    speakerPrimed = false;
+                    if (++speakerSetupFailures >= 3) {
+                        speakerRejected = true;
+                        speakerQueue.clear();
+                        SDL_LogWarn(SDL_LOG_CATEGORY_INPUT, "DualSense rejected the Bluetooth speaker report; speaker audio disabled");
+                    } else {
+                        speakerSetupRetryAt = Clock::now() + std::chrono::seconds(1);
+                        SDL_LogWarn(SDL_LOG_CATEGORY_INPUT, "DualSense Bluetooth speaker setup report failed; retrying on later speaker PCM");
+                    }
+                }
+            }
 #endif
             while (!queue.empty()) {
                 auto chunk = queue.front();
@@ -367,7 +406,7 @@ struct Playback final : Backend {
                 waveformMode = false; haveSequence = false;
             }
 #if defined(__linux__) || defined(_WIN32)
-            const bool speakerPending = speaker && speakerLastNonzero != Clock::time_point{} &&
+            const bool speakerPending = speakerConfigured && speakerLastNonzero != Clock::time_point{} &&
                 now - speakerLastNonzero <= std::chrono::milliseconds(80);
             if (speakerPending && !speakerPrimed &&
                 (speakerFifo.size() >= DualSenseBtAudio::inputFrames * 2 ||
@@ -429,16 +468,30 @@ struct Playback final : Backend {
 };
 
 #if defined(_WIN32) || defined(HAVE_DUALSENSE_ALSA)
+// The pad's USB audio endpoint is opened only once PCM for it arrives and is
+// closed again after this much inactivity, so sessions that never carry
+// haptics or speaker audio leave the endpoint (possibly WASAPI-exclusive)
+// free for other applications.
+constexpr auto usbCloseDelay = std::chrono::seconds(5);
+
 // Both native USB renderers submit the same four channels in USB order.
+// The device handle is owned exclusively by the worker thread: it is opened,
+// used and closed there, and the destructor joins the worker first.
 struct UsbPlayback : Backend {
     SDL_GameController* controller = nullptr;
     std::thread worker;
+    const char* api = "";
 
     bool speakerOutputReady() const override { return true; }
     bool dropIdleSpeakerSilence() const override { return true; }
+    // Worker thread only. Returns the render period in frames, or 0.
+    virtual size_t openDevice() = 0;
+    virtual void closeDevice() = 0;
     virtual long availableFrames() = 0;
     virtual long renderFrames(const float* samples, size_t frames) = 0;
-    virtual bool waitForDevice(bool active) = 0;
+    // Waits for a PCM notification (and device period while rendering).
+    // A negative timeout waits until notified.
+    virtual bool waitForDevice(bool rendering, std::chrono::milliseconds timeout) = 0;
 
     void stop() {
         { std::lock_guard<std::mutex> lock(mutex); stopped = true; }
@@ -446,7 +499,7 @@ struct UsbPlayback : Backend {
         if (worker.joinable()) worker.join();
     }
 
-    void play(size_t bufferFrames) {
+    void play() {
         constexpr size_t prebufferFrames = 480;   // 10 ms absorbs packet jitter.
         constexpr size_t maxFrames = 48 * 40;     // Bound queued playout latency.
         constexpr auto prebufferTimeout = std::chrono::milliseconds(10);
@@ -454,9 +507,13 @@ struct UsbPlayback : Backend {
         std::vector<int16_t> speakerFifo;
         actuatorFifo.reserve((maxFrames + ML_HAPTICS_MAX_FRAMES) * 2);
         speakerFifo.reserve((maxFrames + ML_SPEAKER_PCM_MAX_FRAMES) * 2);
-        std::vector<int16_t> actuatorFrame(bufferFrames * 2);
-        std::vector<int16_t> speakerFrame(bufferFrames * 2);
-        std::vector<float> outputFrame(bufferFrames * 4);
+        size_t bufferFrames = 0;
+        std::vector<int16_t> actuatorFrame;
+        std::vector<int16_t> speakerFrame;
+        std::vector<float> outputFrame;
+        bool deviceOpen = false;
+        auto lastUse = Clock::time_point{};
+        auto retryOpenAt = Clock::time_point{};
         uint32_t expected = 0;
         bool haveSequence = false;
         bool active = false;
@@ -470,8 +527,15 @@ struct UsbPlayback : Backend {
         bool speakerStarted = false;
         auto speakerStartBy = Clock::now();
         auto speakerLastPacket = Clock::time_point{};
+        const auto resetPlayout = [&] {
+            actuatorFifo.clear();
+            speakerFifo.clear();
+            active = started = haveSequence = false;
+            speakerActive = speakerStarted = haveSpeakerPosition = false;
+            speakerLastPacket = {};
+        };
         std::unique_lock<std::mutex> lock(mutex);
-        while (!stopped && !failed) {
+        while (!stopped) {
             // Reconnect can rotate a retained endpoint without recreating this
             // worker. Discard its private FIFO at the next synchronized turn.
             if (renderedSpeakerOwner != speakerOwnerToken) {
@@ -481,6 +545,36 @@ struct UsbPlayback : Backend {
               haveSpeakerPosition = false;
               speakerActive = speakerStarted = false;
               speakerLastPacket = {};
+            }
+            if (!deviceOpen && (!queue.empty() || !speakerQueue.empty())) {
+                // First audible PCM for this pad (ingress already drops idle
+                // silence): open the endpoint now. After a failure, drop PCM
+                // until the back-off expires so ordinary rumble keeps working.
+                if (Clock::now() >= retryOpenAt) {
+                    lock.unlock();
+                    bufferFrames = openDevice();
+                    lock.lock();
+                    deviceOpen = bufferFrames != 0;
+                    if (deviceOpen) {
+                        actuatorFrame.assign(bufferFrames * 2, 0);
+                        speakerFrame.assign(bufferFrames * 2, 0);
+                        outputFrame.assign(bufferFrames * 4, 0.0f);
+                        lastUse = Clock::now();
+                        SDL_LogInfo(SDL_LOG_CATEGORY_INPUT, "DualSense USB audio endpoint opened on first PCM (%s)", api);
+                    } else {
+                        retryOpenAt = Clock::now() + usbCloseDelay;
+                        SDL_LogWarn(SDL_LOG_CATEGORY_INPUT, "Cannot open the DualSense's four-channel USB audio endpoint (%s); retrying on later PCM", api);
+                    }
+                }
+                if (!deviceOpen) {
+                    queue.clear();
+                    speakerQueue.clear();
+                    waveformMode = false;
+                    lock.unlock();
+                    waitForDevice(false, std::chrono::milliseconds(-1));
+                    lock.lock();
+                    continue;
+                }
             }
             if (!active && !queue.empty()) {
                 // Clear SDL's remembered emulated rumble, as on Bluetooth.
@@ -564,6 +658,15 @@ struct UsbPlayback : Backend {
             speakerMode = speakerActive;
             lock.unlock();
 
+            const bool rendering = active || speakerActive;
+            if (rendering) lastUse = now;
+            if (deviceOpen && !rendering && now - lastUse >= usbCloseDelay) {
+                // Idle long enough that the submitted tail has long drained.
+                closeDevice();
+                deviceOpen = false;
+                SDL_LogInfo(SDL_LOG_CATEGORY_INPUT, "DualSense USB audio endpoint closed after inactivity (%s)", api);
+            }
+
             if (active && !started &&
                 (actuatorFifo.size() >= prebufferFrames * 2 || now >= startBy))
               started = true;
@@ -571,7 +674,7 @@ struct UsbPlayback : Backend {
                 (speakerFifo.size() >= prebufferFrames * 2 ||
                  now >= speakerStartBy))
               speakerStarted = true;
-            const bool success = submitSpeakerFrame(renderedSpeakerOwner, [&](bool ownerMatches) {
+            const bool success = !deviceOpen || submitSpeakerFrame(renderedSpeakerOwner, [&](bool ownerMatches) {
               if (!ownerMatches) {
                 speakerFifo.clear();
                 speakerActive = speakerStarted = false;
@@ -605,17 +708,35 @@ struct UsbPlayback : Backend {
               }
               return true;
             });
-            // While active, also wake for engine periods and idle/prebuffer
-            // deadlines. Idle workers sleep until a packet or stop request.
-            const bool ready = success && waitForDevice(active || speakerActive);
+            if (!success) {
+                // Device lost or invalidated: release it and reopen on later PCM.
+                closeDevice();
+                deviceOpen = false;
+                resetPlayout();
+                retryOpenAt = now + usbCloseDelay;
+                SDL_LogWarn(SDL_LOG_CATEGORY_INPUT, "DualSense USB audio output failed (%s); endpoint closed", api);
+            }
+            // While rendering, also wake for engine periods and idle/prebuffer
+            // deadlines. An open idle endpoint wakes for its close deadline;
+            // a closed one sleeps until a packet or stop request.
+            auto timeout = std::chrono::milliseconds(-1);
+            if (deviceOpen && !(active || speakerActive)) {
+                const auto remaining = usbCloseDelay - (Clock::now() - lastUse);
+                timeout = std::max(std::chrono::milliseconds(1),
+                                   std::chrono::ceil<std::chrono::milliseconds>(remaining));
+            }
+            const bool ready = waitForDevice(deviceOpen && (active || speakerActive), timeout);
             lock.lock();
-            failed = !ready;
+            if (!success) waveformMode = false;
+            if (!ready) { failed = true; break; }
         }
         queue.clear();
         speakerQueue.clear();
         waveformMode = false;
+        const bool deviceFailed = failed;
         lock.unlock();
-        if (failed) SDL_LogWarn(SDL_LOG_CATEGORY_INPUT, "DualSense waveform output failed; reconnect the controller to retry");
+        if (deviceOpen) closeDevice();
+        if (deviceFailed) SDL_LogWarn(SDL_LOG_CATEGORY_INPUT, "DualSense waveform output failed; reconnect the controller to retry");
     }
 };
 #endif
@@ -658,6 +779,7 @@ bool containerForInterface(const char* path, GUID& container) {
 // four-channel render endpoint, the same path native PC games use.
 struct WasapiPlayback final : UsbPlayback {
     GUID container {};
+    ComPtr<IMMDevice> device;
     HANDLE dataEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     HANDLE audioEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     ComPtr<IAudioClient> client;
@@ -692,20 +814,21 @@ struct WasapiPlayback final : UsbPlayback {
         return SUCCEEDED(render->ReleaseBuffer(UINT32(frames), 0)) ? long(frames) : -1;
     }
 
-    bool waitForDevice(bool active) override {
+    bool waitForDevice(bool rendering, std::chrono::milliseconds timeout) override {
         const HANDLE events[] = {dataEvent, audioEvent};
-        const DWORD wait = active ? 5 : INFINITE;
-        return WaitForMultipleObjects(active && !exclusive ? 2 : 1, events, FALSE, wait) != WAIT_FAILED;
+        const DWORD wait = rendering ? 5 : timeout.count() < 0 ? INFINITE : DWORD(timeout.count());
+        return WaitForMultipleObjects(rendering && !exclusive ? 2 : 1, events, FALSE, wait) != WAIT_FAILED;
     }
 
-    bool open() {
+    // Locates the endpoint and checks that a usable four-channel format
+    // exists, without initializing (and so without holding) an audio stream.
+    bool probe() {
         ComPtr<IMMDeviceEnumerator> enumerator;
         ComPtr<IMMDeviceCollection> endpoints;
         UINT count = 0;
         if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator))) ||
             FAILED(enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &endpoints)) ||
             FAILED(endpoints->GetCount(&count))) return false;
-        ComPtr<IMMDevice> device;
         for (UINT i = 0; i < count && !device; ++i) {
             ComPtr<IMMDevice> candidate;
             ComPtr<IPropertyStore> properties;
@@ -719,8 +842,25 @@ struct WasapiPlayback final : UsbPlayback {
         }
         if (!device) return false; // Bluetooth or audio function disabled.
 
+        ComPtr<IAudioClient> probeClient;
         if (FAILED(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
-                                    reinterpret_cast<void**>(client.GetAddressOf())))) return false;
+                                    reinterpret_cast<void**>(probeClient.GetAddressOf())))) return false;
+        WAVEFORMATEX* mix = nullptr;
+        if (SUCCEEDED(probeClient->GetMixFormat(&mix))) {
+            const bool quad = mix->nChannels == 4;
+            CoTaskMemFree(mix);
+            if (quad) return true;
+        }
+        WAVEFORMATEXTENSIBLE format {};
+        if (exclusiveFormat(probeClient.Get(), format)) return true;
+        SDL_LogWarn(SDL_LOG_CATEGORY_INPUT,
+                    "DualSense needs a four-channel shared mix or exclusive USB audio access");
+        return false;
+    }
+
+    size_t openDevice() override {
+        if (!device || FAILED(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
+                                               reinterpret_cast<void**>(client.GetAddressOf())))) return 0;
         if (!openShared()) {
             // Windows can expose a stereo shared mix for a four-channel USB
             // device. Use its native USB format when exclusive access is
@@ -729,13 +869,25 @@ struct WasapiPlayback final : UsbPlayback {
             if (FAILED(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
                                         reinterpret_cast<void**>(client.GetAddressOf()))) ||
                 !openExclusive()) {
-                SDL_LogWarn(SDL_LOG_CATEGORY_INPUT,
-                            "DualSense needs a four-channel shared mix or exclusive USB audio access");
-                return false;
+                closeDevice();
+                return 0;
             }
         }
-        return SUCCEEDED(client->GetBufferSize(&bufferFrames)) &&
-               SUCCEEDED(client->GetService(IID_PPV_ARGS(&render)));
+        if (FAILED(client->GetBufferSize(&bufferFrames)) || bufferFrames == 0 ||
+            FAILED(client->GetService(IID_PPV_ARGS(&render))) || FAILED(client->Start())) {
+            closeDevice();
+            return 0;
+        }
+        if (exclusive) SDL_LogInfo(SDL_LOG_CATEGORY_INPUT, "DualSense USB audio using native four-channel WASAPI exclusive mode");
+        return bufferFrames;
+    }
+
+    void closeDevice() override {
+        if (client) client->Stop();
+        render.Reset();
+        client.Reset();
+        exclusive = false;
+        bufferFrames = 0;
     }
 
     bool openShared() {
@@ -756,15 +908,19 @@ struct WasapiPlayback final : UsbPlayback {
             SUCCEEDED(client->SetEventHandle(audioEvent));
     }
 
-    bool openExclusive() {
+    static bool exclusiveFormat(IAudioClient* audioClient, WAVEFORMATEXTENSIBLE& format) {
         constexpr DWORD quad = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT | SPEAKER_BACK_LEFT | SPEAKER_BACK_RIGHT;
-        WAVEFORMATEXTENSIBLE format = usbFormat(16, quad, pcmSubtype);
-        if (client->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, &format.Format, nullptr) != S_OK) {
-            format.Format.wFormatTag = WAVE_FORMAT_PCM;
-            format.Format.cbSize = 0;
-            if (client->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, &format.Format, nullptr) != S_OK)
-                return false;
-        }
+        format = usbFormat(16, quad, pcmSubtype);
+        if (audioClient->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, &format.Format, nullptr) == S_OK)
+            return true;
+        format.Format.wFormatTag = WAVE_FORMAT_PCM;
+        format.Format.cbSize = 0;
+        return audioClient->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, &format.Format, nullptr) == S_OK;
+    }
+
+    bool openExclusive() {
+        WAVEFORMATEXTENSIBLE format {};
+        if (!exclusiveFormat(client.Get(), format)) return false;
         exclusive = SUCCEEDED(client->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, 0, 20 * 10000, 0,
                                                  &format.Format, nullptr));
         return exclusive;
@@ -787,16 +943,11 @@ struct WasapiPlayback final : UsbPlayback {
 
     void run(std::promise<bool>& ready) {
         const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        const bool opened = SUCCEEDED(com) && audioEvent && dataEvent &&
-            open() && SUCCEEDED(client->Start());
-        ready.set_value(opened);
-        if (opened) {
-            if (exclusive) SDL_LogInfo(SDL_LOG_CATEGORY_INPUT, "DualSense USB audio using native four-channel WASAPI exclusive mode");
-            play(bufferFrames);
-            client->Stop();
-        }
-        render.Reset();
-        client.Reset();
+        const bool found = SUCCEEDED(com) && audioEvent && dataEvent && probe();
+        ready.set_value(found);
+        if (found) play(); // Opens and closes the stream on demand.
+        closeDevice();
+        device.Reset();
         if (SUCCEEDED(com)) CoUninitialize();
         SDL_TLSCleanup();
     }
@@ -819,6 +970,7 @@ fs::path usbDevice(const fs::path& sysfsEntry) {
 }
 
 struct AlsaPlayback final : UsbPlayback {
+    std::vector<std::string> candidates; // hw:C,D playback nodes on this pad.
     snd_pcm_t* pcm = nullptr;
     std::mutex eventMutex;
     std::condition_variable event;
@@ -826,7 +978,7 @@ struct AlsaPlayback final : UsbPlayback {
 
     ~AlsaPlayback() override {
         stop();
-        if (pcm) snd_pcm_close(pcm);
+        closeDevice();
     }
 
     void notify() override {
@@ -834,10 +986,12 @@ struct AlsaPlayback final : UsbPlayback {
         event.notify_one();
     }
 
-    bool waitForDevice(bool active) override {
+    bool waitForDevice(bool rendering, std::chrono::milliseconds timeout) override {
         std::unique_lock<std::mutex> lock(eventMutex);
-        if (active)
+        if (rendering)
             event.wait_for(lock, std::chrono::milliseconds(5), [&] { return signaled; });
+        else if (timeout.count() >= 0)
+            event.wait_for(lock, timeout, [&] { return signaled; });
         else
             event.wait(lock, [&] { return signaled; });
         signaled = false;
@@ -860,6 +1014,33 @@ struct AlsaPlayback final : UsbPlayback {
         for (size_t i = 0; i < frames * 4; ++i)
             output[i] = int16_t(samples[i] * 32768.0f);
         return recover(snd_pcm_writei(pcm, output.data(), frames));
+    }
+
+    size_t openDevice() override {
+        for (const auto& name : candidates) {
+            if (snd_pcm_open(&pcm, name.c_str(), SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK) < 0) {
+                pcm = nullptr;
+                continue;
+            }
+            if (snd_pcm_set_params(pcm, SND_PCM_FORMAT_S16, SND_PCM_ACCESS_RW_INTERLEAVED,
+                                   4, 48000, 0, 20000) == 0) {
+                // Tell ALSA to start with the first block. Short effects may never
+                // fill the entire device buffer.
+                snd_pcm_sw_params_t* sw;
+                snd_pcm_sw_params_alloca(&sw);
+                if (snd_pcm_sw_params_current(pcm, sw) == 0 &&
+                    snd_pcm_sw_params_set_start_threshold(pcm, sw, 1) == 0 &&
+                    snd_pcm_sw_params(pcm, sw) == 0)
+                    return ML_SPEAKER_PCM_MAX_FRAMES;
+            }
+            closeDevice();
+        }
+        return 0;
+    }
+
+    void closeDevice() override {
+        if (pcm) snd_pcm_close(pcm);
+        pcm = nullptr;
     }
 };
 
@@ -892,28 +1073,17 @@ std::shared_ptr<Backend> openAlsaUsb(SDL_GameController* controller, const char*
         if (std::sscanf(name.c_str(), "pcmC%uD%up%n", &card, &pcmDevice, &consumed) != 2 ||
             size_t(consumed) != name.size() || usbDevice(entries->path()) != parent)
             continue;
-        const auto alsaName = "hw:" + std::to_string(card) + "," + std::to_string(pcmDevice);
-        if (snd_pcm_open(&playback->pcm, alsaName.c_str(), SND_PCM_STREAM_PLAYBACK, SND_PCM_NONBLOCK) < 0)
-            continue;
-        if (snd_pcm_set_params(playback->pcm, SND_PCM_FORMAT_S16, SND_PCM_ACCESS_RW_INTERLEAVED,
-                               4, 48000, 0, 20000) == 0) {
-            // Tell ALSA to start with the first block. Short effects may never
-            // fill the entire device buffer.
-            snd_pcm_sw_params_t* sw;
-            snd_pcm_sw_params_alloca(&sw);
-            if (snd_pcm_sw_params_current(playback->pcm, sw) == 0 &&
-                snd_pcm_sw_params_set_start_threshold(playback->pcm, sw, 1) == 0 &&
-                snd_pcm_sw_params(playback->pcm, sw) == 0) {
-                playback->controller = controller;
-                playback->worker = std::thread([p = playback.get()] { p->play(ML_SPEAKER_PCM_MAX_FRAMES); SDL_TLSCleanup(); });
-                return playback;
-            }
-        }
-        snd_pcm_close(playback->pcm);
-        playback->pcm = nullptr;
+        playback->candidates.push_back("hw:" + std::to_string(card) + "," + std::to_string(pcmDevice));
     }
-    SDL_LogWarn(SDL_LOG_CATEGORY_INPUT, "Cannot open the DualSense's four-channel USB audio endpoint (ALSA)");
-    return nullptr;
+    if (playback->candidates.empty()) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_INPUT, "Cannot find the DualSense's USB audio endpoint (ALSA)");
+        return nullptr;
+    }
+    // The PCM device itself is opened by the worker on the first PCM packet.
+    playback->controller = controller;
+    playback->api = "ALSA";
+    playback->worker = std::thread([p = playback.get()] { p->play(); SDL_TLSCleanup(); });
+    return playback;
 }
 #endif
 
@@ -926,6 +1096,7 @@ std::shared_ptr<Backend> openUsb(SDL_GameController* controller, const char* pat
     auto playback = std::make_shared<WasapiPlayback>();
     if (!playback->dataEvent || !playback->audioEvent || !containerForInterface(path, playback->container)) return nullptr;
     playback->controller = controller;
+    playback->api = "WASAPI";
     std::promise<bool> ready;
     auto opened = ready.get_future();
     playback->worker = std::thread([p = playback.get(), ready = std::move(ready)]() mutable { p->run(ready); });
@@ -963,7 +1134,7 @@ bool DualSenseHaptics::attach(unsigned slot, SDL_GameController* controller) {
             if (registry[slot]) return false;
             registry[slot] = std::move(usb);
             SDL_LogInfo(SDL_LOG_CATEGORY_INPUT,
-                        "DualSense USB speaker and waveform output ready for slot %u (%s)", slot, api);
+                        "DualSense USB speaker and waveform output ready for slot %u (%s; endpoint opens on first PCM)", slot, api);
             return true;
         }
     }
@@ -975,17 +1146,10 @@ bool DualSenseHaptics::attach(unsigned slot, SDL_GameController* controller) {
     if (!playback->converter) return false;
 #if defined(__linux__) || defined(_WIN32)
     auto speaker = std::make_unique<DualSenseBtAudio>();
-    if (speaker->ready() && playback->output->supportsReport(DualSenseBtAudio::reportBytes)) {
-        // Probe the full speaker report with a silent frame. Some HID
-        // stacks allow haptic reports but reject the larger audio report.
-        const std::array<int16_t, DualSenseBtAudio::inputFrames * 2> silence{};
-        std::array<uint8_t, DualSenseBtAudio::reportBytes> report{};
-        if (speaker->make(0, 0, silence.data(), nullptr, report, false) &&
-            playback->output->configure(report.data(), report.size())) {
-            playback->speaker = std::move(speaker);
-            playback->firstReportSequence = 1;
-        }
-    }
+    // The silent setup report is deferred to the first speaker PCM so pads
+    // stay out of their audio session unless the host actually uses it.
+    if (speaker->ready() && playback->output->supportsReport(DualSenseBtAudio::reportBytes))
+        playback->speaker = std::move(speaker);
 #endif
     playback->controller = controller;
     std::lock_guard<std::mutex> lock(registryMutex);
