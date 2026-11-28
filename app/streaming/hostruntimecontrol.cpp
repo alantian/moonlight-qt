@@ -22,7 +22,10 @@ using Clock = std::chrono::steady_clock;
 #define HOST_RUNTIME_REQUEST_TIMEOUT_MS 5000
 #define BITRATE_TOAST_DURATION std::chrono::seconds(3)
 #define MIN_RUNTIME_BITRATE_KBPS 500
-#define MAX_RUNTIME_BITRATE_KBPS 500000
+// Vibeshine master (and older) clamp GET /bitrate at 500 Mbps. Canary (019f6add4)
+// lifts that clamp; we only step above it once the host has shown it applies more.
+#define LEGACY_MAX_RUNTIME_BITRATE_KBPS 500000
+#define EXTENDED_MAX_RUNTIME_BITRATE_KBPS 2000000
 
 // Hardware metrics: low poll rate, never faster than the host's interval_ms
 #define METRICS_MIN_POLL_INTERVAL std::chrono::milliseconds(2000)
@@ -52,6 +55,12 @@ struct HostRuntimeControl::State
     int currentBitrateKbps = 0;
     int requestedBitrateKbps = 0;
     bool bitratePending = false;
+    // Highest bitrate we let the user step to. Starts at the legacy 500 Mbps cap and is
+    // only raised when the host advertises a higher maximum in /api/abr/capabilities
+    // ("max_bitrate_kbps") or applies a request above 500 Mbps unclamped.
+    int maxBitrateKbps = LEGACY_MAX_RUNTIME_BITRATE_KBPS;
+    enum class Uncap { Unknown, Yes, No };
+    Uncap uncap = Uncap::Unknown;
 
     // Hardware metrics
     bool metricsEnabled = false;
@@ -90,17 +99,27 @@ struct HostRuntimeControl::State
     }
 };
 
-static bool probeRuntimeBitrate(NvHTTP& http)
+// Returns 0 if unsupported, otherwise the advertised maximum in kbps (or -1 if none advertised)
+static int probeRuntimeBitrate(NvHTTP& http)
 {
     int status;
     QByteArray body = http.getJsonApi("api/abr/capabilities", HOST_RUNTIME_REQUEST_TIMEOUT_MS, status);
     if (status != 200) {
         // Stock Sunshine/GFE: 404 (or anything else) means unsupported
-        return false;
+        return 0;
     }
 
     QJsonObject caps = QJsonDocument::fromJson(body).object();
-    return caps.value("features").toArray().contains(QJsonValue("runtime_bitrate"));
+    if (!caps.value("features").toArray().contains(QJsonValue("runtime_bitrate"))) {
+        return 0;
+    }
+
+    // Not sent by Vibeshine master or canary (as of 55001b69a); honoured if a host adds it
+    double maxKbps = caps.value("max_bitrate_kbps").toDouble(0);
+    if (maxKbps > LEGACY_MAX_RUNTIME_BITRATE_KBPS) {
+        return (int)qMin(maxKbps, (double)EXTENDED_MAX_RUNTIME_BITRATE_KBPS);
+    }
+    return -1;
 }
 
 static QString formatMbps(int kbps)
@@ -118,14 +137,17 @@ static void handleBitrateRequest(HostRuntimeControl::State& state, std::unique_l
 
     QString error;
     int applied = 0;
+    int advertisedMax = 0;
     try {
         if (support == HostRuntimeControl::State::Support::Unknown) {
-            support = probeRuntimeBitrate(http) ?
+            advertisedMax = probeRuntimeBitrate(http);
+            support = advertisedMax != 0 ?
                           HostRuntimeControl::State::Support::Supported :
                           HostRuntimeControl::State::Support::Unsupported;
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                        "Host runtime bitrate support: %s",
-                        support == HostRuntimeControl::State::Support::Supported ? "yes" : "no");
+                        "Host runtime bitrate support: %s (advertised max %d kbps)",
+                        support == HostRuntimeControl::State::Support::Supported ? "yes" : "no",
+                        qMax(advertisedMax, 0));
         }
         if (support == HostRuntimeControl::State::Support::Supported) {
             applied = http.setRuntimeBitrate(requested, HOST_RUNTIME_REQUEST_TIMEOUT_MS);
@@ -143,6 +165,27 @@ static void handleBitrateRequest(HostRuntimeControl::State& state, std::unique_l
     lock.lock();
 
     state.runtimeBitrate = support;
+    if (advertisedMax > 0) {
+        state.maxBitrateKbps = advertisedMax;
+        state.uncap = HostRuntimeControl::State::Uncap::Yes;
+    }
+    if (applied > 0 && requested > LEGACY_MAX_RUNTIME_BITRATE_KBPS &&
+            state.uncap == HostRuntimeControl::State::Uncap::Unknown) {
+        // First request above 500 Mbps: a host that applies more than 500 Mbps has lifted
+        // the legacy clamp (Vibeshine canary). Anything else (master clamps to 500 Mbps, or
+        // the host's own max_bitrate is lower) keeps the legacy cap for this session.
+        if (applied > LEGACY_MAX_RUNTIME_BITRATE_KBPS) {
+            state.uncap = HostRuntimeControl::State::Uncap::Yes;
+            state.maxBitrateKbps = EXTENDED_MAX_RUNTIME_BITRATE_KBPS;
+        }
+        else {
+            state.uncap = HostRuntimeControl::State::Uncap::No;
+        }
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Host runtime bitrate above %d kbps: %s",
+                    LEGACY_MAX_RUNTIME_BITRATE_KBPS,
+                    state.uncap == HostRuntimeControl::State::Uncap::Yes ? "allowed" : "clamped");
+    }
     if (support == HostRuntimeControl::State::Support::Unsupported) {
         state.bitratePending = false;
         state.showToast(QObject::tr("This host does not support changing the bitrate while streaming"));
@@ -375,7 +418,17 @@ void HostRuntimeControl::requestBitrateStep(int direction)
     if (next > 5000) {
         next = ((next + 500) / 1000) * 1000;
     }
-    next = qBound(MIN_RUNTIME_BITRATE_KBPS, next, MAX_RUNTIME_BITRATE_KBPS);
+    int ceiling = m_State->maxBitrateKbps;
+    if (direction > 0 && m_State->uncap == State::Uncap::Unknown &&
+            base >= LEGACY_MAX_RUNTIME_BITRATE_KBPS) {
+        // Already at the legacy cap and we don't know yet whether the host lifts it:
+        // send one step above 500 Mbps and learn from the applied value.
+        ceiling = EXTENDED_MAX_RUNTIME_BITRATE_KBPS;
+    }
+    if (direction > 0) {
+        next = qMin(next, qMax(ceiling, base));
+    }
+    next = qMax(MIN_RUNTIME_BITRATE_KBPS, next);
     if (next == base) {
         return;
     }
