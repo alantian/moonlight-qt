@@ -690,7 +690,12 @@ Flickable {
                 AutoResizingComboBox {
                     // ignore setting the index at first, and actually set it when the component is loaded
                     Component.onCompleted: {
-                        if (SystemProperties.hasPyroWave) {
+                        // PyroWave is explicit opt-in and only offered once a known host
+                        // advertises it (stock Sunshine reuses its SCM bit for MPEG-2).
+                        // Keep it listed if already selected so the choice isn't lost.
+                        if (SystemProperties.hasPyroWave &&
+                                (ComputerManager.hasPyroWaveHost() ||
+                                 StreamingPreferences.videoCodecConfig === StreamingPreferences.VCC_FORCE_PYROWAVE)) {
                             codecListModel.append({
                                 "text": qsTr("PyroWave (wired LAN, experimental)"),
                                 "val": StreamingPreferences.VCC_FORCE_PYROWAVE

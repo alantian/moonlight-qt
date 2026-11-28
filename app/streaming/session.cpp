@@ -999,7 +999,10 @@ bool Session::validateLaunch(SDL_Window* testWindow)
     }
 
     if (m_SupportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) {
-        if (!(m_Computer->serverCodecModeSupport & SCM_PYROWAVE)) {
+        // SCM_PYROWAVE alone is SCM_MPEG2 on upstream Sunshine; require an
+        // unambiguous PyroWave advertisement. moonlight-common-c additionally
+        // requires the PyroWave DESCRIBE markers before negotiating it.
+        if (!m_Computer->isPyroWaveAdvertised()) {
             emitLaunchWarning(tr("Your host PC doesn't support PyroWave. Using a standard video codec instead."));
             m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_PYROWAVE);
         }
@@ -1128,7 +1131,7 @@ bool Session::validateLaunch(SDL_Window* testWindow)
             emitLaunchWarning(tr("This PC's GPU doesn't support 10-bit HEVC or AV1 decoding for HDR streaming."));
         }
         // Check that the server GPU supports HDR
-        else if (m_SupportedVideoFormats.maskByServerCodecModes(m_Computer->serverCodecModeSupport & SCM_MASK_10BIT) == 0) {
+        else if (m_SupportedVideoFormats.maskByServerCodecModes(m_Computer->serverCodecModeSupport & (SCM_MASK_10BIT | pyroWaveScmMask(SCM_PYROWAVE_HDR10 | SCM_PYROWAVE_HDR10_444))) == 0) {
             emitLaunchWarning(tr("Your host PC doesn't support HDR streaming."));
             m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_10BIT);
         }
@@ -1183,7 +1186,7 @@ bool Session::validateLaunch(SDL_Window* testWindow)
     }
 
     if (m_Preferences->enableYUV444) {
-        if (!(m_Computer->serverCodecModeSupport & SCM_MASK_YUV444)) {
+        if (!(m_Computer->serverCodecModeSupport & (SCM_MASK_YUV444 | pyroWaveScmMask(SCM_PYROWAVE_444 | SCM_PYROWAVE_HDR10_444)))) {
             emitLaunchWarning(tr("Your host PC doesn't support YUV 4:4:4 streaming."));
             m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_YUV444);
         }

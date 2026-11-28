@@ -160,6 +160,15 @@ private:
 
     bool validateLaunch(SDL_Window* testWindow);
 
+    // Upstream's SCM_MASK_10BIT/SCM_MASK_YUV444 exclude PyroWave because its
+    // bits are ambiguous with upstream codecs. Include them only while PyroWave
+    // is still a candidate for a host that unambiguously advertises it.
+    int pyroWaveScmMask(int scmBits) const
+    {
+        return (m_Computer->isPyroWaveAdvertised() &&
+                (m_SupportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE)) ? scmBits : 0;
+    }
+
     void emitLaunchWarning(QString text);
 
     bool populateDecoderProperties(SDL_Window* window);

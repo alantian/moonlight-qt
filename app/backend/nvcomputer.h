@@ -102,6 +102,26 @@ public:
     uint32_t pyrowaveHostLinkMbps = 0;
     // Compression is opt-in and requires an exact protocol version match.
     uint32_t pyrowaveCompressionVersion = 0;
+    // The host's /serverinfo carried a PyroWave* key (paired HTTPS only).
+    bool pyrowaveServerInfo = false;
+
+    // PyroWave pre-launch hint. SCM_PYROWAVE alone is SCM_MPEG2 on upstream
+    // Sunshine, so it only counts with a PyroWave serverinfo key or with the
+    // SCM bits upstream has not assigned (SCM_MASK_PYROWAVE_UNAMBIGUOUS).
+    // LiIsHostPyroWaveCapable() gives the definitive answer after RTSP DESCRIBE.
+    bool isPyroWaveAdvertised() const
+    {
+        return (serverCodecModeSupport & SCM_PYROWAVE) &&
+               (pyrowaveServerInfo || (serverCodecModeSupport & SCM_MASK_PYROWAVE_UNAMBIGUOUS));
+    }
+
+    // For UI only: the live answer once the host has been polled, otherwise the
+    // answer saved from the last time it was online.
+    bool isPyroWaveKnownAdvertised() const
+    {
+        return state == CS_ONLINE ? isPyroWaveAdvertised() : pyrowaveAdvertisedCached;
+    }
+    bool pyrowaveAdvertisedCached = false;
     QString gpuModel;
     bool isSupportedServerVersion;
     // Vibeshine/Apollo virtual display extensions (absent on stock Sunshine/GFE)

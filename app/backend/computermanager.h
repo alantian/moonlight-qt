@@ -237,6 +237,9 @@ public:
 
     QVector<NvComputer*> getComputers();
 
+    // True if any known host advertises PyroWave (see NvComputer::isPyroWaveKnownAdvertised())
+    Q_INVOKABLE bool hasPyroWaveHost();
+
     // computer is deleted inside this call
     void deleteHost(NvComputer* computer);
 

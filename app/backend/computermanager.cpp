@@ -489,6 +489,18 @@ void ComputerManager::handleComputerStateChanged(NvComputer* computer)
     saveHost(computer);
 }
 
+bool ComputerManager::hasPyroWaveHost()
+{
+    QReadLocker lock(&m_Lock);
+    for (NvComputer* computer : std::as_const(m_KnownHosts)) {
+        QReadLocker computerLock(&computer->lock);
+        if (computer->isPyroWaveKnownAdvertised()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 QVector<NvComputer*> ComputerManager::getComputers()
 {
     QReadLocker lock(&m_Lock);
