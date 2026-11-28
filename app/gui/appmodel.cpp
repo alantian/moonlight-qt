@@ -81,6 +81,9 @@ QVariant AppModel::data(const QModelIndex &index, int role) const
     switch (role)
     {
     case NameRole:
+        if (isExtraMonitorScreenTile(app)) {
+            return tr("Add another monitor screen");
+        }
         return displayName(app);
     case RunningRole:
         return m_Computer->currentGameId == app.id;
@@ -102,7 +105,9 @@ QVariant AppModel::data(const QModelIndex &index, int role) const
         case NvApp::HostControl::DisconnectMonitor: return QStringLiteral("disconnectMonitor");
         case NvApp::HostControl::DisconnectInput:   return QStringLiteral("disconnectInput");
         case NvApp::HostControl::Terminate:         return QStringLiteral("terminate");
-        case NvApp::HostControl::RemoteMonitor:     return QStringLiteral("remoteMonitor");
+        case NvApp::HostControl::RemoteMonitor:
+            return isExtraMonitorScreenTile(app) ? QStringLiteral("addMonitorScreen") :
+                                                   QStringLiteral("remoteMonitor");
         case NvApp::HostControl::RemoteInput:       return QStringLiteral("remoteInput");
         case NvApp::HostControl::RunningGame:       return QStringLiteral("runningGame");
         }
@@ -214,9 +219,39 @@ QVector<NvApp> AppModel::getVisibleApps(const QVector<NvApp>& appList)
     return visibleApps;
 }
 
+bool AppModel::isMonitorOwnerList(const QVector<NvApp>& appList)
+{
+    // Vibeshine shows a Remote Monitor owner only Resume + Disconnect Monitor
+    // (master), and since canary 51d06a012 also the Remote Monitor tile, which
+    // then adds another screen for the same pairing. Master never lists both.
+    bool disconnectMonitor = false, remoteMonitor = false;
+    for (const NvApp& app : appList) {
+        switch (app.hostControl()) {
+        case NvApp::HostControl::DisconnectMonitor:
+            disconnectMonitor = true;
+            break;
+        case NvApp::HostControl::RemoteMonitor:
+            remoteMonitor = true;
+            break;
+        default:
+            break;
+        }
+    }
+    return disconnectMonitor && remoteMonitor;
+}
+
+bool AppModel::isExtraMonitorScreenTile(const NvApp& app) const
+{
+    return m_MonitorOwner && app.hostControl() == NvApp::HostControl::RemoteMonitor;
+}
+
 void AppModel::updateAppList(QVector<NvApp> newList)
 {
     m_AllApps = newList;
+
+    bool monitorOwner = isMonitorOwnerList(newList);
+    bool monitorOwnerChanged = monitorOwner != m_MonitorOwner;
+    m_MonitorOwner = monitorOwner;
 
     QVector<NvApp> newVisibleList = getVisibleApps(newList);
 
@@ -272,6 +307,11 @@ void AppModel::updateAppList(QVector<NvApp> newList)
     }
 
     Q_ASSERT(newVisibleList == m_VisibleApps);
+
+    // The Remote Monitor tile's label/action depends on the whole list
+    if (monitorOwnerChanged && !m_VisibleApps.isEmpty()) {
+        emit dataChanged(createIndex(0, 0), createIndex(m_VisibleApps.count() - 1, 0));
+    }
 }
 
 void AppModel::setAppHidden(int appIndex, bool hidden)

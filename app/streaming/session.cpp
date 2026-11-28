@@ -122,7 +122,22 @@ void Session::clStageFailed(int stage, int errorCode)
         return;
     }
 
-    emit s_ActiveSession->stageFailed(QString::fromLocal8Bit(LiGetStageName(stage)), errorCode, QString(failingPorts));
+    // Vibeshine canary (7f767e0fe) rejects ANNOUNCE with RTSP 400 when the requested
+    // bitrate plus FEC/packet overhead doesn't fit the host's pacing_max_bitrate_kbps.
+    // common-c only reports the RTSP status code (not which request failed or the reason),
+    // so this is a hint rather than a diagnosis. GFE never gets it.
+    QString hint;
+    if (stage == STAGE_RTSP_HANDSHAKE && errorCode == 400 &&
+            !s_ActiveSession->m_Computer->isNvidiaServerSoftware) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "RTSP handshake rejected with 400; on Vibeshine hosts this may mean the "
+                    "requested bitrate/FPS exceeds the host's video pacing limit");
+        hint = tr("The host refused the stream settings. This may be because the requested "
+                  "bitrate or frame rate (plus FEC overhead) exceeds the host's video pacing limit. "
+                  "If so, lowering the bitrate or frame rate may help.");
+    }
+
+    emit s_ActiveSession->stageFailed(QString::fromLocal8Bit(LiGetStageName(stage)), errorCode, QString(failingPorts), hint);
 }
 
 void Session::clConnectionTerminated(int errorCode)
@@ -2350,6 +2365,16 @@ bool Session::startConnectionAsync()
         if (e.getStatusCode() == 410 && m_App.isHostControl()) {
             // Vibeshine finished a host control without a stream; its message
             // is the result, not an error.
+            if (!m_SuppressConnectionErrorDialog) {
+                emit displayLaunchError(QString::fromUtf8(e.getStatusMessage()));
+            }
+            return false;
+        }
+        if ((e.getStatusCode() == 409 || e.getStatusCode() == 403) &&
+                m_App.isHostControl() && *e.getStatusMessage() != '\0') {
+            // Vibeshine Remote Monitor admission (e.g. "The running Remote Monitor
+            // client does not support multiple screens."): the host's text is the
+            // explanation, show it as-is.
             if (!m_SuppressConnectionErrorDialog) {
                 emit displayLaunchError(QString::fromUtf8(e.getStatusMessage()));
             }

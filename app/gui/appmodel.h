@@ -75,10 +75,16 @@ private:
 
     bool isAppCurrentlyVisible(const NvApp& app);
 
+    static bool isMonitorOwnerList(const QVector<NvApp>& appList);
+
+    bool isExtraMonitorScreenTile(const NvApp& app) const;
+
     NvComputer* m_Computer;
     BoxArtManager m_BoxArtManager;
     ComputerManager* m_ComputerManager;
     QVector<NvApp> m_VisibleApps, m_AllApps;
     int m_CurrentGameId;
     bool m_ShowHiddenGames;
+    // The host projected the Remote Monitor owner's catalogue to us
+    bool m_MonitorOwner = false;
 };

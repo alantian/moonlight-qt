@@ -257,7 +257,11 @@ CenteredGridView {
 
             if (model.hostControl !== "") {
                 // Vibeshine Remote Monitor/Input, Resume and the running-game copy
-                // join beside the running game, so never ask to quit it.
+                // join beside the running game, so never ask to quit it. For a
+                // Remote Monitor owner the Remote Monitor tile ("Add another
+                // monitor screen") streams here too: this window is not streaming
+                // while its app grid is shown, and the host gives the new /launch
+                // rikey its own (or a retained) screen.
                 var hostControlSegue = Qt.createComponent("StreamSegue.qml")
                 stackView.push(hostControlSegue.createObject(stackView, {
                                                    "appName": model.name,

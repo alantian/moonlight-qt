@@ -20,10 +20,14 @@ Item {
         stageText = qsTr("Starting %1...").arg(stage)
     }
 
-    function stageFailed(stage, errorCode, failingPorts)
+    function stageFailed(stage, errorCode, failingPorts, hint)
     {
         // Display the error dialog after Session::exec() returns
         streamSegueErrorDialog.text = qsTr("Starting %1 failed: Error %2").arg(stage).arg(errorCode)
+
+        if (hint) {
+            streamSegueErrorDialog.text += "\n\n" + hint
+        }
 
         if (failingPorts) {
             streamSegueErrorDialog.text += "\n\n" + qsTr("Check your firewall and port forwarding rules for port(s): %1").arg(failingPorts)
