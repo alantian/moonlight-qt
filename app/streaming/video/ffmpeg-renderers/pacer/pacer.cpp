@@ -4,6 +4,7 @@
 #include "vrrpacingworker.h"
 #include "../ivrrframepresenter.h"
 #include "streaming/streamutils.h"
+#include "streaming/session.h"
 #include "streaming/vrrratepolicy.h"
 
 #ifdef Q_OS_WIN32
@@ -41,6 +42,7 @@ Pacer::Pacer(IFFmpegRenderer* renderer) :
     m_VsyncThread(nullptr),
     m_DeferredFreeFrame(nullptr),
     m_Stopping(false),
+    m_VsyncPending(false),
     m_Shutdown(false),
     m_VsyncSource(nullptr),
     m_VsyncRenderer(renderer),
@@ -64,13 +66,22 @@ void Pacer::shutdown()
     m_Shutdown = true;
 
     if (m_VrrWorker != nullptr) {
+        // Stop any further overlay callbacks
+        Session::get()->getOverlayManager().setOverlayRenderer(nullptr);
+
         // The VRR worker owns the renderer context and releases it from its
         // own thread after cancelling any prepared frame.
         m_VrrWorker.reset();
         return;
     }
 
-    m_Stopping = true;
+    {
+        QMutexLocker locker(&m_FrameQueueLock);
+        m_Stopping = true;
+        m_PacingQueueNotEmpty.wakeAll();
+        m_VsyncSignalled.wakeAll();
+        m_RenderQueueNotEmpty.wakeAll();
+    }
 
     // Stop the V-sync thread
     if (m_VsyncThread != nullptr) {
@@ -393,6 +404,14 @@ bool Pacer::initialize(SDL_Window* window, int maxVideoFps,
                         presenter, config, &m_Telemetry);
                     if (m_VrrWorker->start()) {
                         m_DisplayFps = config.displayRefreshHz;
+
+                        // Allow the renderer to perform final preparations for rendering.
+                        // The worker presents nothing until the decoder submits frames.
+                        m_VsyncRenderer->prepareToRender();
+
+                        // Tell overlay manager to use this frontend renderer
+                        Session::get()->getOverlayManager().setOverlayRenderer(m_VsyncRenderer);
+
                         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                                     "VRR pacing: target %d Hz with %d FPS stream (adaptive timestamp playout, frame timing %s, buffer %.2f frames, target %.2f%%, history %d s, tolerance %.2f ms)",
                                     m_DisplayFps, m_MaxVideoFps,
@@ -531,6 +550,7 @@ void Pacer::renderFrame(AVFrame* frame)
     // Render it
     m_VsyncRenderer->acquireRenderLock();
     m_VsyncRenderer->renderFrame(frame);
+    m_VsyncRenderer->releaseRenderLock();
     const uint64_t afterRender = LiGetMicroseconds();
 
     if (m_CaptureLatencyRequested) {
@@ -591,7 +611,7 @@ void Pacer::renderFrame(AVFrame* frame)
         m_LegacyCaptureStarts.remove(frame);
 
         // Drop the lock while we call av_frame_free()
-        m_FrameQueueLock.unlock();
+        frameQueueLocker.unlock();
         m_Telemetry.recordLegacyDrop();
         av_frame_free(&frame);
         frameQueueLocker.relock();
@@ -604,6 +624,10 @@ void Pacer::dropFrameForEnqueue(QQueue<AVFrame*>& queue)
     if (queue.size() == MAX_QUEUED_FRAMES) {
         AVFrame* frame = queue.dequeue();
         m_LegacyCaptureStarts.remove(frame);
+
+        // Drop the lock while we call av_frame_free()
+        m_FrameQueueLock.unlock();
+        m_Telemetry.recordLegacyDrop();
         av_frame_free(&frame);
         m_FrameQueueLock.lock();
     }

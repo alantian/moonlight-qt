@@ -11,282 +11,8 @@ import SystemProperties 1.0
 import PyroWaveCalibrator 1.0
 import NetworkBuffers 1.0
 
-FocusScope {
-    id: settingsShell
-    objectName: qsTr("Settings")
-    property int category: 0
-    readonly property real uiScale: Style.windowScale(Window.window)
-    readonly property bool categoryMenuFocused: categoryList.activeFocus
-    readonly property string primaryVerb: categoryMenuFocused ? qsTr("Open") : activeRow && activeRow.disabledSettingProxy === true ? qsTr("Help") : activeRow && activeRow.settingsAction === true ? qsTr("Select") : qsTr("Change")
-    readonly property bool optionsAvailable: !categoryMenuFocused && !!activeRow && !!activeRow.settingsHelp
-    property var activeRow: null
-    property var rememberedRows: ({})
-    property var categoryRows: []
-    Material.theme: Material.Dark
-    Material.accent: Style.accent
-    Material.background: Style.surface
-    Material.foreground: Style.text
-    signal languageChanged()
-    focus: true
-    function focusContent() {
-        var items = settingsFocusItems()
-        var remembered = rememberedRows[category]
-        if (items.length) focusRow(items.indexOf(remembered) >= 0 ? remembered : items[0])
-    }
-    function prepareRows(item) {
-        // Configure every row, including hidden and disabled rows, before
-        // filtering navigation. Late-appearing settings must have the same UI.
-        if (item.disabledSettingProxy === true) return
-        if (item.settingsEntry === true) {
-            if (item.settingsNavigation !== settingsShell) {
-                item.settingsNavigation = settingsShell
-                item.disabledSettingsProxy = unavailableRow.createObject(settingsPage.contentItem, { target: item })
-                if (!item.editor) item.width = Qt.binding(function() { return item.parent.width })
-            }
-            return
-        }
-        for (var i = 0; i < item.children.length; ++i) prepareRows(item.children[i])
-    }
-    // Rows own focus and are visited in declaration order. Editors and modal
-    // content are excluded, so layout and reparenting cannot reverse navigation.
-    function settingsFocusItems() {
-        prepareRows(settingsPage.contentItem)
-        settingsColumn1.forceLayout()
-        settingsColumn2.forceLayout()
-        var items = []
-        function collect(item) {
-            if (item.disabledSettingProxy === true || !item.visible) return
-            if (item.settingsEntry === true) {
-                if (item.editor && !item.editor.visible) return
-                if (!item.enabled || item.editor && !item.editor.enabled) {
-                    item.disabledSettingsProxy.syncGeometry()
-                    items.push(item.disabledSettingsProxy)
-                } else items.push(item)
-                return
-            }
-            if (!item.enabled) return
-            for (var i = 0; i < item.children.length; ++i) collect(item.children[i])
-        }
-        collect(settingsPage.contentItem)
-        // All proxies are direct siblings of the Columns. Keep even those
-        // excluded from navigation aligned so they cannot intercept stale areas.
-        var siblings = settingsPage.contentItem.children
-        for (var i = 0; i < siblings.length; ++i) {
-            if (siblings[i].disabledSettingProxy === true && siblings[i].visible) siblings[i].syncGeometry()
-        }
-        categoryRows = items
-        return items
-    }
-    // A proxy is outside the settings Columns, so resynchronize it after
-    // wrapping, conditional rows, and viewport changes settle.
-    function reflowRows() { if (visible) settingsFocusItems() }
-    function reflowAndReveal() {
-        reflowRows()
-        if (activeRow && (activeRow.activeFocus || activeRow.rowFocused === true)) ensureRowVisible(activeRow)
-    }
-    function rowFocused(row) {
-        activeRow = row
-        rememberedRows[category] = row
-        ensureRowVisible(row)
-    }
-    function ensureRowVisible(row) {
-        if (!row || !row.visible) return
-        var pos = row.mapToItem(settingsPage.contentItem, 0, 0)
-        var margin = Style.px(8, settingsShell.Window.window)
-        var next = settingsPage.contentY
-        if (categoryRows.length && categoryRows[0] === row) next = 0
-        else if (pos.y < next + margin) next = pos.y - margin
-        else if (pos.y + row.height > next + settingsPage.height - margin) next = pos.y + row.height - settingsPage.height + margin
-        settingsPage.contentY = Math.max(0, Math.min(next, Math.max(0, settingsPage.contentHeight - settingsPage.height)))
-    }
-    function focusRow(row) { row.forceActiveFocus(); rowFocused(row) }
-    function focusCategories() { categoryList.forceActiveFocus(); SdlGamepadKeyNavigation.setUiNavMode(false) }
-    function primaryAction() { if (categoryMenuFocused) focusContent(); else if (activeRow) activateRow(activeRow) }
-    function backAction() { focusCategories() }
-    function activateRow(row) {
-        if (!row) return
-        var items = settingsFocusItems()
-        var index = items.indexOf(row)
-        // Availability can change while a popup or asynchronous action owns
-        // focus. Recover to its live row instead of invoking a stale editor.
-        if (index < 0) {
-            var live = row.disabledSettingProxy === true ? row.target : row.disabledSettingsProxy
-            if (live && items.indexOf(live) >= 0) focusRow(live)
-            else if (items.length) focusRow(items[0])
-            else focusCategories()
-            return
-        }
-        rowFocused(row)
-        if (row.disabledSettingProxy === true) { optionsAction(); return }
-        row.activateSetting()
-        // Actions such as Use Default can remove their own row. Keep focus
-        // within the list when that happens instead of falling into the shell.
-        Qt.callLater(function() {
-            if (!settingsShell.visible || row.visible && row.enabled && (!row.editor || row.editor.enabled)) return
-            if (typeof window !== "undefined" && typeof window.popupHasFocus === "function" && window.popupHasFocus()) return
-            var items = settingsFocusItems()
-            if (items.length) focusRow(items[Math.max(0, Math.min(index, items.length - 1))])
-            else focusCategories()
-        })
-    }
-    function openValueEditor(row, control, range) { valueEditor.openFor(row, control, range) }
-    function optionsAction() { if (optionsAvailable) helpDialog.open() }
-    function handleRowKey(row, event) {
-        switch (event.key) {
-        case Qt.Key_Up: case Qt.Key_Backtab: return navigateSettings(-1)
-        case Qt.Key_Down: return navigateSettings(1)
-        case Qt.Key_Tab: return navigateSettings(event.modifiers & Qt.ShiftModifier ? -1 : 1)
-        case Qt.Key_Left: case Qt.Key_Escape: case Qt.Key_Back: focusCategories(); return true
-        case Qt.Key_Right: return true
-        case Qt.Key_Return: case Qt.Key_Enter: case Qt.Key_Space: activateRow(row); return true
-        case Qt.Key_Menu: optionsAction(); return true
-        }
-        return false
-    }
-    function navigateSettings(delta) {
-        var items = settingsFocusItems()
-        var current = Window.activeFocusItem
-        while (current && items.indexOf(current) < 0) current = current.parent
-        var index = items.indexOf(current)
-        if (index < 0) {
-            // A busy/hidden action may have relinquished focus since the last
-            // frame. Recover inside the list; popup keys are contained by editors.
-            var live = activeRow && (activeRow.disabledSettingProxy === true ? activeRow.target : activeRow.disabledSettingsProxy)
-            var remembered = Math.max(items.indexOf(activeRow), items.indexOf(live))
-            if (items.length) focusRow(items[Math.max(0, remembered)])
-            else focusCategories()
-            return true
-        }
-        focusRow(items[Math.max(0, Math.min(items.length - 1, index + delta))])
-        return true
-    }
-    StackView.onActivated: {
-        focusCategories()
-    }
-    StackView.onDeactivating: {
-        SdlGamepadKeyNavigation.setUiNavMode(false)
-        StreamingPreferences.save()
-    }
-    onCategoryChanged: { settingsPage.contentY = 0; categoryList.currentIndex = category; activeRow = null; Qt.callLater(settingsFocusItems) }
-    Component.onCompleted: Qt.callLater(settingsFocusItems)
-    // A sibling focus target keeps disabled controls inert while making their
-    // explanation reachable. It sits outside Columns so it adds no layout gap.
-    Component {
-        id: unavailableRow
-        Item {
-            property Item target
-            readonly property bool disabledSettingProxy: true
-            readonly property bool settingsEntry: true
-            readonly property string settingsLabel: target ? target.settingsLabel : ""
-            readonly property string settingsHelp: qsTr("Unavailable with the current settings or device.") +
-                (target && target.settingsHelp ? "\n" + target.settingsHelp : "")
-            visible: !!target && target.visible && (!target.editor || target.editor.visible) && (!target.enabled || !!target.editor && !target.editor.enabled)
-            activeFocusOnTab: visible
-            onVisibleChanged: if (visible && target) Qt.callLater(syncGeometry)
-            z: 2
-            function syncGeometry() {
-                if (!target) return
-                var point = target.mapToItem(parent, 0, 0)
-                x = point.x; y = point.y; width = target.width; height = target.height
-            }
-            onActiveFocusChanged: if (activeFocus) { syncGeometry(); settingsShell.rowFocused(this) }
-            Keys.onPressed: function(event) { event.accepted = settingsShell.handleRowKey(this, event) }
-            ConsoleFocus { focused: parent.activeFocus; radius: Style.px(6, settingsShell.Window.window) }
-            MouseArea { anchors.fill: parent; onClicked: { parent.forceActiveFocus(); settingsShell.optionsAction() } }
-        }
-    }
-    ConsoleValueEditor { id: valueEditor }
-    NavigableMessageDialog {
-        id: helpDialog
-        objectName: "settingsHelpDialog"
-        title: settingsShell.activeRow ? settingsShell.activeRow.settingsLabel : ""
-        text: settingsShell.activeRow ? settingsShell.activeRow.settingsHelp : ""
-        standardButtons: Dialog.Close
-        width: Math.min(Style.px(560, hostWindow), hostWindow ? hostWindow.width - Style.px(48, hostWindow) : 560)
-        height: hostWindow ? Math.min(implicitHeight, Math.max(0, hostWindow.height - Style.px(48, hostWindow))) : implicitHeight
-        onClosed: Qt.callLater(function() { var rows = settingsShell.settingsFocusItems(); if (rows.indexOf(subject) >= 0) settingsShell.focusRow(subject); else settingsShell.focusContent() })
-    }
-    ConsoleBackdrop { anchors.fill: parent }
-    ListView {
-        id: categoryList
-        objectName: "settingsCategories"
-        anchors.left: parent.left; anchors.leftMargin: Style.px(64, settingsShell.Window.window)
-        anchors.top: parent.top; anchors.topMargin: Style.px(24, settingsShell.Window.window)
-        anchors.bottom: parent.bottom; anchors.bottomMargin: 16
-        width: Style.px(260, settingsShell.Window.window)
-        spacing: Style.px(4, settingsShell.Window.window); clip: true; focus: true
-        model: [qsTr("Video"), qsTr("Audio"), qsTr("Input & Controllers"), qsTr("Host"), qsTr("Interface"), qsTr("Diagnostics"), qsTr("Advanced"), qsTr("About")]
-        currentIndex: settingsShell.category
-        delegate: ConsoleListRow {
-            width: categoryList.width; height: Style.px(48, settingsShell.Window.window)
-            text: modelData; selected: settingsShell.category === index; textOnly: true; rail: true; textAlignment: Text.AlignLeft
-            Keys.onTabPressed: function(event) { categoryList.moveCategory(event.modifiers & Qt.ShiftModifier ? -1 : 1) }
-            Keys.onBacktabPressed: categoryList.moveCategory(-1)
-            Keys.onUpPressed: categoryList.moveCategory(-1)
-            Keys.onDownPressed: categoryList.moveCategory(1)
-            Keys.onRightPressed: settingsShell.focusContent()
-            Keys.onReturnPressed: settingsShell.focusContent()
-            Keys.onEnterPressed: settingsShell.focusContent()
-            Keys.onSpacePressed: settingsShell.focusContent()
-            onClicked: { settingsShell.category = index; categoryList.currentIndex = index; settingsShell.focusCategories() }
-        }
-        function moveCategory(delta) {
-            settingsShell.category = Math.max(0, Math.min(count - 1, settingsShell.category + delta))
-            currentIndex = settingsShell.category
-            positionViewAtIndex(currentIndex, ListView.Contain)
-        }
-        Keys.onUpPressed: moveCategory(-1)
-        Keys.onDownPressed: moveCategory(1)
-        Keys.onBacktabPressed: moveCategory(-1)
-        Keys.onTabPressed: function(event) { moveCategory(event.modifiers & Qt.ShiftModifier ? -1 : 1) }
-        Keys.onRightPressed: settingsShell.focusContent()
-        Keys.onReturnPressed: settingsShell.focusContent()
-        Keys.onEnterPressed: settingsShell.focusContent()
-        Keys.onSpacePressed: settingsShell.focusContent()
-    }
-    Flickable {
+Flickable {
     id: settingsPage
-    visible: !settingsShell.searching || settingsShell.indexing
-    HoverHandler {
-        onPointChanged: {
-            if (!hovered || helpDialog.visible) return
-            // A Flickable attaches declarative pointer handlers to its content item.
-            var viewportPoint = parent.mapToItem(settingsPage, point.position.x, point.position.y)
-            if (!settingsPage.contains(viewportPoint)) {
-                settingsShell.hoverRow = null
-                return
-            }
-            for (var i = 0; i < settingsShell.categoryRows.length; ++i) {
-                var row = settingsShell.categoryRows[i]
-                if (row.visible && row.contains(settingsPage.mapToItem(row, viewportPoint.x, viewportPoint.y))) {
-                    settingsShell.hoverRow = row
-                    return
-                }
-            }
-            settingsShell.hoverRow = null
-        }
-        onHoveredChanged: if (!hovered) settingsShell.hoverRow = null
-    }
-    onWidthChanged: Qt.callLater(settingsShell.reflowAndReveal)
-    onHeightChanged: Qt.callLater(settingsShell.reflowAndReveal)
-    onContentHeightChanged: Qt.callLater(settingsShell.desktopPreferences ? settingsShell.reflowAndReveal : settingsShell.reflowRows)
-    anchors.left: categoryList.right; anchors.leftMargin: settingsShell.desktopPreferences ? 28 : Style.px(40, settingsShell.Window.window)
-    width: settingsShell.desktopPreferences ? form.x + form.width - x - 20 : Math.min(Style.px(760, settingsShell.Window.window), settingsShell.width - x - Style.px(64, settingsShell.Window.window))
-    anchors.top: parent.top; anchors.topMargin: settingsShell.desktopPreferences ? formHeader.y + formHeader.height + 18 : Style.px(24, settingsShell.Window.window)
-    anchors.bottom: settingsShell.desktopPreferences ? parent.bottom : helpPanel.top
-    anchors.bottomMargin: settingsShell.desktopPreferences ? form.y + 12 : 0
-    clip: true
-    Keys.onTabPressed: function(event) { event.accepted = settingsShell.navigateSettings(event.modifiers & Qt.ShiftModifier ? -1 : 1) }
-    Keys.onBacktabPressed: function(event) { event.accepted = settingsShell.navigateSettings(-1) }
-    Keys.onUpPressed: function(event) { event.accepted = settingsShell.navigateSettings(-1) }
-    Keys.onDownPressed: function(event) { event.accepted = settingsShell.navigateSettings(1) }
-    Keys.onLeftPressed: settingsShell.focusCategories()
-    Keys.onMenuPressed: settingsShell.optionsAction()
-    Keys.onEscapePressed: function(event) {
-        if (typeof window !== "undefined" && typeof window.popupHasFocus === "function" && window.popupHasFocus()) { event.accepted = false; return }
-        categoryList.forceActiveFocus()
-    }
-    Keys.onBackPressed: categoryList.forceActiveFocus()
     ComputerModel {
         id: calibrationHosts
         Component.onCompleted: initialize(ComputerManager)
@@ -732,16 +458,17 @@ FocusScope {
 
                     AutoResizingComboBox {
                         property int lastIndexValue
-                        property int fpsLimit: 0
 
                         function updateBitrateForSelection() {
+                            // Only modify the bitrate if the values actually changed
                             var selectedFps = parseInt(model.get(fpsComboBox.currentIndex).video_fps)
-                            var fpsChanged = StreamingPreferences.fps !== selectedFps
-                            StreamingPreferences.fps = selectedFps
+                            if (StreamingPreferences.fps !== selectedFps) {
+                                StreamingPreferences.fps = selectedFps
 
-                            if (fpsChanged && StreamingPreferences.autoAdjustBitrate) {
-                                StreamingPreferences.bitrateKbps = slider.defaultBitrate();
-                                slider.value = StreamingPreferences.bitrateKbps
+                                if (StreamingPreferences.autoAdjustBitrate) {
+                                    StreamingPreferences.bitrateKbps = slider.defaultBitrate();
+                                    slider.value = StreamingPreferences.bitrateKbps
+                                }
                             }
 
                             lastIndexValue = currentIndex
@@ -819,9 +546,8 @@ FocusScope {
                                         id: fpsField
                                         maximumLength: 4
                                         inputMethodHints: Qt.ImhDigitsOnly
-                                        placeholderText: fpsComboBox.currentIndex >= 0 && fpsComboBox.currentIndex < fpsListModel.count ?
-                                                             fpsListModel.get(fpsComboBox.currentIndex).video_fps : ""
-                                        validator: IntValidator{bottom:10; top:fpsComboBox.fpsLimit >= 10 ? fpsComboBox.fpsLimit : 9999}
+                                        placeholderText: fpsListModel.get(fpsComboBox.currentIndex).video_fps
+                                        validator: IntValidator{bottom:10; top:9999}
                                         focus: true
 
                                         onTextChanged: {
@@ -843,64 +569,55 @@ FocusScope {
                             }
                         }
 
-                        function getRefreshRates() {
-                            var refreshRates = []
-                            for (var displayIndex = 0; ; displayIndex++) {
-                                var refreshRate = SystemProperties.getRefreshRate(displayIndex)
-                                if (refreshRate === 0) {
+                        function addRefreshRateOrdered(fpsListModel, refreshRate, description, custom) {
+                            var indexToAdd = 0
+                            for (var j = 0; j < fpsListModel.count; j++) {
+                                var existing_fps = parseInt(fpsListModel.get(j).video_fps);
+
+                                if (refreshRate === existing_fps || (custom && fpsListModel.get(j).is_custom)) {
+                                    // Duplicate entry, skip
+                                    indexToAdd = -1
                                     break
                                 }
-
-                                refreshRates.push(refreshRate)
+                                else if (refreshRate > existing_fps) {
+                                    // Candidate entrypoint after this entry
+                                    indexToAdd = j + 1
+                                }
                             }
 
-                            return refreshRates
-                        }
+                            // Insert this frame rate if it's not a duplicate
+                            if (indexToAdd >= 0) {
+                                // Custom values always go at the end of the list
+                                if (custom) {
+                                    indexToAdd = fpsListModel.count
+                                }
 
-                        function choiceText(choice) {
-                            switch (choice.kind) {
-                            case "low-latency-vrr":
-                                return qsTr("%1 FPS (Low-latency VRR)").arg(choice.video_fps)
-                            case "custom":
-                                return qsTr("Custom (%1 FPS)").arg(choice.video_fps)
-                            default:
-                                return qsTr("%1 FPS").arg(choice.video_fps)
+                                fpsListModel.insert(indexToAdd,
+                                                    {
+                                                        "text": description,
+                                                        "video_fps": ""+refreshRate,
+                                                        "is_custom": custom
+                                                    })
                             }
-                        }
 
-                        function swapVrrRate(enabled) {
-                            var fastestRefresh = Math.max.apply(null, getRefreshRates())
-                            if (!isFinite(fastestRefresh)) return
-
-                            var targetFps = StreamingPreferences.fpsAfterVrrToggle(fastestRefresh, enabled)
-                            if (targetFps === StreamingPreferences.fps) return
-
-                            StreamingPreferences.fps = targetFps
-                            if (StreamingPreferences.autoAdjustBitrate) {
-                                StreamingPreferences.bitrateKbps = slider.defaultBitrate()
-                            }
-                            reinitialize()
+                            return indexToAdd
                         }
 
                         function reinitialize() {
-                            fpsLimit = StreamingPreferences.enableVrr && StreamingPreferences.enableVsync &&
-                                       StreamingPreferences.ultraLowLatencyVrr ? SystemProperties.getUltraLowLatencyVrrFpsLimit() : 0
-                            var choices = StreamingPreferences.getFpsChoices(getRefreshRates(), fpsLimit)
-                            model.clear()
-                            var hasCustomChoice = false
+                            // Add native refresh rate for all attached displays
+                            var done = false
+                            for (var displayIndex = 0; !done; displayIndex++) {
+                                var refreshRate = SystemProperties.getRefreshRate(displayIndex);
+                                if (refreshRate === 0) {
+                                    // Exceeded max count of displays
+                                    done = true
+                                    break
+                                }
 
-                            for (var i = 0; i < choices.length; i++) {
-                                var choice = choices[i]
-                                hasCustomChoice = hasCustomChoice || choice.is_custom
-                                model.append({
-                                                 "text": choiceText(choice),
-                                                 "video_fps": choice.video_fps,
-                                                 "is_custom": choice.is_custom
-                                             })
+                                addRefreshRateOrdered(fpsListModel, refreshRate, qsTr("%1 FPS").arg(refreshRate), false)
                             }
 
                             var saved_fps = StreamingPreferences.fps
-                            if (fpsLimit > 0) saved_fps = Math.min(saved_fps, fpsLimit)
                             var found = false
                             for (var i = 0; i < model.count; i++) {
                                 var el_fps = parseInt(model.get(i).video_fps);
@@ -913,17 +630,12 @@ FocusScope {
                                 }
                             }
 
-                            // Saved custom and native maximum choices remain visible.
+                            // If we didn't find one, add a custom frame rate for the current value
                             if (!found) {
-                                currentIndex = model.count > 0 ? 0 : -1
+                                currentIndex = addRefreshRateOrdered(model, saved_fps, qsTr("Custom (%1 FPS)").arg(saved_fps), true)
                             }
-
-                            if (!hasCustomChoice) {
-                                model.append({
-                                                 "text": qsTr("Custom"),
-                                                 "video_fps": "",
-                                                 "is_custom": true
-                                             })
+                            else {
+                                addRefreshRateOrdered(model, "", qsTr("Custom"), true)
                             }
 
                             recalculateWidth()
@@ -935,13 +647,21 @@ FocusScope {
                         Component.onCompleted: {
                             reinitialize()
                             languageChanged.connect(reinitialize)
-                            StreamingPreferences.enableVsyncChanged.connect(reinitialize)
-                            StreamingPreferences.enableVrrChanged.connect(reinitialize)
-                            StreamingPreferences.ultraLowLatencyVrrChanged.connect(reinitialize)
                         }
 
                         model: ListModel {
                             id: fpsListModel
+                            // Other elements may be added at runtime
+                            ListElement {
+                                text: qsTr("30 FPS")
+                                video_fps: "30"
+                                is_custom: false
+                            }
+                            ListElement {
+                                text: qsTr("60 FPS")
+                                video_fps: "60"
+                                is_custom: false
+                            }
                         }
 
                         id: fpsComboBox
@@ -970,7 +690,12 @@ FocusScope {
                 AutoResizingComboBox {
                     // ignore setting the index at first, and actually set it when the component is loaded
                     Component.onCompleted: {
-                        if (SystemProperties.hasPyroWave) {
+                        // PyroWave is explicit opt-in and only offered once a known host
+                        // advertises it (stock Sunshine reuses its SCM bit for MPEG-2).
+                        // Keep it listed if already selected so the choice isn't lost.
+                        if (SystemProperties.hasPyroWave &&
+                                (ComputerManager.hasPyroWaveHost() ||
+                                 StreamingPreferences.videoCodecConfig === StreamingPreferences.VCC_FORCE_PYROWAVE)) {
                             codecListModel.append({
                                 "text": qsTr("PyroWave (wired LAN, experimental)"),
                                 "val": StreamingPreferences.VCC_FORCE_PYROWAVE
@@ -2016,11 +1741,8 @@ FocusScope {
                         model = createModel()
                         currentIndex = 0
 
-                        // VRR sessions use borderless presentation, but the
-                        // saved window-mode preference is never overwritten.
-                        var savedWm = vrrForced ?
-                                          StreamingPreferences.WM_FULLSCREEN_DESKTOP :
-                                          StreamingPreferences.windowMode
+                        // Set the current value based on the saved preferences
+                        var savedWm = StreamingPreferences.windowMode
                         for (var i = 0; i < model.count; i++) {
                              var thisWm = model.get(i).val;
                              if (savedWm === thisWm) {
@@ -2029,13 +1751,7 @@ FocusScope {
                              }
                         }
 
-                        if (!vrrForced) {
-                            activated(currentIndex)
-                        }
-
-                        // VRR skips activation to preserve the saved mode, but
-                        // the disabled control still needs its text measured.
-                        recalculateWidth()
+                        activated(currentIndex)
                     }
 
                     Component.onCompleted: {
@@ -2044,10 +1760,8 @@ FocusScope {
                     }
 
                     id: windowModeComboBox
-                    property bool vrrForced: StreamingPreferences.enableVsync && StreamingPreferences.enableVrr
-                    onVrrForcedChanged: reinitialize()
                     visible: SystemProperties.hasDesktopEnvironment
-                    enabled: !SystemProperties.rendererAlwaysFullScreen && !vrrForced
+                    enabled: !SystemProperties.rendererAlwaysFullScreen
                     hoverEnabled: true
                     textRole: "text"
                     onActivated: {
@@ -2057,10 +1771,7 @@ FocusScope {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 5000
                     ToolTip.visible: hovered
-                    ToolTip.text: vrrForced ?
-                                      qsTr("Borderless windowed mode is required for active VRR streaming. Your saved display mode will be restored for non-VRR sessions.")
-                                    :
-                                      qsTr("Fullscreen generally provides the best performance, but borderless windowed may work better with features like macOS Spaces, Alt+Tab, screenshot tools, on-screen overlays, etc.")
+                    ToolTip.text: qsTr("Fullscreen generally provides the best performance, but borderless windowed may work better with features like macOS Spaces, Alt+Tab, screenshot tools, on-screen overlays, etc.")
                 }
 
                 Row {
@@ -2098,92 +1809,6 @@ FocusScope {
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Frame pacing reduces micro-stutter by delaying frames that come in too early")
                     }
-
-                    CheckBox {
-                        hoverEnabled: true
-                        text: qsTr("VRR")
-                        font.pointSize: 12
-                        enabled: StreamingPreferences.enableVsync
-                        checked: StreamingPreferences.enableVrr
-                        onToggled: {
-                            StreamingPreferences.enableVrr = checked
-                            if (Qt.platform.os === "windows") {
-                                fpsComboBox.swapVrrRate(checked)
-                            }
-                        }
-
-                        ToolTip.delay: 1000
-                        ToolTip.timeout: 5000
-                        ToolTip.visible: hovered
-                        ToolTip.text: enabled ?
-                                          qsTr("VRR uses adaptive presentation in borderless fullscreen.") :
-                                          qsTr("VRR requires V-Sync. Enable V-Sync to change this setting.")
-                    }
-
-                    ConsoleCheckBox {
-                        width: parent.width
-                        objectName: "ultraLowLatencyVrr"
-                        hoverEnabled: true
-                        text: qsTr("Ultra Low Latency VRR")
-                        visible: StreamingPreferences.enableVrr
-                        enabled: StreamingPreferences.enableVsync && StreamingPreferences.enableVrr
-                        checked: StreamingPreferences.ultraLowLatencyVrr
-                        onToggled: StreamingPreferences.ultraLowLatencyVrr = checked
-
-                        ToolTip.delay: 1000
-                        ToolTip.timeout: 10000
-                        ToolTip.visible: hovered
-                        ToolTip.text: qsTr("On supported systems, saves about 2 frames of presentation latency on average compared with standard VRR.") + "\n\n" +
-                                      qsTr("Uses low-latency presentation on supported Windows 11 systems and SteamOS 3.10 or later in Gaming Mode. Your VRR timing profile still controls Moonlight's adaptive buffer.") + "\n\n" +
-                                      qsTr("Caps a 120 Hz display at 116 FPS when supported. Other setups use five-sixths of the refresh rate and keep their configured buffer.") +
-                                      (fpsComboBox.fpsLimit > 0 ? "\n\n" + qsTr("Current frame rate limit: %1 FPS").arg(fpsComboBox.fpsLimit) : "")
-                    }
-                }
-
-                VrrTimingSettings {
-                    width: parent.width
-                    visible: StreamingPreferences.enableVrr
-                    enabled: StreamingPreferences.enableVsync && StreamingPreferences.enableVrr
-                    bufferPerMille: StreamingPreferences.vrrBufferPerMille
-                    targetHundredths: StreamingPreferences.vrrTargetHundredths
-                    historySeconds: StreamingPreferences.vrrHistorySeconds
-                    toleranceUs: StreamingPreferences.vrrToleranceUs
-                    onPresetPicked: function(mode) { StreamingPreferences.applyVrrPreset(mode) }
-                    onBufferEdited: function(value) { StreamingPreferences.vrrBufferPerMille = value }
-                    onTargetEdited: function(value) { StreamingPreferences.vrrTargetHundredths = value }
-                    onHistoryEdited: function(value) { StreamingPreferences.vrrHistorySeconds = value }
-                    onToleranceEdited: function(value) { StreamingPreferences.vrrToleranceUs = value }
-                }
-
-                CheckBox {
-                    hoverEnabled: true
-                    text: qsTr("Reduce judder")
-                    font.pointSize: 12
-                    visible: StreamingPreferences.enableVrr
-                    enabled: StreamingPreferences.enableVsync && StreamingPreferences.enableVrr
-                    checked: StreamingPreferences.smoothVrrFrameTiming
-                    onCheckedChanged: StreamingPreferences.smoothVrrFrameTiming = checked
-
-                    ToolTip.delay: 1000
-                    ToolTip.timeout: 10000
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Adjusts when frames are shown to smooth small variations in frame timing. This can add a small amount of delay.") + "\n\n" +
-                                  qsTr("Reconnect the stream after changing this setting.")
-                }
-
-                CheckBox {
-                    hoverEnabled: true
-                    text: qsTr("High-performance GPU power while streaming")
-                    font.pointSize: 12
-                    visible: Qt.platform.os === "linux"
-                    checked: StreamingPreferences.highPerformanceGpuPower
-                    onCheckedChanged: StreamingPreferences.highPerformanceGpuPower = checked
-
-                    ToolTip.delay: 1000
-                    ToolTip.timeout: 10000
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Holds an AMD GPU at its high-performance clocks for the whole stream so it cannot drop its clocks between frames, which can delay when the display shows a frame that was ready on time. Uses more power and reduces battery life. Has no effect if GPU clocks are already set manually.") + "\n\n" +
-                                  qsTr("Takes effect at the start of the next stream.")
                 }
 
                 CheckBox {
@@ -2214,63 +1839,6 @@ FocusScope {
                                       qsTr("The stream will be HDR-capable, but some games may require an HDR monitor on your host PC to enable HDR mode.")
                                     :
                                       qsTr("HDR streaming is not supported on this PC.")
-                }
-            }
-        }
-
-        GroupBox {
-            width: parent.width - (parent.leftPadding + parent.rightPadding)
-            padding: 12
-            title: "<font color=\"skyblue\">" + qsTr("VRR diagnostics") + "</font>"
-            font.pointSize: 12
-
-            Column {
-                anchors.fill: parent
-                spacing: 8
-
-                CheckBox {
-                    id: traceVrrFramesCheckBox
-                    text: qsTr("Trace VRR frames for debugging")
-                    font.pointSize: 12
-                    checked: StreamingPreferences.traceVrrFrames
-                    onCheckedChanged: StreamingPreferences.traceVrrFrames = checked
-                }
-
-                Label {
-                    width: parent.width
-                    wrapMode: Text.Wrap
-                    text: qsTr("Saves frame traces and session logs to the vrr-diagnostics folder on your Desktop, with a separate folder for each stream. Does not change your VRR timing settings.")
-                }
-
-                Label {
-                    width: parent.width
-                    wrapMode: Text.Wrap
-                    text: qsTr("Enable VRR and reconnect the stream to start recording. Tracing can use substantial disk space and add diagnostic overhead. Uncheck this after debugging.")
-                }
-
-                Button {
-                    text: StreamingPreferences.exportingDiagnostics ? qsTr("Exporting...") : qsTr("Export latest recording (ZIP)")
-                    enabled: !StreamingPreferences.exportingDiagnostics
-                    onClicked: StreamingPreferences.exportLatestDiagnostics()
-                }
-
-                Button {
-                    text: qsTr("Open diagnostics folder")
-                    onClicked: StreamingPreferences.openDiagnosticsFolder()
-                }
-
-                Label {
-                    width: parent.width
-                    wrapMode: Text.Wrap
-                    text: qsTr("Disconnect before exporting. Logs contain hardware and connection details; review them before sharing. Nothing is uploaded automatically.")
-                }
-
-                Label {
-                    width: parent.width
-                    wrapMode: Text.WrapAnywhere
-                    textFormat: Text.PlainText
-                    visible: text.length > 0
-                    text: StreamingPreferences.diagnosticsStatus
                 }
             }
         }
@@ -2824,17 +2392,6 @@ FocusScope {
                 }
 
                 CheckBox {
-                    id: hideVrrBufferWarningsCheck
-                    width: parent.width
-                    text: qsTr("Hide VRR buffer limit warnings")
-                    font.pointSize: 12
-                    checked: StreamingPreferences.hideVrrBufferWarnings
-                    onCheckedChanged: {
-                        StreamingPreferences.hideVrrBufferWarnings = checked
-                    }
-                }
-
-                CheckBox {
                     id: configurationWarningsCheck
                     width: parent.width
                     text: qsTr("Show configuration warnings")
@@ -3313,23 +2870,6 @@ FocusScope {
                                   qsTr("You can toggle it at any time while streaming using Ctrl+Alt+Shift+S or Select+L1+R1+X.") + "\n\n" +
                                   qsTr("Vibeshine hosts with hardware metrics enabled also report their CPU/GPU/encoder load here.") + "\n\n" +
                                   qsTr("The performance overlay is not supported on Steam Link or Raspberry Pi.")
-                }
-
-                CheckBox {
-                    id: showFrametimeGraph
-                    width: parent.width
-                    text: qsTr("Show frametime graph while streaming")
-                    font.pointSize: 12
-                    checked: StreamingPreferences.showFrametimeGraph
-                    onCheckedChanged: {
-                        StreamingPreferences.showFrametimeGraph = checked
-                    }
-
-                    ToolTip.delay: 1000
-                    ToolTip.timeout: 10000
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Shows planned, submitted and displayed frame intervals in separate lanes during VRR streaming, so you can see where a stutter starts. Variation under 1 ms is drawn flat.") + "\n\n" +
-                                  qsTr("You can toggle it at any time while streaming using Ctrl+Alt+Shift+F or Select+L1+R1+Y (Triangle).")
                 }
             }
         }

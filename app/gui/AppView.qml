@@ -2,8 +2,6 @@ import QtQuick 2.9
 import QtQuick.Controls 2.2
 import QtQuick.Controls.Material 2.2
 
-import StreamingPreferences 1.0
-import SystemProperties 1.0
 import AppModel 1.0
 import ComputerManager 1.0
 import SdlGamepadKeyNavigation 1.0
@@ -65,8 +63,7 @@ CenteredGridView {
 
     function createModel()
     {
-        var model = Qt.createQmlObject('import StreamingPreferences 1.0
-import AppModel 1.0; AppModel {}', parent, '')
+        var model = Qt.createQmlObject('import AppModel 1.0; AppModel {}', parent, '')
         model.initialize(ComputerManager, computerIndex, showHiddenGames)
         return model
     }
@@ -332,41 +329,6 @@ import AppModel 1.0; AppModel {}', parent, '')
                     ToolTip.visible: hovered
                 }
             }
-            ConsoleListRow {
-                id: streamSettingsButton; width: parent.width; text: qsTr("Stream settings"); textOnly: true; textAlignment: Text.AlignLeft
-                onClicked: { if (typeof window !== "undefined") window.openSettings(0) }
-                KeyNavigation.up: hideButton
-                Keys.onDownPressed: { if (sleepButton.visible) sleepButton.forceActiveFocus() }
-            }
-            ConsoleListRow {
-                id: sleepButton; objectName: "hostSleepAction"; width: parent.width
-                visible: appPage.appModel.hostSleepAvailable; enabled: !appPage.sleepPending
-                text: qsTr("Sleep PC"); textOnly: true; textAlignment: Text.AlignLeft
-                onClicked: sleepDialog.open()
-                KeyNavigation.up: streamSettingsButton
-                Keys.onDownPressed: { }
-            }
-            Rectangle { width: parent.width; height: 1; color: Style.outline }
-            GridLayout {
-                columns: 2; columnSpacing: Style.px(24, appPage.Window.window); rowSpacing: Style.px(8, appPage.Window.window)
-                readonly property var overrides: appPage.videoOverrides
-                readonly property size resolution: overrides.resolution || Qt.size(StreamingPreferences.width, StreamingPreferences.height)
-                readonly property int requestedFps: overrides.fps === undefined ? StreamingPreferences.fps : overrides.fps
-                readonly property int fpsLimit: StreamingPreferences.enableVrr && StreamingPreferences.enableVsync &&
-                                                StreamingPreferences.ultraLowLatencyVrr ? SystemProperties.getUltraLowLatencyVrrFpsLimit() : 0
-                readonly property int fps: fpsLimit > 0 ? Math.min(requestedFps, fpsLimit) : requestedFps
-                readonly property int bitrate: overrides.bitrateKbps === undefined ? StreamingPreferences.bitrateKbps : overrides.bitrateKbps
-                readonly property bool hdr: overrides.hdr === undefined ? StreamingPreferences.enableHdr : overrides.hdr
-                ConsoleText { role: "secondary"; text: qsTr("Resolution") }
-                ConsoleText { role: "secondary"; text: qsTr("%1 × %2").arg(parent.resolution.width).arg(parent.resolution.height) }
-                ConsoleText { role: "secondary"; text: qsTr("Frame rate") }
-                ConsoleText { role: "secondary"; text: qsTr("%1 FPS").arg(parent.fps) }
-                ConsoleText { role: "secondary"; text: qsTr("Bitrate") }
-                ConsoleText { role: "secondary"; text: qsTr("%1 Mbps").arg(parent.bitrate / 1000) }
-                ConsoleText { role: "secondary"; text: qsTr("HDR") }
-                ConsoleText { role: "secondary"; text: parent.hdr ? qsTr("On") : qsTr("Off") }
-            }
-            ConsoleText { role: "caption"; text: qsTr("Requested settings. The negotiated stream mode may differ."); width: parent.width; wrapMode: Text.Wrap }
         }
     }
 

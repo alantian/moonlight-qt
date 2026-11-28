@@ -128,11 +128,22 @@ public:
     bool pyrowaveAdvertisedCached = false;
     QString gpuModel;
     bool isSupportedServerVersion;
+    // Vibeshine/Apollo virtual display extensions (absent on stock Sunshine/GFE)
+    bool virtualDisplayCapable;
+    bool virtualDisplayDriverReady;
+    bool virtualDisplayHdrCapable;
     // Optional /serverinfo extension; absent fields never imply integration.
+    bool sleepActionSupportedAndAllowed = false;
+    // Vibeshine HardwareMetricsVersion (only non-zero over paired HTTPS when enabled)
+    int hardwareMetricsVersion = 0;
+    // Vibeshine frame limiter integration (informational only)
     bool frameLimiterSupported = false;
     bool frameLimiterEnabled = false;
     bool virtualDisplayFrameLimiterEnabled = false;
     uint32_t frameLimiterFpsLimitMilliHz = 0;
+
+    // Human-readable frame limiter state, or empty if the host doesn't report one
+    QString frameLimiterDescription() const;
 
     // Persisted traits
     NvAddress localAddress;

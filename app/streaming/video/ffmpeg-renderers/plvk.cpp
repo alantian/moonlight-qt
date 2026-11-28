@@ -5,6 +5,7 @@
 
 #include "streaming/session.h"
 #include "streaming/streamutils.h"
+#include "utils.h"
 #include "streaming/video/vrrrenderpolicy.h"
 
 #include <Limelight.h>
@@ -343,6 +344,7 @@ PlVkRenderer::~PlVkRenderer()
         m_MetalTextureFactory.reset();
 #endif
         m_OverlayCompletion.reset();
+        av_buffer_unref(&m_HwDeviceCtx);
         pl_vulkan_destroy(&m_Vulkan);
 
         // This surface was created by SDL, so there's no libplacebo API to destroy it
@@ -532,6 +534,40 @@ bool PlVkRenderer::tryInitializeDevice(VkPhysicalDevice device, VkPhysicalDevice
         vkParams.extra_queues = VK_QUEUE_FLAG_BITS_MAX_ENUM;
     }
 
+#if LIBAVUTIL_VERSION_INT >= AV_VERSION_INT(60, 31, 101) && defined(VK_KHR_internally_synchronized_queues)
+    // libplacebo needs explicit opt-in to use internally synchronized queues, since
+    // it requires cooperation with the app (ex: using vkGetDeviceQueue2). We know
+    // FFmpeg 9.0+ always wants internally synchronized queues if available, so we
+    // will turn it on when supported by the physical device.
+    if (isExtensionSupportedByPhysicalDevice(device, "VK_KHR_internally_synchronized_queues")) {
+        bool internallySynchronizedQueues;
+        if (!Utils::getEnvironmentVariableOverride("PLVK_INT_SYNC_QUEUES", &internallySynchronizedQueues)) {
+#if LIBAVUTIL_VERSION_MAJOR < 62
+            // The Gamescope WSI layer currently breaks apps using internally synchronized queues
+            // (failing to use vkGetDeviceQueue2), so we disable this feature when the Gamescope
+            // WSI layer is enabled. See gamescope#2261 for details.
+            internallySynchronizedQueues = (qEnvironmentVariableIntValue("ENABLE_GAMESCOPE_WSI") == 0 ||
+                                            qEnvironmentVariableIntValue("DISABLE_GAMESCOPE_WSI") == 1);
+#else
+            // We have no choice but to enable it since the queue locking callbacks are gone
+            internallySynchronizedQueues = true;
+#endif
+        }
+
+        static VkPhysicalDeviceInternallySynchronizedQueuesFeaturesKHR featInternalSyncQueues = {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INTERNALLY_SYNCHRONIZED_QUEUES_FEATURES_KHR,
+            nullptr,
+            internallySynchronizedQueues,
+        };
+
+        static const VkPhysicalDeviceFeatures2 features = {
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
+            (void*)&featInternalSyncQueues,
+        };
+
+        vkParams.features = &features;
+    }
+#endif
     std::vector<const char*> optionalExtensions;
     for (int i = 0; i < vkParams.num_opt_extensions; ++i)
         optionalExtensions.push_back(vkParams.opt_extensions[i]);
@@ -546,8 +582,9 @@ bool PlVkRenderer::tryInitializeDevice(VkPhysicalDevice device, VkPhysicalDevice
         isExtensionSupportedByPhysicalDevice(device, VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
     if (gamescopeTiming) optionalExtensions.push_back(VK_GOOGLE_DISPLAY_TIMING_EXTENSION_NAME);
 #ifdef VK_EXT_present_timing
-    const bool schedulingRequested = decoderParams->enableVrr && !decoderParams->testOnly &&
-        qgetenv("MOONLIGHT_VRR_VULKAN_SCHEDULED") == "1" &&
+    const bool schedulingRequested = plVkRequestsScheduledPresentation(
+        decoderParams->enableVrr, decoderParams->ultraLowLatencyVrr, decoderParams->testOnly,
+        qgetenv("MOONLIGHT_VRR_VULKAN_SCHEDULED") == "1") &&
         (isWaylandPresentation(videoDriver) || (gamescopeWsi && videoDriver &&
                                                !strcmp(videoDriver, "x11"))) &&
         !SDL_GetWindowData(m_Window, "moonlight.vulkan-scheduled-failed");
@@ -765,7 +802,8 @@ bool PlVkRenderer::initialize(PDECODER_PARAMETERS params)
     vkInstParams.num_extensions = (int)instanceExtensions.size();
 #if defined(Q_OS_LINUX) && defined(VK_EXT_present_timing)
     const char* timingInstanceExtension = VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME;
-    if (params->enableVrr && !params->testOnly && qgetenv("MOONLIGHT_VRR_VULKAN_SCHEDULED") == "1" &&
+    if (plVkRequestsScheduledPresentation(params->enableVrr, params->ultraLowLatencyVrr, params->testOnly,
+            qgetenv("MOONLIGHT_VRR_VULKAN_SCHEDULED") == "1") &&
         std::none_of(instanceExtensions.begin(), instanceExtensions.end(), [](const char* name) {
             return !strcmp(name, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME);
         })) {
@@ -1057,6 +1095,7 @@ void PlVkRenderer::selectLegacyPresentMode(PDECODER_PARAMETERS params)
 void PlVkRenderer::selectPresentationMode(PDECODER_PARAMETERS params)
 {
     m_VrrRequested = params->enableVrr;
+    m_UltraLowLatencyVrr = false;
     m_VrrSuspended = false;
     m_VrrWindowChangePending.store(false);
     m_VrrFramePrepared = false;
@@ -1128,6 +1167,7 @@ void PlVkRenderer::selectPresentationMode(PDECODER_PARAMETERS params)
     else if (isImmediatePresentation(videoDriver)) {
         surface = PlVkVrrSurface::Immediate;
     }
+#ifdef Q_OS_LINUX
     if (supportsScheduledPresentation()) {
         m_VkPresentMode = VK_PRESENT_MODE_FIFO_KHR;
         m_VrrFallbackReason = VrrFallbackReason::NoFallback;
@@ -1138,10 +1178,12 @@ void PlVkRenderer::selectPresentationMode(PDECODER_PARAMETERS params)
             m_GamescopeRefreshPeriodUs = 1000000 / params->vrrDisplayRefreshHz;
         return;
     }
+#endif
+    const auto supportsMode = [this](VkPresentModeKHR candidate) {
+        return isPresentModeSupportedByPhysicalDevice(m_Vulkan->phys_device, candidate);
+    };
     const auto mode = selectPlVkVrrPresentMode(surface, gamescopeWsi, params->gamescopeMailbox,
-        supportsMode, params->ultraLowLatencyVrr);
-    m_UltraLowLatencyVrr = params->ultraLowLatencyVrr && gamescopeWsi &&
-                         mode == VK_PRESENT_MODE_MAILBOX_KHR;
+        supportsMode);
     if (mode) {
         m_VkPresentMode = *mode;
         m_VrrFallbackReason = VrrFallbackReason::NoFallback;
@@ -1722,6 +1764,14 @@ void PlVkRenderer::waitToRender()
     if (pl_gpu_is_failed(m_Vulkan->gpu)) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "GPU is in failed state. Recreating renderer.");
+        queueRenderDeviceReset();
+        return;
+    }
+
+    // If a swapchain (re)creation failed, m_Swapchain is NULL. We can't render
+    // or resize it, and a device reset has already been requested, so skip this
+    // frame and let the main thread recreate the renderer.
+    if (m_Swapchain == nullptr) {
         queueRenderDeviceReset();
         return;
     }
@@ -2747,6 +2797,7 @@ VrrPresentFeedback PlVkRenderer::presentAdaptive(const VrrPresentRequest& reques
                 sample.observed - sample.presented > 100 * Vrr13::Millisecond ||
                 sample.uncertainty > 500000) continue;
             feedback.latchSampleValid = true;
+            feedback.latchTimeKind = Vrr13::PresentationTimeKind::DisplayEvent;
             feedback.latchSubmissionId = sample.id;
             feedback.latchTimeUs = uint64_t(sample.presented / 1000);
             feedback.presentationUncertaintyUs = uint64_t((sample.uncertainty + 999) / 1000);
@@ -2955,7 +3006,15 @@ void PlVkRenderer::renderFrame(AVFrame *frame)
     if (m_GpuTrace && m_VrrPreparingFrame) m_GpuTrace->record({"surface_import",
         m_GpuTracePts, m_GpuTraceOutputUs, mapStartUs, LiGetMicroseconds(), 0, mapped});
     if (!mapped) {
-        // This function logs internally
+        // This function logs internally.
+        // Submit the pending swapchain frame so swapchain state stays consistent
+        // (VRR preparation cancels its own frame through cancelVrrFrame()).
+        if (m_HasPendingSwapchainFrame && !m_VrrPreparingFrame &&
+                !submitPendingSwapchainFrame()) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "pl_swapchain_submit_frame() failed");
+            queueRenderDeviceReset();
+        }
         return;
     }
 

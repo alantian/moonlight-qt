@@ -581,7 +581,9 @@ Session::getDecoderAvailability(SDL_Window* window,
 {
     IVideoDecoder* decoder;
 
-    if (!chooseDecoder(vds, window, videoFormat, width, height, frameRate,
+    if (!chooseDecoder(vds,
+                       StreamingPreferences::RS_PROBE_ONLY,
+                       window, videoFormat, width, height, frameRate,
                        false, false, true, decoder)) {
         return DecoderAvailability::None;
     }
@@ -605,6 +607,7 @@ bool Session::populateDecoderProperties(SDL_Window* window)
     // is valid for the renderer that will actually present. Do not pass
     // enableVrr here: test-only probing must not start VRR presentation.
     if (!chooseDecoder(m_PresentationSettings.decoderSelection,
+                       m_PresentationSettings.rendererSelection,
                        window,
                        m_SupportedVideoFormats.first(),
                        m_StreamConfig.width,
@@ -696,6 +699,7 @@ void Session::snapshotPresentationSettings(SDL_Window* window)
 {
     const bool requestedVrr = m_Preferences->enableVrr;
     m_PresentationSettings.decoderSelection = m_Preferences->videoDecoderSelection;
+    m_PresentationSettings.rendererSelection = m_Preferences->rendererSelection;
     m_PresentationSettings.effectiveWindowMode = m_Preferences->windowMode;
 
     int strictRefreshRate = 0;
@@ -705,8 +709,7 @@ void Session::snapshotPresentationSettings(SDL_Window* window)
     if (requestedVrr && m_Preferences->enableVsync && m_Preferences->ultraLowLatencyVrr &&
             hasStrictRefreshRate) {
         m_PresentationSettings.ultraLowLatencyVrr =
-            !m_DockVrrUnavailable &&
-            StreamUtils::supportsUltraLowLatencyVrr(window, strictRefreshRate, m_RequestedVideo.hdr);
+            StreamUtils::supportsUltraLowLatencyVrr(window, strictRefreshRate, m_Preferences->enableHdr);
         const int limit = VrrRatePolicy::ultraLowLatencyMaxFps(
             strictRefreshRate, m_PresentationSettings.ultraLowLatencyVrr);
         if (limit > 0) {
@@ -714,7 +717,7 @@ void Session::snapshotPresentationSettings(SDL_Window* window)
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                         "Ultra Low Latency VRR: %s, requested %d FPS, cap %d FPS, streaming at %d FPS",
                         m_PresentationSettings.ultraLowLatencyVrr ? "native presenter qualified" : "five-sixths fallback",
-                        m_RequestedVideo.fps, limit, m_StreamConfig.fps);
+                        m_Preferences->fps, limit, m_StreamConfig.fps);
         }
     }
 
@@ -1232,7 +1235,10 @@ bool Session::validateLaunch(SDL_Window* testWindow)
     }
 
     if (m_SupportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) {
-        if (!(m_Computer->serverCodecModeSupport & SCM_PYROWAVE)) {
+        // SCM_PYROWAVE alone is SCM_MPEG2 on upstream Sunshine; require an
+        // unambiguous PyroWave advertisement. moonlight-common-c additionally
+        // requires the PyroWave DESCRIBE markers before negotiating it.
+        if (!m_Computer->isPyroWaveAdvertised()) {
             emitLaunchWarning(tr("Your host PC doesn't support PyroWave. Using a standard video codec instead."));
             m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_PYROWAVE);
         }
@@ -1960,7 +1966,10 @@ bool Session::startConnectionAsync()
                       m_InputHandler->getAttachedGamepadMask(),
                       m_InputHandler->getAttachedPlayStationGamepadMask(),
                       !m_Preferences->multiController,
-                      m_PresentationSettings.enableVrr,
+                      m_Preferences->requestHostVrr,
+                      m_Preferences->getEffectiveClientName(),
+                      m_VirtualDisplayRequest,
+                      m_VirtualDisplayScaleFactor,
                       rtspSessionUrl,
                       launchWarning);
     } catch (const GfeHttpResponseException& e) {
@@ -2047,19 +2056,24 @@ bool Session::startConnectionAsync()
                                                                          false);
     }
 
-    // Use the conventional default bitrate when capability checks have
-    // already ruled out PyroWave before opening the connection.
+    // The bitrate setting is sized for PyroWave whenever PyroWave is the selected
+    // codec: its slider spans up to several Gbps and calibration writes link-sized
+    // values. Once capability checks have ruled PyroWave out for this launch, a
+    // conventional codec would be asked to fill that budget, so always fall back
+    // to the stock default here (custom or calibrated PyroWave values included).
     if (m_Preferences->videoCodecConfig == StreamingPreferences::VCC_FORCE_PYROWAVE &&
-        !(m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) &&
-        m_StreamConfig.bitrate == StreamingPreferences::getDefaultPyroWaveBitrate(m_StreamConfig.width,
-                                                                                  m_StreamConfig.height,
-                                                                                  m_StreamConfig.fps,
-                                                                                  m_Preferences->enableYUV444,
-                                                                                  m_Preferences->enableHdr)) {
-        m_StreamConfig.bitrate = StreamingPreferences::getDefaultBitrate(m_StreamConfig.width,
-                                                                         m_StreamConfig.height,
-                                                                         m_StreamConfig.fps,
-                                                                         false);
+        !(m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE)) {
+        const int stockBitrate =
+            StreamingPreferences::getDefaultBitrate(m_StreamConfig.width,
+                                                    m_StreamConfig.height,
+                                                    m_StreamConfig.fps,
+                                                    (m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_YUV444) != 0);
+        if (m_StreamConfig.bitrate != stockBitrate) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "PyroWave is unavailable for this launch; using the standard default bitrate %d Kbps instead of %d Kbps",
+                        stockBitrate, m_StreamConfig.bitrate);
+            m_StreamConfig.bitrate = stockBitrate;
+        }
     }
 
     // PyroWave partial frames: let the receive thread release a frame that
@@ -2086,20 +2100,26 @@ bool Session::startConnectionAsync()
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "PyroWave pacing hints: link %d Mbps, calibrated pace %d Mbps",
                     m_StreamConfig.pyrowaveLinkMbps, m_StreamConfig.pyrowavePaceMbps);
     }
-    // The Steam Controller (2026) haptic and settings relays are registered here rather than in
-    // k_ConnCallbacks, which keeps its V1 layout. They are delivered straight to the driver's
-    // registry (not through the SDL event queue: haptics are latency sensitive and the driver
-    // has its own writer thread). The extended common-c is required (steamcontrollerprotocol.h).
-    int err = LiStartConnectionWithSteamController(&hostInfo, &m_StreamConfig,
-                                                   &k_ConnCallbacks,
-                                                   &m_VideoCallbacks,
-                                                   &m_AudioCallbacks,
-                                                   NULL, 0, NULL, 0,
+
+    // common-c derives ML_FF_HAPTICS_PCM / ML_FF_CONTROLLER_SPEAKER_PCM from
+    // whether these callbacks are set, so leaving them null when the user has
+    // disabled DualSense haptics keeps the session identical to stock.
+    CONNECTION_LISTENER_CALLBACKS connCallbacks = k_ConnCallbacks;
+    ConnListenerControllerSpeakerPcm speakerPcmCallback = nullptr;
 #if (defined(Q_OS_WIN) || defined(Q_OS_LINUX)) && SDL_VERSION_ATLEAST(2, 24, 0)
-                                                   DualSenseHaptics::receiveSpeaker,
-#else
-                                              nullptr);
+    speakerPcmCallback = DualSenseHaptics::receiveSpeaker;
 #endif
+    if (!m_Preferences->dualSenseHaptics) {
+        connCallbacks.controllerHaptics = nullptr;
+        speakerPcmCallback = nullptr;
+    }
+
+    int err = LiStartConnectionWithSpeakerPcm(&hostInfo, &m_StreamConfig,
+                                              &connCallbacks,
+                                              &m_VideoCallbacks,
+                                              &m_AudioCallbacks,
+                                              NULL, 0, NULL, 0,
+                                              speakerPcmCallback);
     if (err != 0) {
         // We already displayed an error dialog in the stage failure
         // listener.
@@ -2418,6 +2438,10 @@ void Session::exec()
         m_HostLaunchWarning.clear();
     }
 
+    // Optional Vibeshine in-stream controls (runtime bitrate, host metrics).
+    // All network I/O happens on its own thread.
+    m_HostRuntimeControl = new HostRuntimeControl(m_Computer, m_OverlayManager, m_StreamConfig.bitrate);
+
     for (;;) {
         if (hostWarningVisible && std::chrono::steady_clock::now() >= hostWarningExpiresAt) {
             m_OverlayManager.setStatusMessage(Overlay::StatusSource::HostLaunch, "");
@@ -2714,6 +2738,7 @@ void Session::exec()
             // presentation snapshot from Session::initialize() rather than
             // observing a mutable settings object midway through a stream.
             if (!chooseDecoder(m_PresentationSettings.decoderSelection,
+                               m_PresentationSettings.rendererSelection,
                                m_Window, m_ActiveVideoFormat, m_ActiveVideoWidth,
                                m_ActiveVideoHeight, m_ActiveVideoFrameRate,
                                m_PresentationSettings.effectiveVsync,

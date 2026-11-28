@@ -353,7 +353,11 @@ NvHTTP::startApp(QString verb,
                  int playStationGamepadMask,
                  bool persistGameControllersOnDisconnect,
                  bool clientVrrRequested,
-                 QString& rtspSessionUrl)
+                 QString clientName,
+                 int virtualDisplay,
+                 int scaleFactor,
+                 QString& rtspSessionUrl,
+                 LaunchWarning::Warning& launchWarning)
 {
     launchWarning = {};
     int riKeyId;
@@ -389,6 +393,13 @@ NvHTTP::startApp(QString verb,
                                    // (Vibeshine: 1000 Hz virtual display in its Automatic mode).
                                    // Other hosts ignore unknown launch parameters.
                                    (clientVrrRequested ? "&clientVrrRequested=1" : "")+
+                                   // Vibeshine/Apollo name the session (and any per-client virtual
+                                   // display) after this. Ignored by stock Sunshine and GFE.
+                                   (!clientName.isEmpty() ? "&clientName=" + QString::fromLatin1(QUrl::toPercentEncoding(clientName)) : QString())+
+                                   // Virtual display request (Vibeshine/Apollo). The caller only passes
+                                   // these when the host advertised VirtualDisplayCapable; < 0 / 0 = omit.
+                                   (virtualDisplay >= 0 ? "&virtualDisplay=" + QString::number(virtualDisplay ? 1 : 0) : QString())+
+                                   (scaleFactor > 0 ? "&scaleFactor=" + QString::number(scaleFactor) : QString())+
                                    LiGetLaunchUrlQueryParameters(),
                                    LAUNCH_TIMEOUT_MS);
 

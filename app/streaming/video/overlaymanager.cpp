@@ -489,6 +489,10 @@ void OverlayManager::setStatusMessage(StatusSource source, const std::string& te
         const auto& host = m_StatusMessages[static_cast<int>(StatusSource::HostLaunch)];
         if (!combined.empty() && !host.empty()) combined += "\n\n";
         combined += host;
+        // Vibeshine in-stream controls (runtime bitrate changes)
+        const auto& hostControl = m_StatusMessages[static_cast<int>(StatusSource::HostControl)];
+        if (!combined.empty() && !hostControl.empty()) combined += "\n\n";
+        combined += hostControl;
         auto& overlay = m_Overlays[OverlayStatusUpdate];
         if (combined == overlay.text && overlay.enabled == !combined.empty()) return;
         SDL_utf8strlcpy(overlay.text, combined.c_str(), sizeof(overlay.text));

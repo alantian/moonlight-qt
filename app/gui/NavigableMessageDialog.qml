@@ -20,8 +20,8 @@ NavigableDialog {
         }
     }
 
-    contentItem: RowLayout {
-        spacing: Style.px(24, dialog.hostWindow)
+    RowLayout {
+        spacing: 10
 
         BusyIndicator {
             id: dialogSpinner
@@ -42,28 +42,18 @@ NavigableDialog {
             visible: !showSpinner
         }
 
-        ScrollView {
-            id: messageScroll
-            objectName: "messageScroll"
-            Layout.fillWidth: true
-            Layout.preferredWidth: Math.max(240, Math.min(Style.px(496, dialog.hostWindow), (Overlay.overlay ? Overlay.overlay.width : 800) - 2 * dialog.padding))
-            Layout.preferredHeight: Math.min(dialogLabel.implicitHeight, Math.max(0,
-                (Overlay.overlay ? Overlay.overlay.height : 720) - Style.px(48, dialog.hostWindow) -
-                dialog.implicitHeaderHeight - dialog.implicitFooterHeight - dialog.topPadding - dialog.bottomPadding))
-            clip: true
-            contentWidth: availableWidth
-            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        Label {
+            property string dialogText
 
-            ConsoleText {
-                property string dialogText
-                id: dialogLabel
-                width: messageScroll.availableWidth
-                text: dialogText + ((helpText && (standardButtons & Dialog.Help)) ? (helpTextSeparator + helpText) : "")
-                wrapMode: Text.Wrap
-                activeFocusOnTab: implicitHeight > messageScroll.height
-                Keys.onUpPressed: messageScroll.ScrollBar.vertical.decrease()
-                Keys.onDownPressed: messageScroll.ScrollBar.vertical.increase()
-            }
+            id: dialogLabel
+            text: dialogText + ((helpText && (standardButtons & Dialog.Help)) ? (helpTextSeparator + helpText) : "")
+            wrapMode: Text.Wrap
+            elide: Label.ElideRight
+
+            // Cap the width so the dialog doesn't grow horizontally forever. This
+            // will cause word wrap to kick in.
+            Layout.maximumWidth: 400
+            Layout.maximumHeight: 400
         }
     }
 
@@ -78,8 +68,6 @@ NavigableDialog {
             Keys.onEnterPressed: clicked()
             Keys.onRightPressed: nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocus)
             Keys.onLeftPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.TabFocus)
-            Keys.onUpPressed: messageScroll.ScrollBar.vertical.decrease()
-            Keys.onDownPressed: messageScroll.ScrollBar.vertical.increase()
         }
 
         onHelpRequested: {

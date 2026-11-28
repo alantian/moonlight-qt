@@ -194,7 +194,6 @@ SOURCES += \
     diagnostics/gputrace.cpp \
     diagnostics/diagnosticzip.cpp \
     streaming/input/abstouch.cpp \
-    streaming/input/dualsensehaptics.cpp \
     streaming/input/gamepad.cpp \
     streaming/input/dualsensehaptics.cpp \
     streaming/input/dualsensehid.cpp \
@@ -203,6 +202,7 @@ SOURCES += \
     streaming/input/mouse.cpp \
     streaming/input/reltouch.cpp \
     streaming/session.cpp \
+    streaming/hostruntimecontrol.cpp \
     streaming/gpuperformancehold.cpp \
     streaming/gamescopecomposition.cpp \
     streaming/audio/audio.cpp \
@@ -223,19 +223,11 @@ SOURCES += \
     wm.cpp
 
 HEADERS += \
+    streaming/input/dualsensetriggers.h \
     streaming/video/videothreadpriority.h \
     streaming/video/timinggraph.h \
     streaming/input/dualsensehid.h \
     streaming/input/dualsensebtaudio.h \
-    streaming/input/steamcontroller/steamcontrollerprotocol.h \
-    streaming/input/steamcontroller/steamcontrollerattributes.h \
-    streaming/input/steamcontroller/steamcontrollercore.h \
-    streaming/input/steamcontroller/steamcontrollerlink.h \
-    streaming/input/rumbleroute.h \
-    streaming/input/steamcontroller/steamcontrollerhost.h \
-    streaming/input/steamcontroller/steamcontrollersdl.h \
-    streaming/input/gamepadstickmerge.h \
-    streaming/input/dualsensetriggers.h \
     ../third-party/saxense/packet.h \
     SDL_compat.h \
     backend/nvaddress.h \
@@ -247,7 +239,6 @@ HEADERS += \
     backend/computerseeker.h \
     backend/identitymanager.h \
     backend/nvcomputer.h \
-    backend/framelimitercapabilities.h \
     backend/nvhttp.h \
     backend/poweractions.h \
     backend/launchwarning.h \
@@ -261,21 +252,22 @@ HEADERS += \
     cli/quitstream.h \
     cli/startstream.h \
     settings/streamingpreferences.h \
+    streaming/input/dualsensehaptics.h \
+    streaming/input/input.h \
+    streaming/session.h \
+    streaming/hostruntimecontrol.h \
     settings/vrrtimingoptions.h \
     diagnostics/diagnosticcapture.h \
     diagnostics/gputrace.h \
     diagnostics/diagnosticzip.h \
-    streaming/input/dualsensehaptics.h \
-    streaming/input/input.h \
-    streaming/session.h \
     streaming/gpuperformancehold.h \
     streaming/video/amddecodepolicy.h \
+    streaming/gamescopecomposition.h \
     streaming/video/pyrowave/pyrowavecalibrator.h \
     streaming/video/pyrowave/pyrowavecalibrationpolicy.h \
     streaming/video/pyrowave/pyrowavebandwidth.h \
     streaming/video/pyrowave/pyrowavelinkpolicy.h \
     streaming/video/pyrowave/pyrowavebitrate.h \
-    streaming/gamescopecomposition.h \
     streaming/audio/renderers/renderer.h \
     streaming/audio/renderers/sdl.h \
     gui/computermodel.h \
@@ -602,51 +594,6 @@ pyrowave {
     win32: LIBS += -luser32
 }
 
-# PyroWave decoding runs on Vulkan. Windows shares D3D11 surfaces; Linux
-# presents the decoded planes through libplacebo. macOS exports MoltenVK images
-# as Metal textures so decoding and presentation share the same GPU planes.
-win32:!winrt:contains(QT_ARCH, x86_64):!disable-pyrowave {
-    message(PyroWave decoder enabled)
-    CONFIG += pyrowave
-}
-linux:contains(QT_ARCH, x86_64):!disable-pyrowave:contains(CONFIG, libplacebo) {
-    message(PyroWave decoder enabled)
-    CONFIG += pyrowave
-}
-macx:!disable-prebuilts:!disable-pyrowave {
-    message(PyroWave decoder enabled via MoltenVK and Metal)
-    CONFIG += pyrowave
-}
-pyrowave {
-    include($$PWD/../pyrowave/compression/compression.pri)
-    DEFINES += HAVE_PYROWAVE
-
-    SOURCES += \
-        streaming/video/pyrowave/pyrowavedecoder.cpp \
-        streaming/video/pyrowave/pyrowaveframing.cpp
-    HEADERS += \
-        streaming/video/pyrowave/pyrowavedecoder.h \
-        streaming/video/pyrowave/pyrowaveframing.h \
-        streaming/video/pyrowave/pyrowavesurfaces.h
-    linux {
-        SOURCES += streaming/video/pyrowave/pyrowaveplacebo.cpp
-        HEADERS += streaming/video/pyrowave/pyrowaveplacebo.h
-    }
-    macx {
-        SOURCES += streaming/video/pyrowave/pyrowavemetal.mm \
-                   streaming/video/pyrowave/pyrowavemetalcalibrator.mm
-        HEADERS += streaming/video/pyrowave/pyrowavemetal.h \
-                   streaming/video/pyrowave/pyrowavemetalcalibrator.h
-    }
-
-    # Only pyrowave.h is included from the vendored tree
-    INCLUDEPATH += $$PWD/../pyrowave/pyrowave
-
-    win32:CONFIG(release, debug|release): LIBS += -L$$OUT_PWD/../pyrowave/release/ -lpyrowave
-    else:win32:CONFIG(debug, debug|release): LIBS += -L$$OUT_PWD/../pyrowave/debug/ -lpyrowave
-    else:unix: LIBS += -L$$OUT_PWD/../pyrowave/ -lpyrowave
-    win32: LIBS += -luser32
-}
 
 RESOURCES += \
     resources.qrc \
@@ -777,8 +724,8 @@ macx {
     }
 }
 
-VERSION = "$$BASE_VERSION"
-DEFINES += VERSION_STR=\\\"$$MOONLIGHT_VERSION\\\"
+VERSION = "$$cat(version.txt)"
+DEFINES += VERSION_STR=\\\"$$cat(version.txt)\\\"
 
 SOURCES += $$PWD/streaming/video/ffmpeg-renderers/pacer/vrr/profile.cpp
 

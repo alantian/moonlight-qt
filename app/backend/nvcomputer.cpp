@@ -1,5 +1,5 @@
 #include "nvcomputer.h"
-#include "framelimitercapabilities.h"
+#include "poweractions.h"
 #include "nvapp.h"
 #include "settings/compatfetcher.h"
 
@@ -186,11 +186,23 @@ NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
         this->maxLumaPixelsHEVC = 0;
     }
 
-    const auto limiter = FrameLimiterCapabilities::fromServerInfo(serverInfo);
-    this->frameLimiterSupported = limiter.supported;
-    this->frameLimiterEnabled = limiter.enabled;
-    this->virtualDisplayFrameLimiterEnabled = limiter.virtualDisplayEnabled;
-    this->frameLimiterFpsLimitMilliHz = limiter.fpsLimitMilliHz;
+    // Vibeshine (and Apollo) extensions. Booleans are serialized as "true"/"false"
+    // by Vibeshine's property tree; accept "1" as well. Absent on stock hosts.
+    auto xmlFlag = [&serverInfo](const char* tag) {
+        QString value = NvHTTP::getXmlString(serverInfo, tag).trimmed();
+        return value.compare("true", Qt::CaseInsensitive) == 0 || value == "1";
+    };
+    this->virtualDisplayCapable = xmlFlag("VirtualDisplayCapable");
+    this->virtualDisplayDriverReady = this->virtualDisplayCapable && xmlFlag("VirtualDisplayDriverReady");
+    this->virtualDisplayHdrCapable = this->virtualDisplayCapable && xmlFlag("VirtualDisplayHDRCapable");
+
+    this->sleepActionSupportedAndAllowed = PowerActions::advertised(serverInfo);
+    this->hardwareMetricsVersion = NvHTTP::getXmlString(serverInfo, "HardwareMetricsVersion").toInt();
+    this->frameLimiterSupported = xmlFlag("FrameLimiterSupported");
+    this->frameLimiterEnabled = this->frameLimiterSupported && xmlFlag("FrameLimiterEnabled");
+    this->virtualDisplayFrameLimiterEnabled = this->frameLimiterSupported && xmlFlag("VirtualDisplayFrameLimiterEnabled");
+    this->frameLimiterFpsLimitMilliHz = this->frameLimiterSupported ?
+        NvHTTP::getXmlString(serverInfo, "FrameLimiterFpsLimitMilliHz").toUInt() : 0;
 
     this->displayModes = NvHTTP::getDisplayModeList(serverInfo);
     std::stable_sort(this->displayModes.begin(), this->displayModes.end(),
@@ -589,10 +601,15 @@ bool NvComputer::update(const NvComputer& that)
     ASSIGN_IF_CHANGED(externalPort);
     ASSIGN_IF_CHANGED(pairState);
     ASSIGN_IF_CHANGED(serverCodecModeSupport);
+    ASSIGN_IF_CHANGED(sleepActionSupportedAndAllowed);
+    ASSIGN_IF_CHANGED(hardwareMetricsVersion);
     ASSIGN_IF_CHANGED(frameLimiterSupported);
     ASSIGN_IF_CHANGED(frameLimiterEnabled);
     ASSIGN_IF_CHANGED(virtualDisplayFrameLimiterEnabled);
     ASSIGN_IF_CHANGED(frameLimiterFpsLimitMilliHz);
+    ASSIGN_IF_CHANGED(pyrowaveHostLinkMbps);
+    ASSIGN_IF_CHANGED(pyrowaveCompressionVersion);
+    ASSIGN_IF_CHANGED(pyrowaveServerInfo);
     ASSIGN_IF_CHANGED(currentGameId);
     ASSIGN_IF_CHANGED(activeAddress);
     ASSIGN_IF_CHANGED(state);

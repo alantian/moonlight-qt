@@ -11,6 +11,7 @@
 #include <QReadWriteLock>
 #include <QVariantMap>
 #include <QtMath>
+#include <QSysInfo>
 #include <QDesktopServices>
 #include <QDir>
 #include <QThread>
@@ -640,6 +641,21 @@ int StreamingPreferences::getDefaultBitrate(int width, int height, int fps, bool
     }
 
     return qRound(resolutionFactor * frameRateFactor) * 1000;
+}
+
+QString StreamingPreferences::getDefaultClientName()
+{
+    QString name = QSysInfo::machineHostName().trimmed();
+    if (name.isEmpty() || name == QStringLiteral("localhost")) {
+        name = QSysInfo::prettyProductName().trimmed();
+    }
+    return name.left(64);
+}
+
+QString StreamingPreferences::getEffectiveClientName() const
+{
+    QString name = clientName.trimmed();
+    return name.isEmpty() ? getDefaultClientName() : name.left(64);
 }
 
 int StreamingPreferences::getDefaultPyroWaveBitrate(int width, int height, int fps, bool yuv444, bool hdr)

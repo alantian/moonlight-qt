@@ -35,6 +35,8 @@
 #endif
 #endif
 
+#include <mutex>
+
 #ifdef Q_OS_DARWIN
 class MetalVulkanTextureFactory {
 public:
@@ -71,6 +73,10 @@ public:
     virtual IVrrFramePresenter* getVrrFramePresenter() override;
     virtual VrrFallbackReason checkSupport() const override;
     virtual bool canLatchAdaptivePresent() const override;
+    bool supportsUltraLowLatencyVrr() const override { return m_UltraLowLatencyVrr; }
+#ifdef Q_OS_LINUX
+    static bool supportsUltraLowLatencyOnWindow(SDL_Window* window, int refreshHz, bool hdr);
+#endif
     bool alwaysSynchronizesAdaptivePresent() const override { return supportsScheduledPresentation(); }
     bool supportsScheduledPresentation() const override;
     VrrCompositorCadence compositorCadence() const override;

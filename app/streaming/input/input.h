@@ -7,6 +7,7 @@
 #include "dualsensetriggers.h"
 
 
+
 struct GamepadState {
     SDL_GameController* controller;
     bool hapticsAttached;
@@ -148,6 +149,8 @@ private:
         KeyComboTogglePointerRegionLock,
         KeyComboQuitAndExit,
         KeyComboToggleKeyboardGrab,
+        KeyComboBitrateUp,
+        KeyComboBitrateDown,
         KeyComboToggleTimingGraph,
         KeyComboMax
     };

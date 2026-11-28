@@ -231,6 +231,11 @@ public:
     Q_INVOKABLE QVariantList getFpsChoices(const QVariantList& refreshRates, int fpsLimit = 0) const;
     Q_INVOKABLE int fpsAfterVrrToggle(int refreshHz, bool enabled) const;
 
+    // Name sent to the host as clientName on launch/resume
+    // (custom name if set, otherwise this device's hostname)
+    QString getEffectiveClientName() const;
+    static QString getDefaultClientName();
+
     // Directly accessible members for preferences
     int width;
     int height;

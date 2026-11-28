@@ -8,7 +8,6 @@
 #include "diagnostics/gputrace.h"
 
 #include <h264_stream.h>
-#endif
 
 #include <algorithm>
 #include <thread>
@@ -119,7 +118,10 @@ void FFmpegVideoDecoder::setHdrMode(bool enabled)
 bool FFmpegVideoDecoder::notifyWindowChanged(PWINDOW_STATE_CHANGE_INFO info)
 {
     if (info == nullptr) {
-        return m_FrontendRenderer->notifyWindowChanged(info);
+        m_FrontendRenderer->acquireRenderLock();
+        bool ret = m_FrontendRenderer->notifyWindowChanged(info);
+        m_FrontendRenderer->releaseRenderLock();
+        return ret;
     }
 
     constexpr uint32_t deferredPacerFlags =
@@ -142,8 +144,10 @@ bool FFmpegVideoDecoder::notifyWindowChanged(PWINDOW_STATE_CHANGE_INFO info)
         m_Pacer->notifyWindowChanged(&pacingInfo);
     }
 
+    m_FrontendRenderer->acquireRenderLock();
     const bool handled =
         m_FrontendRenderer->notifyWindowChanged(info);
+    m_FrontendRenderer->releaseRenderLock();
     if (m_Pacer != nullptr && handled &&
             (originalInfo.stateChangeFlags & deferredPacerFlags) != 0) {
         WINDOW_STATE_CHANGE_INFO pacingInfo = originalInfo;
@@ -428,17 +432,6 @@ void FFmpegVideoDecoder::reset()
     m_PyroWaveSkipRun = 0;
     m_PyroWaveSkipRunWaitUs = 0;
 
-    if (m_CurrentTestMode != TestMode::TestFrameOnly) {
-        Session::get()->getOverlayManager().setOverlayRenderer(nullptr);
-    }
-#endif
-    m_PyroWaveActive = false;
-    m_PyroWaveRejectedFrames = 0;
-    m_PyroWavePartialFrames = 0;
-    m_PyroWaveStaleSkips = 0;
-    m_PyroWaveSkipRun = 0;
-    m_PyroWaveSkipRunWaitUs = 0;
-
     // If we have a separate frontend renderer, free that first
     if (m_FrontendRenderer != m_BackendRenderer) {
         delete m_FrontendRenderer;
@@ -668,26 +661,6 @@ bool FFmpegVideoDecoder::completeInitialization(const AVCodec* decoder, enum AVP
     m_VrrUsesMaximumBuffer = params->vrrTimingOptions.resolved(params->vrrLatencyMode).bufferPerMille >=
         VrrTimingOptions::preset(0).bufferPerMille;
     m_CurrentTestMode = testMode;
-
-    // Don't bother initializing Pacer if we're not actually going to render
-    if (testMode != TestMode::TestFrameOnly) {
-        m_Pacer = new Pacer(m_FrontendRenderer);
-        if (!m_Pacer->initialize(params->window, params->frameRate,
-                                 params->enableFramePacing || (params->enableVsync && (m_FrontendRenderer->getRendererAttributes() & RENDERER_ATTRIBUTE_FORCE_PACING)),
-                                 params->enableVsync,
-                                 params->enableVrr,
-                                 params->vrrDisplayRefreshHz,
-                                 params->smoothVrrFrameTiming,
-                                 m_FrontendRenderer->getCalibrationIdentity().isEmpty() ? QString() :
-                                 Session::get()->vrrCalibrationContext() + QString("|%1|%2|%3|%4|%5")
-                                     .arg(params->width).arg(params->height).arg(params->videoFormat)
-                                     .arg(m_FrontendRenderer->getCalibrationIdentity())
-                                     .arg(decoder != nullptr ? decoder->name : "pyrowave"),
-                                 params->vrrLatencyMode, params->vrrTimingOptions,
-                                 params->ultraLowLatencyVrr)) {
-            return false;
-        }
-    }
 
     // PyroWave decodes without FFmpeg; its decoder is already initialized
     if (decoder != nullptr && !initializeAVCodecContext(decoder, requiredFormat, params, testMode)) {
@@ -927,25 +900,35 @@ bool FFmpegVideoDecoder::finishRenderInitialization(PDECODER_PARAMETERS params)
 
     if ((params->videoFormat & VIDEO_FORMAT_MASK_H264) &&
             !(m_BackendRenderer->getDecoderCapabilities() & CAPABILITY_REFERENCE_FRAME_INVALIDATION_AVC)) {
-#ifdef HAVE_H264BITSTREAM
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                     "Using H.264 SPS fixup");
-#else
-        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                    "H.264 SPS fixup cannot be performed without h264bitstream. H.264 may have excessive decoding latency!");
-#endif
         m_NeedsSpsFixup = true;
     }
     else {
         m_NeedsSpsFixup = false;
     }
 
-    // Tell overlay manager to use this frontend renderer
     updateStatsOutputSize(params->window);
-    Session::get()->getOverlayManager().setOverlayRenderer(m_FrontendRenderer);
 
-    // Allow the renderer to perform final preparations for rendering
-    m_FrontendRenderer->prepareToRender();
+    // Pacer::initialize() also prepares the renderer and registers it with the
+    // overlay manager, for both the fixed and the VRR pacing paths.
+    m_Pacer = new Pacer(m_FrontendRenderer);
+    if (!m_Pacer->initialize(params->window, params->frameRate,
+                             params->enableFramePacing || (params->enableVsync && (m_FrontendRenderer->getRendererAttributes() & RENDERER_ATTRIBUTE_FORCE_PACING)),
+                             params->enableVsync,
+                             params->enableVrr,
+                             params->vrrDisplayRefreshHz,
+                             params->smoothVrrFrameTiming,
+                             m_FrontendRenderer->getCalibrationIdentity().isEmpty() ? QString() :
+                             Session::get()->vrrCalibrationContext() + QString("|%1|%2|%3|%4|%5")
+                                 .arg(params->width).arg(params->height).arg(params->videoFormat)
+                                 .arg(m_FrontendRenderer->getCalibrationIdentity())
+                                 .arg(m_VideoDecoderCtx != nullptr && m_VideoDecoderCtx->codec != nullptr ?
+                                          m_VideoDecoderCtx->codec->name : "pyrowave"),
+                             params->vrrLatencyMode, params->vrrTimingOptions,
+                             params->ultraLowLatencyVrr)) {
+        return false;
+    }
 
     // Only create the decoder thread when instantiating the decoder for real. It will use APIs from
     // moonlight-common-c that can only be legally called with an established connection.
@@ -1454,22 +1437,16 @@ void FFmpegVideoDecoder::stringifyVideoStatsBody(VIDEO_STATS& stats, char* outpu
             snprintf(rttString, sizeof(rttString), "N/A");
         }
 
-        // The overlay keeps Moonlight's original rows; the log adds decoder skips.
-        char skipped[64] = "";
-        if (advancedStats) {
-            snprintf(skipped, sizeof(skipped), "Frames skipped before decoding: %.2f%%\n",
-                     (float)stats.decoderSkippedFrames / stats.totalFrames * 100);
-        }
         ret = snprintf(&output[offset],
                        length - offset,
                        "Frames dropped by your network connection: %.2f%%\n"
-                       "Frames dropped by client pacing: %.2f%%\n"
+                       "Frames dropped due to network jitter: %.2f%%\n"
                        "%s"
                        "Average network latency: %s\n"
                        "Average decoding time: %.2f ms (waiting for the decoder %.2f ms)\n",
                        (float)stats.networkDroppedFrames / stats.totalFrames * 100,
                        (float)stats.pacerDroppedFrames / stats.decodedFrames * 100,
-                       skipped,
+                       skippedString,
                        rttString,
                        (double)(stats.totalDecodeTimeUs / 1000.0) / stats.decodedFrames,
                        (double)(stats.totalDecodeQueueTimeUs / 1000.0) / stats.decodedFrames);
@@ -1625,9 +1602,7 @@ void FFmpegVideoDecoder::stringifyVideoStatsBody(VIDEO_STATS& stats, char* outpu
                     "Frame lateness %.2f ms | buffer target %.2f ms | tolerance %.2f ms | growth %s\n"
                     "Release %.1f us/s | last-second inputs %llu / misses %llu\n"
                     "Network misses %llu | decode misses %llu (stage totals)\n",
-                    input.probabilityPpm / 10000.0,
-                    input.adaptationRevision >= 7 ? "hitch-coverage goal; mean + reserve sizing" : "frame-coverage percentile",
-                    input.targetUs / 1000.0,
+                    input.probabilityPpm / 10000.0, input.targetUs / 1000.0,
                     static_cast<unsigned long long>(input.samples),
                     static_cast<unsigned long long>(input.windowUs / 1000000),
                     input.tailUncertain ? " | tail uncertain" : "",
@@ -1645,26 +1620,6 @@ void FFmpegVideoDecoder::stringifyVideoStatsBody(VIDEO_STATS& stats, char* outpu
                     static_cast<unsigned long long>(input.cumulativeDecoderMisses));
                 if (ret < 0 || ret >= length - offset) { SDL_assert(false); return; }
                 offset += ret;
-                if (input.adaptationRevision >= 13) {
-                    ret = snprintf(&output[offset], length - offset,
-                        "Hitch budget: buffer %.2f ms keeps predicted hitches within the allowance | %llu frames / %llu s\n",
-                        input.hitchRequirementMeanUs / 1000.0,
-                        static_cast<unsigned long long>(input.hitchRequirementSamples),
-                        static_cast<unsigned long long>(input.windowUs / 1000000));
-                    if (ret < 0 || ret >= length - offset) { SDL_assert(false); return; }
-                    offset += ret;
-                }
-                else if (input.adaptationRevision >= 7) {
-                    ret = snprintf(&output[offset], length - offset,
-                        "Hitch estimate: average required protection %.2f ms + tolerance reserve %.2f ms | %llu %s / %llu s\n",
-                        input.hitchRequirementMeanUs / 1000.0, input.toleranceUs / 1000.0,
-                        static_cast<unsigned long long>(input.hitchRequirementSamples),
-                        input.adaptationRevision >= 8 && !input.hitchRequirementFromMisses ?
-                            "disturbances" : "hitches",
-                        static_cast<unsigned long long>(input.windowUs / 1000000));
-                    if (ret < 0 || ret >= length - offset) { SDL_assert(false); return; }
-                    offset += ret;
-                }
             }
         }
         if (stats.vrrReadiness.samples == 0) {
@@ -3344,6 +3299,12 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
 
             char text[4096];
             stringifyVideoStats(lastTwoWndStats, text, sizeof(text));
+
+            // Append Vibeshine host hardware metrics, if available
+            if (HostRuntimeControl* hostControl = Session::get()->getHostRuntimeControl()) {
+                int used = (int)strlen(text);
+                hostControl->appendHostStats(&text[used], (int)sizeof(text) - used);
+            }
             Session::get()->getOverlayManager().updateOverlayText(Overlay::OverlayDebug, text,
                 m_Pacer && Session::get()->getOverlayManager().isTimingGraphEnabled() ?
                     m_Pacer->timingGraphSnapshot() : Overlay::TimingGraphSnapshot{});
