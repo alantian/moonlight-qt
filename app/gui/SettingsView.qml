@@ -2434,6 +2434,22 @@ Flickable {
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Prevents the screensaver from starting or the display from going to sleep while streaming.")
                 }
+
+                CheckBox {
+                    id: autoReconnectCheck
+                    width: parent.width
+                    text: qsTr("Reconnect automatically if the connection drops")
+                    font.pointSize: 12
+                    checked: StreamingPreferences.autoReconnect
+                    onCheckedChanged: {
+                        StreamingPreferences.autoReconnect = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("If the network connection to the host is lost mid-stream, retry resuming the game a few times before giving up. Quitting the stream or the host ending it never triggers a reconnect.")
+                }
             }
         }
     }

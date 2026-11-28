@@ -5,6 +5,7 @@
 #include "streaming/streamutils.h"
 #include "backend/richpresencemanager.h"
 #include "backend/networkbuffers.h"
+#include "path.h"
 
 #include <Limelight.h>
 #include "SDL_compat.h"
@@ -38,6 +39,7 @@
 #include <QtEndian>
 #include <QCoreApplication>
 #include <QThreadPool>
+#include <QVector>
 #include <QSvgRenderer>
 #include <QPainter>
 #include <QImage>
@@ -119,19 +121,37 @@ void Session::clConnectionTerminated(int errorCode)
     // Decide whether this looks like a transient network interruption that we
     // should try to silently reconnect from, rather than tearing down the
     // session and dropping the user back to the app grid.
+    // Only reconnect on transport failures. Host-sent termination reasons
+    // (graceful quit, DRM/encoder errors, early termination, and raw HRESULTs or
+    // short reasons passed through by common-c) mean the host ended the stream
+    // on purpose, so reconnecting would fight the host. Transport failures reach
+    // us as -1 (ENet disconnect/timeout), a positive socket error, or
+    // ML_ERROR_NO_VIDEO_FRAME / ML_ERROR_NO_VIDEO_TRAFFIC. This holds for stock
+    // Sunshine, Vibeshine and GFE alike.
     bool recoverable;
     switch (errorCode) {
+    case -1:
+    case ML_ERROR_NO_VIDEO_TRAFFIC:
+    case ML_ERROR_NO_VIDEO_FRAME:
+        recoverable = true;
+        break;
     case ML_ERROR_GRACEFUL_TERMINATION:
+    case ML_ERROR_UNEXPECTED_EARLY_TERMINATION:
     case ML_ERROR_PROTECTED_CONTENT:
     case ML_ERROR_FRAME_CONVERSION:
-        // Graceful quit or host-side fatal errors: don't try to reconnect.
         recoverable = false;
         break;
     default:
-        // NO_VIDEO_TRAFFIC / NO_VIDEO_FRAME / UNEXPECTED_EARLY_TERMINATION and
-        // unknown codes are treated as recoverable network problems.
-        recoverable = true;
+        // Socket errors (errno / WSA codes) are positive values <= ~11000.
+        // Host HRESULTs (0x8xxxxxxx) are negative as int, so they stay
+        // non-recoverable. (Only GFE sends short 16-bit termination reasons,
+        // and 0x0100 "intended" is already normalized to graceful.)
+        recoverable = errorCode > 0 && errorCode <= 12000;
         break;
+    }
+
+    if (!s_ActiveSession->m_Preferences->autoReconnect) {
+        recoverable = false;
     }
 
     // Only attempt reconnect if video actually started and the user didn't request
@@ -684,6 +704,9 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_ShouldExit(false),
       m_ConnectionInterrupted(false),
       m_SuppressConnectionErrorDialog(false),
+      m_Reconnecting(false),
+      m_ReconnectRenderer(nullptr),
+      m_ReconnectRendererFailed(false),
       m_HasReceivedVideo(false),
       m_LastTerminationErrorCode(0),
       m_AsyncConnectionSuccess(false),
@@ -806,11 +829,7 @@ bool Session::initialize(QQuickWindow* qtWindow)
                 "Video bitrate: %d kbps",
                 m_StreamConfig.bitrate);
 
-    RAND_bytes(reinterpret_cast<unsigned char*>(m_StreamConfig.remoteInputAesKey),
-               sizeof(m_StreamConfig.remoteInputAesKey));
-
-    // Only the first 4 bytes are populated in the RI key IV
-    RAND_bytes(reinterpret_cast<unsigned char*>(m_StreamConfig.remoteInputAesIv), 4);
+    regenerateRemoteInputKey();
 
     switch (m_Preferences->audioConfig)
     {
@@ -1787,6 +1806,108 @@ public:
     Session* m_Session;
 };
 
+void Session::regenerateRemoteInputKey()
+{
+    RAND_bytes(reinterpret_cast<unsigned char*>(m_StreamConfig.remoteInputAesKey),
+               sizeof(m_StreamConfig.remoteInputAesKey));
+
+    // Only the first 4 bytes are populated in the RI key IV
+    memset(m_StreamConfig.remoteInputAesIv, 0, sizeof(m_StreamConfig.remoteInputAesIv));
+    RAND_bytes(reinterpret_cast<unsigned char*>(m_StreamConfig.remoteInputAesIv), 4);
+}
+
+// Draws the reconnect status on the stream window while no decoder exists.
+// Best effort: if the window can't take a temporary SDL renderer without
+// changing its type, we only log (the reconnect itself still runs).
+void Session::renderReconnectOverlay(const QString& text)
+{
+    if (m_Window == nullptr) {
+        return;
+    }
+
+    if (m_ReconnectRenderer == nullptr && !m_ReconnectRendererFailed) {
+        if (SDL_GetWindowFlags(m_Window) & SDL_WINDOW_VULKAN) {
+            // An accelerated SDL renderer would recreate this window as an
+            // OpenGL window and the Vulkan renderer couldn't come back after
+            // the reconnect. Use a native (non-texture) framebuffer only.
+            const char* oldHint = SDL_GetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION);
+            QByteArray savedHint = oldHint ? QByteArray(oldHint) : QByteArray();
+            SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
+            m_ReconnectRenderer = SDL_CreateRenderer(m_Window, -1, SDL_RENDERER_SOFTWARE);
+            SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, oldHint ? savedHint.constData() : nullptr);
+        }
+        else {
+            // Windows (no flags) and macOS (Metal) keep their window type
+            m_ReconnectRenderer = SDL_CreateRenderer(m_Window, -1, SDL_RENDERER_ACCELERATED);
+            if (m_ReconnectRenderer == nullptr) {
+                m_ReconnectRenderer = SDL_CreateRenderer(m_Window, -1, SDL_RENDERER_SOFTWARE);
+            }
+        }
+
+        if (m_ReconnectRenderer == nullptr) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                        "Unable to draw reconnect overlay: %s",
+                        SDL_GetError());
+            m_ReconnectRendererFailed = true;
+            return;
+        }
+    }
+    if (m_ReconnectRenderer == nullptr) {
+        return;
+    }
+
+    int outputW, outputH;
+    if (SDL_GetRendererOutputSize(m_ReconnectRenderer, &outputW, &outputH) != 0) {
+        return;
+    }
+
+    SDL_SetRenderDrawColor(m_ReconnectRenderer, 0, 0, 0, 255);
+    SDL_RenderClear(m_ReconnectRenderer);
+
+    if (m_ReconnectFontData.isEmpty()) {
+        m_ReconnectFontData = Path::readDataFile("ModeSeven.ttf");
+    }
+    if (TTF_WasInit() && !m_ReconnectFontData.isEmpty()) {
+        int fontSize = qMax(14, outputH / 30);
+        TTF_Font* font = TTF_OpenFontRW(SDL_RWFromConstMem(m_ReconnectFontData.constData(),
+                                                           m_ReconnectFontData.size()),
+                                        1, fontSize);
+        if (font != nullptr) {
+            SDL_Color color = {0xFF, 0xFF, 0xFF, 0xFF};
+            SDL_Surface* surface = TTF_RenderUTF8_Blended_Wrapped(font, text.toUtf8().constData(),
+                                                                  color, (Uint32)(outputW * 9 / 10));
+            if (surface != nullptr) {
+                SDL_Texture* texture = SDL_CreateTextureFromSurface(m_ReconnectRenderer, surface);
+                if (texture != nullptr) {
+                    SDL_Rect dst = { (outputW - surface->w) / 2, (outputH - surface->h) / 2,
+                                     surface->w, surface->h };
+                    SDL_RenderCopy(m_ReconnectRenderer, texture, nullptr, &dst);
+                    SDL_DestroyTexture(texture);
+                }
+                SDL_FreeSurface(surface);
+            }
+            TTF_CloseFont(font);
+        }
+    }
+
+    SDL_RenderPresent(m_ReconnectRenderer);
+}
+
+void Session::destroyReconnectOverlay()
+{
+    if (m_ReconnectRenderer != nullptr) {
+        SDL_DestroyRenderer(m_ReconnectRenderer);
+        m_ReconnectRenderer = nullptr;
+#if SDL_VERSION_ATLEAST(2, 28, 0)
+        // Release the software framebuffer before the real renderer comes back
+        if (SDL_HasWindowSurface(m_Window)) {
+            SDL_DestroyWindowSurface(m_Window);
+        }
+#endif
+    }
+    m_ReconnectRendererFailed = false;
+}
+
 bool Session::tryReconnect()
 {
     // The decoder can only be used between LiStartConnection() and
@@ -1799,37 +1920,75 @@ bool Session::tryReconnect()
     // Stop the dead connection
     LiStopConnection();
 
-    // Total time budget for reconnect attempts before giving up
+    // A few attempts with backoff, bounded by an overall time budget
+    const int maxAttempts = 5;
     const Uint32 graceMs = 60 * 1000;
     const Uint32 startTicks = SDL_GetTicks();
     int backoffMs = 1000;
 
     // Suppress connection error dialogs during silent retries
     m_SuppressConnectionErrorDialog = true;
+    // Always /resume the running game (initial /launch can't be repeated)
+    m_Reconnecting = true;
 
     bool reconnected = false;
     bool cancelled = false;
 
-    // Returns true if the user wants to cancel the reconnect (close/quit/Esc)
-    auto isCancelEvent = [](const SDL_Event& ev) -> bool {
-        if (ev.type == SDL_QUIT) {
-            return true;
+    // Device hotplug events must still reach the input handler afterwards
+    QVector<SDL_Event> deferredEvents;
+
+    // Returns true if the user wants to cancel the reconnect
+    // (window close, quit, Esc, or controller B/Back)
+    auto pumpEvents = [&]() {
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev)) {
+            switch (ev.type) {
+            case SDL_QUIT:
+                cancelled = true;
+                break;
+            case SDL_WINDOWEVENT:
+                if (ev.window.event == SDL_WINDOWEVENT_CLOSE) {
+                    cancelled = true;
+                }
+                break;
+            case SDL_KEYDOWN:
+                if (ev.key.keysym.sym == SDLK_ESCAPE) {
+                    cancelled = true;
+                }
+                break;
+            case SDL_CONTROLLERBUTTONDOWN:
+                if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_B ||
+                        ev.cbutton.button == SDL_CONTROLLER_BUTTON_BACK) {
+                    cancelled = true;
+                }
+                break;
+            case SDL_CONTROLLERDEVICEADDED:
+            case SDL_CONTROLLERDEVICEREMOVED:
+            case SDL_JOYDEVICEADDED:
+            case SDL_JOYDEVICEREMOVED:
+                deferredEvents.append(ev);
+                break;
+            default:
+                break;
+            }
         }
-        if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_CLOSE) {
-            return true;
-        }
-        if (ev.type == SDL_KEYDOWN && ev.key.keysym.sym == SDLK_ESCAPE) {
-            return true;
-        }
-        return false;
     };
 
-    while (!cancelled && SDL_GetTicks() - startTicks < graceMs) {
-        // Update the on-screen indicator (re-shown each attempt so it stays up)
-        Uint32 remainingMs = graceMs - (SDL_GetTicks() - startTicks);
+    const QString cancelHint = tr("Press Esc or controller B to cancel");
+
+    for (int attempt = 1;
+         attempt <= maxAttempts && !cancelled && SDL_GetTicks() - startTicks < graceMs;
+         attempt++) {
+        renderReconnectOverlay(tr("Connection lost. Reconnecting (attempt %1 of %2)...")
+                                   .arg(attempt).arg(maxAttempts) + "\n\n" + cancelHint);
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                    "Connection interrupted. Reconnecting... (%us)",
-                    (remainingMs + 999) / 1000);
+                    "Reconnect attempt %d of %d", attempt, maxAttempts);
+
+        // Security: never reuse the remote input AES-GCM key/IV of the dead
+        // session. The host restarts its nonce sequence for a new session, so
+        // the same key would mean AES-GCM nonce reuse. Fresh values are sent
+        // to the host via rikey/rikeyid in the /resume request.
+        regenerateRemoteInputKey();
 
         // Run the connection start on a worker thread and pump events while we wait
         m_AsyncConnectionSuccess = false;
@@ -1837,47 +1996,45 @@ bool Session::tryReconnect()
         AsyncConnectionStartThread thread(this);
         thread.start();
 
+        bool interrupted = false;
         while (thread.isRunning()) {
-            SDL_Event ev;
-            while (SDL_PollEvent(&ev)) {
-                if (isCancelEvent(ev)) {
-                    cancelled = true;
-                }
-            }
-            if (cancelled) {
+            pumpEvents();
+            if (cancelled && !interrupted) {
                 // Abort the in-progress connection attempt
                 LiInterruptConnection();
+                interrupted = true;
             }
             QCoreApplication::processEvents();
             SDL_Delay(10);
         }
         thread.wait();
 
-        if (cancelled) {
-            break;
-        }
-
-        if (m_AsyncConnectionSuccess) {
+        if (m_AsyncConnectionSuccess && !cancelled) {
             reconnected = true;
             break;
         }
 
-        // Failed: clean up the partial attempt and back off before retrying
+        // Failed (or cancelled after the attempt succeeded): clean up
         LiStopConnection();
 
+        if (cancelled || attempt == maxAttempts) {
+            break;
+        }
+
+        // Visible countdown until the next attempt
         Uint32 backoffUntil = SDL_GetTicks() + backoffMs;
-        while (SDL_GetTicks() < backoffUntil &&
+        Uint32 lastShownSec = UINT32_MAX;
+        while (!cancelled &&
+               (Sint32)(backoffUntil - SDL_GetTicks()) > 0 &&
                SDL_GetTicks() - startTicks < graceMs) {
-            SDL_Event ev;
-            while (SDL_PollEvent(&ev)) {
-                if (isCancelEvent(ev)) {
-                    cancelled = true;
-                    break;
-                }
+            Uint32 secLeft = (backoffUntil - SDL_GetTicks() + 999) / 1000;
+            if (secLeft != lastShownSec) {
+                lastShownSec = secLeft;
+                renderReconnectOverlay(tr("Connection lost. Retrying in %1 s (attempt %2 of %3)...")
+                                           .arg(secLeft).arg(attempt + 1).arg(maxAttempts) +
+                                       "\n\n" + cancelHint);
             }
-            if (cancelled) {
-                break;
-            }
+            pumpEvents();
             QCoreApplication::processEvents();
             SDL_Delay(10);
         }
@@ -1887,6 +2044,12 @@ bool Session::tryReconnect()
     }
 
     m_SuppressConnectionErrorDialog = false;
+    m_Reconnecting = false;
+    destroyReconnectOverlay();
+
+    for (SDL_Event& ev : deferredEvents) {
+        SDL_PushEvent(&ev);
+    }
 
     if (reconnected) {
         // moonlight-common-c has already called drSetup() with the new video
@@ -1953,8 +2116,9 @@ bool Session::startConnectionAsync()
     try {
         NvHTTP http(m_Computer);
         // Vibeshine dispatches its host controls only from /launch; /resume
-        // would just reattach to the running game.
-        http.startApp((m_Computer->currentGameId != 0 && !m_App.isHostControl()) ? "resume" : "launch",
+        // would just reattach to the running game. An auto-reconnect always
+        // resumes: the game is still running even if we launched it.
+        http.startApp(((m_Reconnecting || m_Computer->currentGameId != 0) && !m_App.isHostControl()) ? "resume" : "launch",
                       m_Computer->isNvidiaServerSoftware,
                       m_App.id, &m_StreamConfig,
                       enableGameOptimizations,
@@ -1972,7 +2136,9 @@ bool Session::startConnectionAsync()
         if (e.getStatusCode() == 410 && m_App.isHostControl()) {
             // Vibeshine finished a host control without a stream; its message
             // is the result, not an error.
-            emit displayLaunchError(QString::fromUtf8(e.getStatusMessage()));
+            if (!m_SuppressConnectionErrorDialog) {
+                emit displayLaunchError(QString::fromUtf8(e.getStatusMessage()));
+            }
             return false;
         }
         if (!m_SuppressConnectionErrorDialog) {

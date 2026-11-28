@@ -178,6 +178,11 @@ private:
     // Attempt to silently re-establish a streaming session after an
     // unexpected network interruption. Returns true if streaming resumed.
     bool tryReconnect();
+    void renderReconnectOverlay(const QString& text);
+    void destroyReconnectOverlay();
+
+    // Fresh remote input AES key/IV (per session and per reconnect attempt)
+    void regenerateRemoteInputKey();
 
     // Emit the appropriate error dialog for a connection termination code.
     void displayTerminationError(int errorCode);
@@ -313,6 +318,10 @@ private:
     // Graceful reconnect state
     bool m_ConnectionInterrupted;        // set by clConnectionTerminated for recoverable errors
     bool m_SuppressConnectionErrorDialog; // suppress error dialogs during reconnect attempts
+    bool m_Reconnecting;                 // forces /resume while tryReconnect() runs
+    SDL_Renderer* m_ReconnectRenderer;   // temporary renderer for the reconnect overlay
+    bool m_ReconnectRendererFailed;
+    QByteArray m_ReconnectFontData;
     // True after the first decode unit of the current connection. Set on the
     // decoder thread (push or pull renderer), read on the connection thread.
     std::atomic<bool> m_HasReceivedVideo;
