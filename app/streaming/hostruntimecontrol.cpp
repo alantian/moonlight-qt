@@ -59,6 +59,9 @@ struct HostRuntimeControl::State
     std::chrono::milliseconds metricsBackoff = METRICS_MIN_POLL_INTERVAL;
     QByteArray metricsText;
 
+    // Static host info line (frame limiter configuration)
+    QByteArray hostInfoText;
+
     // Status toast
     bool toastVisible = false;
     Clock::time_point toastExpiry;
@@ -310,6 +313,10 @@ HostRuntimeControl::HostRuntimeControl(NvComputer* computer, Overlay::OverlayMan
         m_State->serverCert = computer->serverCert;
         m_State->useTrueUid = !computer->isNvidiaServerSoftware;
         m_State->metricsEnabled = computer->hardwareMetricsVersion == 1;
+        QString limiter = computer->frameLimiterDescription();
+        if (!limiter.isEmpty()) {
+            m_State->hostInfoText = QString("Host frame limiter: %1").arg(limiter).toUtf8();
+        }
     }
     m_State->metricsStart = m_State->metricsNextPoll = Clock::now();
     m_State->overlay = &overlayManager;
@@ -375,10 +382,17 @@ void HostRuntimeControl::appendHostStats(char* output, int length)
     }
 
     std::lock_guard<std::mutex> lock(m_State->lock);
-    if (m_State->metricsText.isEmpty()) {
+    QByteArray text = m_State->metricsText;
+    if (!m_State->hostInfoText.isEmpty()) {
+        if (!text.isEmpty()) {
+            text += '\n';
+        }
+        text += m_State->hostInfoText;
+    }
+    if (text.isEmpty()) {
         return;
     }
 
     // Truncation is fine here; snprintf always terminates the string
-    snprintf(output, length, "%s\n", m_State->metricsText.constData());
+    snprintf(output, length, "%s\n", text.constData());
 }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QCoreApplication>
+
 #include "nvhttp.h"
 #include "nvaddress.h"
 
@@ -20,6 +22,8 @@ public:
 
 class NvComputer
 {
+    Q_DECLARE_TR_FUNCTIONS(NvComputer)
+
     friend class PcMonitorThread;
     friend class ComputerManager;
     friend class PendingQuitTask;
@@ -108,6 +112,14 @@ public:
     bool sleepActionSupportedAndAllowed = false;
     // Vibeshine HardwareMetricsVersion (only non-zero over paired HTTPS when enabled)
     int hardwareMetricsVersion = 0;
+    // Vibeshine frame limiter integration (informational only)
+    bool frameLimiterSupported = false;
+    bool frameLimiterEnabled = false;
+    bool virtualDisplayFrameLimiterEnabled = false;
+    uint32_t frameLimiterFpsLimitMilliHz = 0;
+
+    // Human-readable frame limiter state, or empty if the host doesn't report one
+    QString frameLimiterDescription() const;
 
     // Persisted traits
     NvAddress localAddress;

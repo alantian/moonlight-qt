@@ -179,6 +179,11 @@ NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
 
     this->sleepActionSupportedAndAllowed = PowerActions::advertised(serverInfo);
     this->hardwareMetricsVersion = NvHTTP::getXmlString(serverInfo, "HardwareMetricsVersion").toInt();
+    this->frameLimiterSupported = xmlFlag("FrameLimiterSupported");
+    this->frameLimiterEnabled = this->frameLimiterSupported && xmlFlag("FrameLimiterEnabled");
+    this->virtualDisplayFrameLimiterEnabled = this->frameLimiterSupported && xmlFlag("VirtualDisplayFrameLimiterEnabled");
+    this->frameLimiterFpsLimitMilliHz = this->frameLimiterSupported ?
+        NvHTTP::getXmlString(serverInfo, "FrameLimiterFpsLimitMilliHz").toUInt() : 0;
 
     this->displayModes = NvHTTP::getDisplayModeList(serverInfo);
     std::stable_sort(this->displayModes.begin(), this->displayModes.end(),
@@ -579,6 +584,10 @@ bool NvComputer::update(const NvComputer& that)
     ASSIGN_IF_CHANGED(serverCodecModeSupport);
     ASSIGN_IF_CHANGED(sleepActionSupportedAndAllowed);
     ASSIGN_IF_CHANGED(hardwareMetricsVersion);
+    ASSIGN_IF_CHANGED(frameLimiterSupported);
+    ASSIGN_IF_CHANGED(frameLimiterEnabled);
+    ASSIGN_IF_CHANGED(virtualDisplayFrameLimiterEnabled);
+    ASSIGN_IF_CHANGED(frameLimiterFpsLimitMilliHz);
     ASSIGN_IF_CHANGED(currentGameId);
     ASSIGN_IF_CHANGED(activeAddress);
     ASSIGN_IF_CHANGED(state);
@@ -600,4 +609,26 @@ bool NvComputer::update(const NvComputer& that)
     }
 
     return changed;
+}
+
+QString NvComputer::frameLimiterDescription() const
+{
+    if (!frameLimiterSupported) {
+        return QString();
+    }
+
+    // This reflects host configuration, not proof that a game is being limited.
+    // A zero limit means the host follows the stream frame rate.
+    QString limit = frameLimiterFpsLimitMilliHz != 0 ?
+                        tr("%1 FPS").arg(frameLimiterFpsLimitMilliHz / 1000.0, 0, 'g', 6) :
+                        tr("stream FPS");
+    if (frameLimiterEnabled) {
+        return tr("On (%1)").arg(limit);
+    }
+    else if (virtualDisplayFrameLimiterEnabled) {
+        return tr("On for virtual displays (%1)").arg(limit);
+    }
+    else {
+        return tr("Off");
+    }
 }
