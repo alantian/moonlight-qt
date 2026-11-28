@@ -830,7 +830,7 @@ int main(int argc, char *argv[])
     }
 #endif
 
-    // Translate a "hestia://" / "moonlight://" deeplink (passed by the OS as a
+    // Translate a "moonlight://stream" deeplink (passed by the OS as a
     // launch argument) into the equivalent CLI invocation. If no deeplink is
     // present, this returns the original arguments unchanged.
     const QStringList cmdArgs = DeepLinkParser::rewriteArguments(launchArgs);

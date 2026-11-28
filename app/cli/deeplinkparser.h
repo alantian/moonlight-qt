@@ -2,21 +2,18 @@
 
 #include <QStringList>
 
-// Translates a Hestia/Moonlight URI-scheme deeplink into the equivalent
+// Translates a "moonlight://" URI-scheme deeplink into the equivalent
 // command-line argument list that the existing CLI parsers understand.
 //
-// Supported schemes: "hestia://" and "moonlight://". The URL host is treated
-// as the action and query parameters map to CLI options, e.g.
+// Only the stream action is supported:
 //
-//   hestia://pair?host=192.168.1.5&pin=1234&passphrase=secret
-//     -> moonlight pair 192.168.1.5 --pin 1234 --passphrase secret
-//   hestia://stream?host=192.168.1.5&app=Desktop
-//     -> moonlight stream 192.168.1.5 Desktop
-//   hestia://quit?host=192.168.1.5
-//     -> moonlight quit 192.168.1.5
+//   moonlight://stream?host=192.168.1.5&app=Desktop
+//     -> moonlight stream -- 192.168.1.5 Desktop
 //
-// If the supplied argument list does not contain a recognized deeplink, the
-// original list is returned unchanged.
+// Values must be percent-encoded. The host must be a host name, IP address or
+// UUID of an already paired host; links never pair or quit. Invalid links fall
+// back to a normal start. If the argument list does not contain a deeplink,
+// the original list is returned unchanged.
 class DeepLinkParser
 {
 public:

@@ -7,4 +7,4 @@ Terminal=false
 Type=Application
 Categories=Qt;Game;Network;RemoteAccess;
 Keywords=nvidia;gamestream;stream;sunshine;remote play;
-MimeType=x-scheme-handler/hestia;x-scheme-handler/moonlight;
+MimeType=x-scheme-handler/moonlight;
