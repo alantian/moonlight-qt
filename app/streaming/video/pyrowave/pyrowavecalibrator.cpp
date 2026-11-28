@@ -927,7 +927,7 @@ void PyroWaveCalibrator::start(ComputerManager* manager, const QString& hostUuid
         QReadLocker lock(&(*host)->lock);
         if ((*host)->state != NvComputer::CS_ONLINE ||
             (*host)->pairState != NvComputer::PS_PAIRED ||
-            !((*host)->serverCodecModeSupport & SCM_PYROWAVE)) {
+            !(*host)->isPyroWaveAdvertised()) {
             m_Results.clear();
             m_Message = tr("Choose an online, paired host that supports PyroWave.");
             emit changed();
