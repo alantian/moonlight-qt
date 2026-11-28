@@ -78,6 +78,17 @@ void Session::clStageStarting(int stage)
 
 void Session::clStageFailed(int stage, int errorCode)
 {
+    // The launch format is locked to PyroWave alone (see initialize()), so a host
+    // whose DESCRIBE lacks the PyroWave markers fails the handshake instead of
+    // negotiating a stock codec at a PyroWave-sized bitrate.
+    if (stage == STAGE_RTSP_HANDSHAKE &&
+            (s_ActiveSession->m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) &&
+            !LiIsHostPyroWaveCapable()) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "RTSP handshake failed while requesting PyroWave only, and the host did not "
+                    "confirm PyroWave (DESCRIBE markers). If it persists, choose another video codec for this host.");
+    }
+
     // Perform the port test now, while we're on the async connection thread and not blocking the UI.
     unsigned int portFlags = LiGetPortFlagsFromStage(stage);
     s_ActiveSession->m_PortTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
@@ -1840,19 +1851,24 @@ bool Session::startConnectionAsync()
                                                                          false);
     }
 
-    // Use the conventional default bitrate when capability checks have
-    // already ruled out PyroWave before opening the connection.
+    // The bitrate setting is sized for PyroWave whenever PyroWave is the selected
+    // codec: its slider spans up to several Gbps and calibration writes link-sized
+    // values. Once capability checks have ruled PyroWave out for this launch, a
+    // conventional codec would be asked to fill that budget, so always fall back
+    // to the stock default here (custom or calibrated PyroWave values included).
     if (m_Preferences->videoCodecConfig == StreamingPreferences::VCC_FORCE_PYROWAVE &&
-        !(m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) &&
-        m_StreamConfig.bitrate == StreamingPreferences::getDefaultPyroWaveBitrate(m_StreamConfig.width,
-                                                                                  m_StreamConfig.height,
-                                                                                  m_StreamConfig.fps,
-                                                                                  m_Preferences->enableYUV444,
-                                                                                  m_Preferences->enableHdr)) {
-        m_StreamConfig.bitrate = StreamingPreferences::getDefaultBitrate(m_StreamConfig.width,
-                                                                         m_StreamConfig.height,
-                                                                         m_StreamConfig.fps,
-                                                                         false);
+        !(m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE)) {
+        const int stockBitrate =
+            StreamingPreferences::getDefaultBitrate(m_StreamConfig.width,
+                                                    m_StreamConfig.height,
+                                                    m_StreamConfig.fps,
+                                                    (m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_YUV444) != 0);
+        if (m_StreamConfig.bitrate != stockBitrate) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "PyroWave is unavailable for this launch; using the standard default bitrate %d Kbps instead of %d Kbps",
+                        stockBitrate, m_StreamConfig.bitrate);
+            m_StreamConfig.bitrate = stockBitrate;
+        }
     }
 
     if (m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) {

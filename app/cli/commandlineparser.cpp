@@ -498,8 +498,22 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
     }
 
     // Resolve --video-codec option
+    const bool wasPyroWave = preferences->videoCodecConfig == StreamingPreferences::VCC_FORCE_PYROWAVE;
     if (parser.isSet("video-codec")) {
         preferences->videoCodecConfig = mapValue(m_VideoCodecMap, parser.getChoiceOptionValue("video-codec"));
+    }
+
+    // PyroWave bitrates are an order of magnitude above the other codecs'. Without
+    // an explicit --bitrate, never carry a saved bitrate across that boundary, and
+    // size the default for PyroWave when the stream mode changed.
+    const bool isPyroWave = preferences->videoCodecConfig == StreamingPreferences::VCC_FORCE_PYROWAVE;
+    if (!parser.isSet("bitrate") &&
+            (wasPyroWave != isPyroWave || (isPyroWave && (displaySet || parser.isSet("fps"))))) {
+        preferences->bitrateKbps = isPyroWave ?
+            StreamingPreferences::getDefaultPyroWaveBitrate(preferences->width, preferences->height, preferences->fps,
+                                                            preferences->enableYUV444, preferences->enableHdr) :
+            StreamingPreferences::getDefaultBitrate(preferences->width, preferences->height, preferences->fps,
+                                                    preferences->enableYUV444);
     }
 
     // Resolve --video-decoder option
