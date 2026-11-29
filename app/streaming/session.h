@@ -182,6 +182,10 @@ public:
     // for this host and logs what that means for the configured bitrate.
     void notePyroWaveStreamSize(int width, int height, bool chroma444, bool hdr);
 
+    // Bitrate the stream runs at: the standard-codec fallback when PyroWave was
+    // offered alongside a standard codec but the host negotiated the latter.
+    int negotiatedBitrateKbps() const;
+
 signals:
     void stageStarting(QString stage);
 
