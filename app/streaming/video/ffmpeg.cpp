@@ -1229,7 +1229,9 @@ void FFmpegVideoDecoder::finalizeActiveVideoStats()
 void FFmpegVideoDecoder::stringifyVideoStats(VIDEO_STATS& stats, char* output, int length, bool detailed)
 {
     if (length <= 0) return;
-    if (!m_Pacer) {
+    // Stock hosts keep the stock overlay: the latency row appears only when the
+    // host negotiated capture timing or the session asked for VRR pacing.
+    if (!m_Pacer || !(LiIsCaptureTimingEnabled() || m_Pacer->captureLatencyRequested())) {
         stringifyVideoStatsBody(stats, output, length, detailed);
         return;
     }
