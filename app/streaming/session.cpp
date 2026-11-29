@@ -13,7 +13,7 @@
 #include "backend/richpresencemanager.h"
 #include "streaming/gpuperformancehold.h"
 #include "backend/networkbuffers.h"
-#include "video/pyrowave/pyrowavebitrate.h"
+#include "pyrowavebitrate.h"
 #include "video/pyrowave/pyrowavehostsize.h"
 #include "path.h"
 #include "diagnostics/debugmode.h"

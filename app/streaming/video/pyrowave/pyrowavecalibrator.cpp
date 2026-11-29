@@ -5,8 +5,8 @@
 #include "backend/nvhttp.h"
 #include "streaming/session.h"
 #include "settings/streamingpreferences.h"
-#include "streaming/video/pyrowave/pyrowavebitrate.h"
-#include "streaming/video/pyrowave/pyrowavebandwidth.h"
+#include "pyrowavebitrate.h"
+#include "pyrowavebandwidth.h"
 #include "streaming/video/pyrowave/pyrowavehostsize.h"
 
 #include <QMetaObject>
@@ -29,7 +29,7 @@
 
 #if defined(HAVE_PYROWAVE) && (defined(Q_OS_LINUX) || defined(Q_OS_WIN32) || defined(Q_OS_DARWIN))
 #include "streaming/video/pyrowave/pyrowavedecoder.h"
-#include "streaming/video/pyrowave/pyrowaveframing.h"
+#include "pyrowaveframing.h"
 #include <vulkan/vulkan.h>
 #ifdef Q_OS_LINUX
 #include "streaming/video/pyrowave/pyrowaveplacebo.h"

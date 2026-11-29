@@ -13,9 +13,9 @@ and `vibeshine/docs/pyrowave-protocol.md`). Change both together.
 
 ## Codec library and bitstream version
 
-Both ends vendor upstream PyroWave at the same commit through
-`pyrowave/vendor-pyrowave.ps1` (moonlight-qt) and `third-party/pyrowave`
-(vibeshine); see `VENDOR.txt`. The PyroWave bitstream has no version field, so the
+Both ends vendor upstream PyroWave at the same commit through the
+`moonlight-pyrowave` submodule (moonlight-qt; `codec/fetch.sh`, see
+`moonlight-pyrowave/codec/VENDOR.txt`) and `third-party/pyrowave` (vibeshine). The PyroWave bitstream has no version field, so the
 host advertises the vendored commit (below) and the client warns on a mismatch.
 
 | Name | Value |
@@ -330,7 +330,7 @@ Critical FEC remains unchanged. Optional detail-FEC observation runs on native
 records before compression, and parity is assigned to the resulting wire shards.
 
 The shared implementation and wire contract are in
-`pyrowave/compression/` in Moonlight and `src/pyrowave_compression/` in Vibeshine;
+`moonlight-pyrowave/core/pyrowavecompression.*` in Moonlight and `src/pyrowave_compression/` in Vibeshine;
 the shared C++ files and vendored LZ4 must match. This adds no future-frame
 lookahead or pacing delay. Compression/decompression still consume CPU time;
 savings and live-link delivery time depend on content and device.

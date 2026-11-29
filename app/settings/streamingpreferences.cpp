@@ -1,5 +1,5 @@
 #include "streamingpreferences.h"
-#include "streaming/video/pyrowave/pyrowavebitrate.h"
+#include "pyrowavebitrate.h"
 #include "utils.h"
 #include "streaming/vrrratepolicy.h"
 #include "diagnostics/diagnosticcapture.h"

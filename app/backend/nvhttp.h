@@ -4,7 +4,7 @@
 #include "nvapp.h"
 #include "nvaddress.h"
 #include "launchwarning.h"
-#include "streaming/video/pyrowave/pyrowavelinkpolicy.h"
+#include "pyrowavelinkpolicy.h"
 #include <atomic>
 #include <functional>
 

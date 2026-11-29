@@ -1,7 +1,8 @@
-# PyroWave codec (vendored upstream C API plus the Granite subset it links).
-# The source list mirrors what upstream's CMake links into libpyrowave-shared:
-# pyrowave, granite-vulkan, granite-util, granite-math and volk, plus the C API
-# and the video scaler. Refresh the vendored tree with vendor-pyrowave.ps1.
+# PyroWave codec (upstream C API plus the Granite subset it links), built as a
+# static library from the shared moonlight-pyrowave submodule (codec/src, see
+# moonlight-pyrowave/codec/VENDOR.txt). The source list mirrors what upstream's
+# CMake links into libpyrowave-shared: pyrowave, granite-vulkan, granite-util,
+# granite-math and volk, plus the C API and the video scaler.
 
 QT -= core gui
 
@@ -17,4 +18,4 @@ CONFIG += warn_off
 # Include global qmake defs
 include(../globaldefs.pri)
 
-include(pyrowave.pri)
+include(../moonlight-pyrowave/build/pyrowave.pri)

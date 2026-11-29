@@ -10,8 +10,8 @@
 #include "incomingframetiming.h"
 #include "ffmpeg-renderers/renderer.h"
 #include "ffmpeg-renderers/pacer/pacer.h"
-#include "pyrowave/pyrowaveframing.h"
-#include "pyrowave/pyrowavepacketlosswarning.h"
+#include "pyrowaveframing.h"
+#include "pyrowavepacketlosswarning.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
