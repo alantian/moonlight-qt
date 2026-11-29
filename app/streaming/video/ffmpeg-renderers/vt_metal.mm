@@ -65,6 +65,7 @@ public:
           m_HwContext(nullptr),
           m_MetalLayer(nullptr),
           m_MetalDisplayLink(nullptr),
+          m_DisplayLinkDelegate(nullptr),
           m_LatestUnrenderedFrame(nullptr),
           m_FrameLock(SDL_CreateMutex()),
           m_FrameReady(SDL_CreateCond()),
@@ -828,7 +829,10 @@ public:
             m_MetalDisplayLink = [[CAMetalDisplayLink alloc] initWithMetalLayer:m_MetalLayer];
             m_MetalDisplayLink.preferredFrameLatency = 1.0f;
             m_MetalDisplayLink.preferredFrameRateRange = m_FrameRateRange;
-            m_MetalDisplayLink.delegate = [[DisplayLinkDelegate alloc] initWithRenderer:this];
+            // CAMetalDisplayLink.delegate is weak, so keep our own reference to the delegate
+            // and release it along with the display link in stopDisplayLink().
+            m_DisplayLinkDelegate = [[DisplayLinkDelegate alloc] initWithRenderer:this];
+            m_MetalDisplayLink.delegate = m_DisplayLinkDelegate;
             [m_MetalDisplayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
         }
     }
@@ -840,8 +844,13 @@ public:
                 return;
             }
 
+            m_MetalDisplayLink.delegate = nil;
             [m_MetalDisplayLink invalidate];
+            [m_MetalDisplayLink release];
             m_MetalDisplayLink = nullptr;
+
+            [m_DisplayLinkDelegate release];
+            m_DisplayLinkDelegate = nullptr;
         }
     }
 
@@ -953,6 +962,7 @@ private:
     AVBufferRef* m_HwContext;
     CAMetalLayer* m_MetalLayer;
     CAMetalDisplayLink* m_MetalDisplayLink API_AVAILABLE(macos(14.0));
+    DisplayLinkDelegate* m_DisplayLinkDelegate API_AVAILABLE(macos(14.0));
     CAFrameRateRange m_FrameRateRange;
     AVFrame* m_LatestUnrenderedFrame;
     SDL_mutex* m_FrameLock;
@@ -979,7 +989,10 @@ private:
 }
 
 - (id)initWithRenderer:(VTMetalRenderer *)renderer {
-    _renderer = renderer;
+    self = [super init];
+    if (self) {
+        _renderer = renderer;
+    }
     return self;
 }
 
