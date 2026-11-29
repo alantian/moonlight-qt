@@ -20,7 +20,7 @@ Flickable {
     }
     CalibrationHostSelection {
         id: calibrationSelection
-        hosts: calibrationHosts.onlineHosts
+        hosts: calibrationHosts.calibrationHosts
         testedUuid: calibrationDialog.testedHostUuid
         onTestedHostUnavailable: {
             calibrationDialog.hasStarted = false
@@ -845,10 +845,12 @@ Flickable {
 
                         onValueChanged: {
                             bitrateTitle.text = qsTr("Video bitrate: %1 Mbps").arg(value / 1000.0)
-                            StreamingPreferences.bitrateKbps = value
                         }
 
+                        // Only a user edit stores the bitrate; range clamps while
+                        // switching codecs must not overwrite the saved value.
                         onMoved: {
+                            StreamingPreferences.bitrateKbps = value
                             StreamingPreferences.autoAdjustBitrate = false
                         }
 
@@ -861,7 +863,7 @@ Flickable {
                     Button {
                         id: resetBitrateButton
                         text: qsTr("Use Default (%1 Mbps)").arg(slider.defaultBitrate() / 1000.0)
-                        visible: StreamingPreferences.bitrateKbps !== slider.defaultBitrate()
+                        visible: !StreamingPreferences.autoAdjustBitrate || StreamingPreferences.bitrateKbps !== slider.defaultBitrate()
                         onClicked: {
                             var defaultBitrate = slider.defaultBitrate()
                             StreamingPreferences.bitrateKbps = defaultBitrate
@@ -881,9 +883,13 @@ Flickable {
                 Column {
                     width: parent.width
                     spacing: 5
-                    visible: slider.pyroWave && (Qt.platform.os === "linux" || Qt.platform.os === "windows")
+                    visible: slider.pyroWave && Qt.platform.os === "windows"
 
-                    Component.onCompleted: NetworkBuffers.refresh()
+                    Component.onCompleted: {
+                        if (Qt.platform.os === "windows") {
+                            NetworkBuffers.refresh()
+                        }
+                    }
 
                     Label {
                         width: parent.width
@@ -899,7 +905,6 @@ Flickable {
 
                         Button {
                             text: qsTr("Fix it")
-                            visible: NetworkBuffers.canApply
                             enabled: !NetworkBuffers.busy
                             onClicked: NetworkBuffers.apply()
 
@@ -913,14 +918,6 @@ Flickable {
                             text: qsTr("Copy command")
                             onClicked: NetworkBuffers.copyCommand()
                         }
-                    }
-
-                    Label {
-                        width: parent.width
-                        wrapMode: Text.Wrap
-                        visible: NetworkBuffers.needsFix && !NetworkBuffers.canApply
-                        font.pointSize: 9
-                        text: NetworkBuffers.manualHint + "\n" + NetworkBuffers.manualCommand
                     }
 
                     Label {
@@ -1141,6 +1138,9 @@ Flickable {
 
                     function applyChoice(option) {
                         if (!canApply(option)) return
+                        // Before the codec/format changes, so their auto-bitrate
+                        // handlers cannot replace the calibrated bitrate.
+                        StreamingPreferences.autoAdjustBitrate = false
                         StreamingPreferences.videoCodecConfig = StreamingPreferences.VCC_FORCE_PYROWAVE
                         for (var codecIndex = 0; codecIndex < codecListModel.count; codecIndex++) {
                             if (codecListModel.get(codecIndex).val === StreamingPreferences.VCC_FORCE_PYROWAVE) {
@@ -1155,7 +1155,6 @@ Flickable {
                         StreamingPreferences.bitrateKbps = option.bitrateKbps
                         // The tested frame pace; 0 lets the host use its default.
                         StreamingPreferences.pyroWavePaceMbps = PyroWaveCalibrator.paceMbps
-                        StreamingPreferences.autoAdjustBitrate = false
                         slider.value = StreamingPreferences.bitrateKbps
 
                         var found = false
@@ -1257,7 +1256,7 @@ Flickable {
                             CalibrationButton {
                                 id: calibrationNextButton
                                 objectName: "pyrowaveCalibrationNext"
-                                text: qsTr("Next →")
+                                text: qsTr("Test decoder →")
                                 visible: calibrationDialog.step === 0
                                 enabled: calibrationDialog.canContinue
                                 implicitHeight: 44
@@ -1292,7 +1291,7 @@ Flickable {
                                         textRole: "name"
                                         currentIndex: calibrationSelection.currentIndex
                                         onActivated: calibrationSelection.select(index)
-                                        displayText: count > 0 ? currentText : qsTr("No online hosts available")
+                                        displayText: count > 0 ? currentText : qsTr("No host available for calibration")
                                         enabled: count > 0 && !PyroWaveCalibrator.running
                                         // Closed selectors use Tab for controller focus traversal.
                                         // An open popup owns arrow keys for selecting a host.
@@ -1417,7 +1416,10 @@ Flickable {
                                                 verticalAlignment: Text.AlignTop
                                                 wrapMode: Text.Wrap
                                                 text: PyroWaveCalibrator.running && !calibrationSelection.testedHostAvailable ? qsTr("Host went offline. Stopping test…") :
-                                                      calibrationSelection.currentIndex < 0 ? qsTr("No online hosts available. Waiting for discovery.") :
+                                                      calibrationSelection.currentIndex < 0 && calibrationHosts.hostsMissingCalibrationProtocol.length > 0 ?
+                                                          qsTr("PyroWave streaming is available on %1. To calibrate, use a host version that supports UDP bandwidth testing.")
+                                                              .arg(calibrationHosts.hostsMissingCalibrationProtocol.join(", ")) :
+                                                      calibrationSelection.currentIndex < 0 ? qsTr("Waiting for an online, paired, idle host with PyroWave calibration support.") :
                                                       !calibrationDialog.hasStarted ? qsTr("Ready to test your connection.") :
                                                       !calibrationDialog.resultsMatch ? qsTr("Selection changed. Test bandwidth again to continue.") : PyroWaveCalibrator.message
                                             }
