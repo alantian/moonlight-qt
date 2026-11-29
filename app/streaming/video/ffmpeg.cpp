@@ -291,6 +291,18 @@ void FFmpegVideoDecoder::reset()
     m_FramesIn = m_FramesOut = 0;
     m_FrameInfoQueue.clear();
 
+    if (m_Pacer != nullptr && !m_Pacer->stop()) {
+        // The render thread is wedged inside the renderer and still references
+        // the Pacer, the renderers, and the frame it's rendering. Deleting the
+        // renderers would also block forever (or crash) waiting on the same GPU
+        // work, so intentionally leak them to allow the session to tear down.
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "Leaking renderer '%s' because its render thread is stuck",
+                     m_FrontendRenderer != nullptr ? m_FrontendRenderer->getRendererName() : "(none)");
+        m_Pacer = nullptr;
+        m_FrontendRenderer = m_BackendRenderer = nullptr;
+    }
+
     delete m_Pacer;
     m_Pacer = nullptr;
 
