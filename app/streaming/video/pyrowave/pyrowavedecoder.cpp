@@ -1,4 +1,7 @@
 #include "pyrowavedecoder.h"
+#ifdef __APPLE__
+#include "pyrowavemetaldecoder.h"
+#endif
 
 #include <vulkan/vulkan.h>
 #include <pyrowave.h>
@@ -184,6 +187,10 @@ struct PyroWaveDecoder::Impl {
 #else
     IPyroWaveVulkanPool* vulkanPool = nullptr;
 #endif
+#ifdef __APPLE__
+    // Native Metal decoding; when set, device and decoder stay null
+    std::unique_ptr<PyroWaveMetalDecoder> metal;
+#endif
 
     PyroWaveFraming::Frame parsed;
     bool reportDiagnostics = false;
@@ -349,9 +356,72 @@ struct PyroWaveDecoder::Impl {
     }
 #endif
 
+    // The codec operations shared by the Vulkan and native Metal decoders
+    void codecClear()
+    {
+#ifdef __APPLE__
+        if (metal) {
+            metal->clear();
+            return;
+        }
+#endif
+        pyrowave_decoder_clear(decoder);
+    }
+
+    bool codecPush(const uint8_t* data, size_t size, std::string& error)
+    {
+#ifdef __APPLE__
+        if (metal) {
+            if (!metal->pushPacket(data, size)) {
+                error = "decoder rejected a packet: corrupt bitstream";
+                return false;
+            }
+            return true;
+        }
+#endif
+        const pyrowave_result result = pyrowave_decoder_push_packet(decoder, data, size);
+        if (result != PYROWAVE_SUCCESS) {
+            error = std::string("decoder rejected a packet: ") + resultString(result);
+            return false;
+        }
+        return true;
+    }
+
+    bool codecReady(bool allowPartial)
+    {
+#ifdef __APPLE__
+        if (metal) {
+            return metal->isReady(allowPartial);
+        }
+#endif
+        return allowPartial ?
+            pyrowave_decoder_decode_is_ready_with_sideband(decoder, true, 0, 0.0f, nullptr, 0) :
+            pyrowave_decoder_decode_is_ready(decoder, false);
+    }
+
+    bool codecAvailable() const
+    {
+#ifdef __APPLE__
+        if (metal) {
+            return true;
+        }
+#endif
+        return decoder != nullptr;
+    }
+
     // Creates the decoder at config.width x config.height
     bool createDecoder()
     {
+#ifdef __APPLE__
+        if (metal) {
+            std::string error;
+            if (!metal->resize(config.width, config.height, error)) {
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "PyroWave: %s", error.c_str());
+                return false;
+            }
+            return true;
+        }
+#endif
         pyrowave_decoder_create_info decoderInfo = {};
         decoderInfo.device = device;
         decoderInfo.width = config.width;
@@ -447,6 +517,11 @@ bool PyroWaveDecoder::hasAsynchronousOutput() const
 #ifdef _WIN32
     return m_Impl != nullptr;
 #else
+#ifdef __APPLE__
+    if (m_Impl && m_Impl->metal) {
+        return true;
+    }
+#endif
     return m_Impl && m_Impl->vulkanPool != nullptr;
 #endif
 }
@@ -511,6 +586,33 @@ bool PyroWaveDecoder::initialize(const Config& config, IPyroWaveSurfacePool* poo
         return false;
     }
 #else
+#ifdef __APPLE__
+    if (config.metalCommandQueue != nullptr) {
+        // Upstream's native Metal port of the same pyrowave commit; neither
+        // Vulkan nor MoltenVK is loaded.
+        PyroWaveMetalDecoder::Config metalConfig;
+        metalConfig.commandQueue = config.metalCommandQueue;
+        metalConfig.width = config.width;
+        metalConfig.height = config.height;
+        metalConfig.chroma444 = config.chroma444;
+        metalConfig.sixteenBit = config.tenBit;
+        auto metal = std::make_unique<PyroWaveMetalDecoder>();
+        std::string error;
+        if (!metal->initialize(metalConfig, error)) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "PyroWave: %s", error.c_str());
+            return false;
+        }
+        impl->metal = std::move(metal);
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "PyroWave decoder ready: %dx%d %s %d-bit, native Metal on the presenter's queue, bitstream %s",
+                    config.width, config.height,
+                    config.chroma444 ? "4:4:4" : "4:2:0",
+                    config.tenBit ? 10 : 8,
+                    PYROWAVE_BITSTREAM_ID);
+        m_Impl = std::move(impl);
+        return true;
+    }
+#endif
     pyrowave_result result = PYROWAVE_ERROR_NO_VULKAN;
     PyroWaveVulkanDevice shared;
     if (config.vulkanPool != nullptr && config.vulkanPool->pyroWaveVulkanDevice(shared)) {
@@ -608,7 +710,7 @@ bool PyroWaveDecoder::decode(const uint8_t* data, size_t size,
     impl.reportDiagnostics |= diagnostics != nullptr;
 
     m_LastFramePartial = false;
-    if (m_GeometryUnsupported || impl.decoder == nullptr) {
+    if (m_GeometryUnsupported || !impl.codecAvailable()) {
         if (m_LastError.empty()) {
             m_LastError = "the decoder is unavailable";
         }
@@ -636,17 +738,16 @@ bool PyroWaveDecoder::decode(const uint8_t* data, size_t size,
 
     // Independent reconstruction also prevents stale three-bit sequence state
     // after a long run of dropped frames.
-    pyrowave_decoder_clear(impl.decoder);
+    impl.codecClear();
     for (const auto& span : impl.parsed.spans) {
-        const pyrowave_result result = pyrowave_decoder_push_packet(impl.decoder, (span.expanded ? impl.parsed.expanded.data() : data) + span.offset, span.size);
-        if (result != PYROWAVE_SUCCESS) {
-            m_LastError = std::string("decoder rejected a packet: ") + resultString(result);
+        if (!impl.codecPush((span.expanded ? impl.parsed.expanded.data() : data) + span.offset, span.size,
+                            m_LastError)) {
             return false;
         }
     }
 
     if (!impl.parsed.partial) {
-        if (!pyrowave_decoder_decode_is_ready(impl.decoder, false)) {
+        if (!impl.codecReady(false)) {
             m_LastError = "frame is incomplete";
             return false;
         }
@@ -661,7 +762,7 @@ bool PyroWaveDecoder::decode(const uint8_t* data, size_t size,
             m_LastError = "part of the coarsest wavelet level was lost";
             return false;
         }
-        if (!pyrowave_decoder_decode_is_ready_with_sideband(impl.decoder, true, 0, 0.0f, nullptr, 0)) {
+        if (!impl.codecReady(true)) {
             m_LastError = "no decodable blocks arrived (" + std::to_string(impl.parsed.blockRecords) +
                           " of " + std::to_string(impl.parsed.announcedBlocks) + " blocks)";
             return false;
@@ -670,6 +771,20 @@ bool PyroWaveDecoder::decode(const uint8_t* data, size_t size,
     m_LastFramePartial = impl.parsed.partial;
     phase.next(2);
 
+#ifdef __APPLE__
+    if (impl.metal) {
+        phase.next(3);
+        const bool decoded = impl.metal->decode(frame, m_LastError);
+        phase.next(4);
+        if (!decoded) {
+            return false;
+        }
+        // Hosts average each 2x2 quad for 4:2:0 chroma
+        frame->chroma_location = AVCHROMA_LOC_CENTER;
+        frame->flags |= AV_FRAME_FLAG_KEY;
+        return true;
+    }
+#endif
 #ifndef _WIN32
     if (impl.vulkanPool != nullptr) {
         PyroWaveVulkanSurface surface;

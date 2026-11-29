@@ -477,7 +477,12 @@ public:
         config.tenBit = hdr;
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
 #ifdef Q_OS_DARWIN
-        config.vulkanPool = renderer.pool();
+        // Measure the decoder a stream would use: native Metal where the GPU
+        // runs it, otherwise MoltenVK.
+        config.metalCommandQueue = renderer.nativeQueue();
+        if (config.metalCommandQueue == nullptr) {
+            config.vulkanPool = renderer.pool();
+        }
         config.requireSharedOutput = true;
 #else
         config.vulkanPool = renderer.pool.get();

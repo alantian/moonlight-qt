@@ -2515,17 +2515,24 @@ bool FFmpegVideoDecoder::initializePyroWave(PDECODER_PARAMETERS params)
     config.height = params->height;
     config.chroma444 = (params->videoFormat & VIDEO_FORMAT_MASK_YUV444) != 0;
     config.tenBit = (params->videoFormat & VIDEO_FORMAT_MASK_10BIT) != 0;
-#ifndef Q_OS_WIN32
-    config.vulkanPool = m_BackendRenderer->getPyroWaveVulkanPool();
 #ifdef Q_OS_DARWIN
+    // Apple-family GPUs decode natively on the presenter's Metal queue; others
+    // (or PYROWAVE_MOLTENVK=1) decode through MoltenVK into shared planes. The
+    // Vulkan pool is only created when needed, so the native path never loads
+    // MoltenVK.
+    config.metalCommandQueue = m_BackendRenderer->getPyroWaveMetalCommandQueue();
     // The Mac path requires shared GPU planes; a failed interop setup cannot
     // silently turn a high-bandwidth GPU codec into CPU readback and upload.
     config.requireSharedOutput = true;
-    if (config.vulkanPool == nullptr) {
-        reset();
-        return false;
+    if (config.metalCommandQueue == nullptr) {
+        config.vulkanPool = m_BackendRenderer->getPyroWaveVulkanPool();
+        if (config.vulkanPool == nullptr) {
+            reset();
+            return false;
+        }
     }
-#endif
+#elif !defined(Q_OS_WIN32)
+    config.vulkanPool = m_BackendRenderer->getPyroWaveVulkanPool();
 #endif
 
     m_PyroWave = std::make_unique<PyroWaveDecoder>();

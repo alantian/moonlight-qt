@@ -562,10 +562,12 @@ wayland {
 }
 
 # PyroWave decoding runs on Vulkan. Windows shares D3D11 surfaces; Linux
-# presents the decoded planes through libplacebo. macOS exports MoltenVK images
-# as Metal textures so decoding and presentation share the same GPU planes
-# (the Metal presenter in vt_metal.mm; MoltenVK ships in the mac prebuilts).
-# Keep these conditions in sync with the SUBDIRS entries in moonlight-qt.pro.
+# presents the decoded planes through libplacebo. macOS decodes natively with
+# upstream's Metal port (pyrowave/metal) on Apple-family GPUs, and otherwise
+# exports MoltenVK images as Metal textures; either way the Metal presenter in
+# vt_metal.mm samples the decoded planes directly (MoltenVK ships in the mac
+# prebuilts). Keep these conditions in sync with the SUBDIRS entries in
+# moonlight-qt.pro.
 win32:!winrt:contains(QT_ARCH, x86_64):!disable-pyrowave {
     message(PyroWave decoder enabled)
     CONFIG += pyrowave
@@ -575,7 +577,7 @@ linux:contains(QT_ARCH, x86_64):!disable-pyrowave:contains(CONFIG, libplacebo) {
     CONFIG += pyrowave
 }
 macx:!disable-prebuilts:!disable-pyrowave {
-    message(PyroWave decoder enabled via MoltenVK and Metal)
+    message(PyroWave decoder enabled via native Metal and MoltenVK)
     CONFIG += pyrowave
 }
 pyrowave {
@@ -595,9 +597,16 @@ pyrowave {
     }
     macx {
         SOURCES += streaming/video/pyrowave/pyrowavemetal.mm \
+                   streaming/video/pyrowave/pyrowavemetaldecoder.mm \
                    streaming/video/pyrowave/pyrowavemetalcalibrator.mm
         HEADERS += streaming/video/pyrowave/pyrowavemetal.h \
+                   streaming/video/pyrowave/pyrowavemetaldecoder.h \
                    streaming/video/pyrowave/pyrowavemetalcalibrator.h
+
+        # Native Metal decoder: <metal/pyrowave_metal.h> from the vendored
+        # tree, included after pyrowave_metal_symbols.h (renamed symbols).
+        INCLUDEPATH += $$PWD/../pyrowave/metal
+        LIBS += -L$$OUT_PWD/../pyrowave/metal/ -lpyrowave-metal
     }
 
     # Only pyrowave.h is included from the vendored tree
