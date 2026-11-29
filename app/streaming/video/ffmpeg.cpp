@@ -1,5 +1,6 @@
 #include <CaptureClock.h>
 #include <Limelight.h>
+#include "diagnostics/debugmode.h"
 #include "ffmpeg.h"
 #include "performancestats.h"
 #include "videothreadpriority.h"
@@ -3229,6 +3230,7 @@ void FFmpegVideoDecoder::decoderThreadProc()
                     }
 
                     m_ActiveWndVideoStats.decodedFrames++;
+                    DebugMode::count(DebugMode::FramesDecoded);
 
                     // Queue the frame for rendering (or render now if pacer is disabled)
                     if (vrrActive) {
@@ -3334,6 +3336,7 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
     else {
         // Any frame number greater than m_LastFrameNumber + 1 represents a dropped frame
         m_ActiveWndVideoStats.networkDroppedFrames += du->frameNumber - (m_LastFrameNumber + 1);
+        DebugMode::count(DebugMode::FramesDroppedNetwork, du->frameNumber - (m_LastFrameNumber + 1));
         m_ActiveWndVideoStats.totalFrames += du->frameNumber - (m_LastFrameNumber + 1);
         m_LastFrameNumber = du->frameNumber;
     }

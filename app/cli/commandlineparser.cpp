@@ -39,6 +39,8 @@ public:
         addHelpOption();
         addVersionOption();
         addOption(QCommandLineOption("haptics-license", "Print haptics component notices, licenses and covered source (use alone)."));
+        // Handled early in main() (see DebugMode); declared so every action accepts it.
+        addOption(QCommandLineOption("debug", "Enable verbose debug logging for this run (same as MOONLIGHT_DEBUG=1)."));
     }
 
     void handleHelpAndVersionOptions()

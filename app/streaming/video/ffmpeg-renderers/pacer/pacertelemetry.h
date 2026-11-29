@@ -8,6 +8,7 @@
 #include <QMutex>
 
 #include "capturelatency.h"
+#include "diagnostics/debugmode.h"
 #include "vrr/readinesswindow.h"
 #include "../../timinggraph.h"
 
@@ -183,6 +184,7 @@ public:
     {
         QMutexLocker lock(&m_Lock);
         ++m_Snapshot.pacerDroppedFrames;
+        DebugMode::count(DebugMode::FramesDroppedPacer);
         touchLocked();
     }
 
@@ -199,6 +201,7 @@ public:
     {
         QMutexLocker lock(&m_Lock);
         ++m_Snapshot.pacerDroppedFrames;
+        DebugMode::count(DebugMode::FramesDroppedPacer);
         ++m_Snapshot.vrrPacingDroppedFrames;
         touchLocked();
     }
@@ -347,6 +350,7 @@ private:
             clientProcessingTimeUs - boundedRenderingTimeUs -
             std::min(decodeWaitUs, clientProcessingTimeUs - boundedRenderingTimeUs);
         ++m_Snapshot.renderedFrames;
+        DebugMode::count(DebugMode::FramesRendered);
     }
 
     void addPrepareLatenessLocked(uint64_t latenessUs)

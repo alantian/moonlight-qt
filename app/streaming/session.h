@@ -148,6 +148,8 @@ public:
     }
 
     QString vrrCalibrationContext() const;
+    // Debug mode: one-line summary of the negotiated stream and display state
+    void logDebugStreamSummary();
 
     void flushWindowEvents();
 

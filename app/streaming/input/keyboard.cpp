@@ -1,4 +1,5 @@
 #include "streaming/session.h"
+#include "diagnostics/debugmode.h"
 
 #include <Limelight.h>
 #include "SDL_compat.h"
@@ -28,6 +29,10 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
     case KeyComboQuit:
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                     "Detected quit key combo");
+        if (DebugMode::isEnabled()) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "[debug] Quit path: disconnecting stream via key combo (Moonlight keeps running)");
+        }
 
         // Push a quit event to the main loop
         SDL_Event event;
@@ -159,6 +164,10 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
     case KeyComboQuitAndExit:
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                     "Detected quitAndExit key combo");
+        if (DebugMode::isEnabled()) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "[debug] Quit path: disconnecting stream and exiting Moonlight via key combo");
+        }
 
         // Indicate that we want to exit afterwards
         Session::get()->setShouldExit(true);
@@ -232,6 +241,10 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
 
         for (int i = 0; i < KeyComboMax; i++) {
             if (m_SpecialKeyCombos[i].enabled && event->keysym.sym == m_SpecialKeyCombos[i].keyCode) {
+                if (DebugMode::isEnabled()) {
+                    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                                "[debug] Moonlight shortcut matched (combo id %d, by key)", (int)m_SpecialKeyCombos[i].keyCombo);
+                }
                 performSpecialKeyCombo(m_SpecialKeyCombos[i].keyCombo);
                 return;
             }
@@ -239,10 +252,17 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
 
         for (int i = 0; i < KeyComboMax; i++) {
             if (m_SpecialKeyCombos[i].enabled && event->keysym.scancode == m_SpecialKeyCombos[i].scanCode) {
+                if (DebugMode::isEnabled()) {
+                    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                                "[debug] Moonlight shortcut matched (combo id %d, by key position)", (int)m_SpecialKeyCombos[i].keyCombo);
+                }
                 performSpecialKeyCombo(m_SpecialKeyCombos[i].keyCombo);
                 return;
             }
         }
+
+        // Keys that are not Moonlight shortcuts go to the host and are never
+        // logged, not even in debug mode (they may be typed passwords).
     }
 
     // Set modifier flags
