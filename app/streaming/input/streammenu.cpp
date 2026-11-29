@@ -10,6 +10,10 @@
 // so it is available on stock Sunshine/GFE hosts too, with only the stock
 // actions and no protocol traffic beyond what those actions already do.
 // It also offers Qt's Quit App and Exit (Ctrl+Alt+Shift+E).
+//
+// Resolution... and Frame Rate... follow iOS (ios-reconnect): same presets
+// and gating (runtime-bitrate hosts only). Picking one reconnects (/resume)
+// with the new values for this stream only (Session::requestStreamSettingsChange).
 
 #include "input.h"
 
@@ -20,6 +24,16 @@
 
 // Same presets as the iOS menu, offered up to the host's bitrate ceiling
 static const int k_BitratePresetsMbps[] = { 5, 10, 20, 30, 50, 80, 100, 150, 200, 300, 500, 800, 1000 };
+
+// Same presets as the iOS menu (plus the display's native size)
+static const int k_ResolutionPresets[][2] = { { 1280, 720 }, { 1920, 1080 }, { 2560, 1440 }, { 3840, 2160 } };
+// Shown up to the display's refresh rate (at least 60), plus the current one
+static const int k_FrameRatePresets[] = { 30, 60, 90, 120 };
+
+static int packResolution(int width, int height)
+{
+    return (width << 16) | height;
+}
 
 // Long pages (the presets) are shown as a window around the selection
 #define STREAM_MENU_MAX_VISIBLE_ENTRIES 6
@@ -32,11 +46,13 @@ static QString formatMbps(int kbps)
 QVector<SdlInputHandler::StreamMenuEntry> SdlInputHandler::streamMenuEntries()
 {
     QVector<StreamMenuEntry> entries;
-    HostRuntimeControl* control = Session::get()->getHostRuntimeControl();
+    Session* session = Session::get();
+    HostRuntimeControl* control = session->getHostRuntimeControl();
     bool runtimeBitrate = control != nullptr &&
             control->runtimeBitrateSupport() == HostRuntimeControl::RuntimeBitrateSupport::Supported;
 
-    if (m_StreamMenuPresetPage && runtimeBitrate) {
+    // Every sub-page belongs to runtime-bitrate hosts; otherwise only the main page exists
+    if (m_StreamMenuPage == StreamMenuPage::BitratePresets && runtimeBitrate) {
         int current = control->currentBitrateKbps();
         int maxKbps = qMax(control->maxBitrateKbps(), current);
         for (int mbps : k_BitratePresetsMbps) {
@@ -53,15 +69,59 @@ QVector<SdlInputHandler::StreamMenuEntry> SdlInputHandler::streamMenuEntries()
         return entries;
     }
 
+    if (m_StreamMenuPage == StreamMenuPage::Resolutions && runtimeBitrate) {
+        QVector<QSize> modes;
+        for (const auto& preset : k_ResolutionPresets) {
+            modes.append(QSize(preset[0], preset[1]));
+        }
+        // Native last, unless it is one of the presets
+        QSize native = session->nativeDisplaySize();
+        bool nativeEntry = native.isValid() && !native.isEmpty() && !modes.contains(native);
+        if (nativeEntry) {
+            modes.append(native);
+        }
+        for (int i = 0; i < modes.size(); i++) {
+            const QSize& mode = modes[i];
+            bool current = mode.width() == session->streamWidth() && mode.height() == session->streamHeight();
+            QString size = QString("%1x%2").arg(mode.width()).arg(mode.height());
+            QString label = nativeEntry && i == modes.size() - 1 ?
+                        QObject::tr("Native: %1").arg(size) : size;
+            if (current) {
+                label = QObject::tr("%1 (current)").arg(label);
+            }
+            entries.append({ StreamMenuItem::ResolutionPreset, packResolution(mode.width(), mode.height()), label });
+        }
+        entries.append({ StreamMenuItem::Cancel, 0, QObject::tr("Cancel") });
+        return entries;
+    }
+
+    if (m_StreamMenuPage == StreamMenuPage::FrameRates && runtimeBitrate) {
+        int current = session->streamFps();
+        int maxFps = qMax(60, session->displayRefreshRate());
+        for (int fps : k_FrameRatePresets) {
+            if (fps > maxFps && fps != current) {
+                continue;
+            }
+            entries.append({ StreamMenuItem::FrameRatePreset, fps,
+                             fps == current ?
+                                 QObject::tr("%1 FPS (current)").arg(fps) :
+                                 QObject::tr("%1 FPS").arg(fps) });
+        }
+        entries.append({ StreamMenuItem::Cancel, 0, QObject::tr("Cancel") });
+        return entries;
+    }
+
     if (runtimeBitrate) {
         entries.append({ StreamMenuItem::BitrateUp, 0, QObject::tr("Increase Bitrate") });
         entries.append({ StreamMenuItem::BitrateDown, 0, QObject::tr("Decrease Bitrate") });
         entries.append({ StreamMenuItem::SetBitrate, 0, QObject::tr("Set Bitrate...") });
+        entries.append({ StreamMenuItem::Resolution, 0, QObject::tr("Resolution...") });
+        entries.append({ StreamMenuItem::FrameRate, 0, QObject::tr("Frame Rate...") });
     }
     entries.append({ StreamMenuItem::Disconnect, 0, QObject::tr("Disconnect") });
     // A remote-session join never quits the host app (it belongs to another client)
     entries.append({ StreamMenuItem::QuitAppAndExit, 0,
-                     Session::get()->isHostControlSession() ?
+                     session->isHostControlSession() ?
                          QObject::tr("Disconnect and Exit Moonlight") :
                          QObject::tr("Quit App and Exit Moonlight") });
     entries.append({ StreamMenuItem::Cancel, 0, QObject::tr("Cancel") });
@@ -73,10 +133,10 @@ void SdlInputHandler::openStreamMenu()
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Opening the in-stream menu");
 
     m_StreamMenuOpen = true;
-    m_StreamMenuPresetPage = false;
+    m_StreamMenuPage = StreamMenuPage::Main;
     // Start on Cancel, so a repeated combo or a double-tap of A never disconnects
     m_StreamMenuSelectedItem = StreamMenuItem::Cancel;
-    m_StreamMenuSelectedKbps = 0;
+    m_StreamMenuSelectedValue = 0;
     m_StreamMenuSelectionTouched = false;
 
     // Nothing reaches the host while the menu is open: release everything held
@@ -103,7 +163,7 @@ void SdlInputHandler::closeStreamMenu()
         return;
     }
     m_StreamMenuOpen = false;
-    m_StreamMenuPresetPage = false;
+    m_StreamMenuPage = StreamMenuPage::Main;
     Session::get()->getOverlayManager().setStatusMessage(Overlay::StatusSource::StreamMenu, "");
 }
 
@@ -123,7 +183,7 @@ void SdlInputHandler::renderStreamMenu()
     }
 
     // An untouched default moves to Increase Bitrate once the host supports it
-    if (!m_StreamMenuSelectionTouched && !m_StreamMenuPresetPage &&
+    if (!m_StreamMenuSelectionTouched && m_StreamMenuPage == StreamMenuPage::Main &&
             entries.first().item == StreamMenuItem::BitrateUp) {
         m_StreamMenuSelectedItem = StreamMenuItem::BitrateUp;
     }
@@ -131,8 +191,7 @@ void SdlInputHandler::renderStreamMenu()
     // Keep the selection on the same entry when items appear or disappear
     int selected = -1;
     for (int i = 0; i < entries.size(); i++) {
-        if (entries[i].item == m_StreamMenuSelectedItem &&
-                (entries[i].item != StreamMenuItem::BitratePreset || entries[i].kbps == m_StreamMenuSelectedKbps)) {
+        if (entries[i].item == m_StreamMenuSelectedItem && entries[i].value == m_StreamMenuSelectedValue) {
             selected = i;
             break;
         }
@@ -140,7 +199,7 @@ void SdlInputHandler::renderStreamMenu()
     if (selected < 0) {
         selected = 0;
         m_StreamMenuSelectedItem = entries[0].item;
-        m_StreamMenuSelectedKbps = entries[0].kbps;
+        m_StreamMenuSelectedValue = entries[0].value;
     }
 
     HostRuntimeControl* control = Session::get()->getHostRuntimeControl();
@@ -148,13 +207,24 @@ void SdlInputHandler::renderStreamMenu()
             control->runtimeBitrateSupport() == HostRuntimeControl::RuntimeBitrateSupport::Supported;
     if (!runtimeBitrate) {
         // streamMenuEntries() already fell back to the main page
-        m_StreamMenuPresetPage = false;
+        m_StreamMenuPage = StreamMenuPage::Main;
     }
 
+    Session* session = Session::get();
     QString text;
-    if (m_StreamMenuPresetPage) {
+    if (m_StreamMenuPage == StreamMenuPage::BitratePresets) {
         text = QObject::tr("Set Bitrate") + "\n" +
                QObject::tr("Current: %1 Mbps").arg(formatMbps(control->currentBitrateKbps()));
+    }
+    else if (m_StreamMenuPage == StreamMenuPage::Resolutions) {
+        text = QObject::tr("Resolution") + "\n" +
+               QObject::tr("Current: %1x%2. The stream reconnects with the new resolution.")
+                   .arg(session->streamWidth()).arg(session->streamHeight());
+    }
+    else if (m_StreamMenuPage == StreamMenuPage::FrameRates) {
+        text = QObject::tr("Frame Rate") + "\n" +
+               QObject::tr("Current: %1 FPS. The stream reconnects with the new frame rate.")
+                   .arg(session->streamFps());
     }
     else {
         text = QObject::tr("Stream Menu");
@@ -181,7 +251,7 @@ void SdlInputHandler::renderStreamMenu()
         text += "\n   ...";
     }
 
-    text += "\n\n" + (m_StreamMenuPresetPage ?
+    text += "\n\n" + (m_StreamMenuPage != StreamMenuPage::Main ?
                           QObject::tr("D-pad: move   A: select   B: back") :
                           QObject::tr("D-pad: move   A: select   B: close"));
 
@@ -204,14 +274,14 @@ void SdlInputHandler::activateStreamMenuEntry(const StreamMenuEntry& entry)
 
     case StreamMenuItem::SetBitrate:
     {
-        m_StreamMenuPresetPage = true;
+        m_StreamMenuPage = StreamMenuPage::BitratePresets;
         // Preselect the nearest preset at or below the current bitrate
         int current = control != nullptr ? control->currentBitrateKbps() : 0;
         m_StreamMenuSelectedItem = StreamMenuItem::BitratePreset;
-        m_StreamMenuSelectedKbps = k_BitratePresetsMbps[0] * 1000;
+        m_StreamMenuSelectedValue = k_BitratePresetsMbps[0] * 1000;
         for (int mbps : k_BitratePresetsMbps) {
             if (mbps * 1000 <= current) {
-                m_StreamMenuSelectedKbps = mbps * 1000;
+                m_StreamMenuSelectedValue = mbps * 1000;
             }
         }
         renderStreamMenu();
@@ -221,8 +291,35 @@ void SdlInputHandler::activateStreamMenuEntry(const StreamMenuEntry& entry)
     case StreamMenuItem::BitratePreset:
         closeStreamMenu();
         if (control != nullptr) {
-            control->requestBitrateKbps(entry.kbps);
+            control->requestBitrateKbps(entry.value);
         }
+        break;
+
+    case StreamMenuItem::Resolution:
+        // Preselect the current resolution (falls back to the first entry)
+        m_StreamMenuPage = StreamMenuPage::Resolutions;
+        m_StreamMenuSelectedItem = StreamMenuItem::ResolutionPreset;
+        m_StreamMenuSelectedValue = packResolution(Session::get()->streamWidth(), Session::get()->streamHeight());
+        renderStreamMenu();
+        break;
+
+    case StreamMenuItem::FrameRate:
+        m_StreamMenuPage = StreamMenuPage::FrameRates;
+        m_StreamMenuSelectedItem = StreamMenuItem::FrameRatePreset;
+        m_StreamMenuSelectedValue = Session::get()->streamFps();
+        renderStreamMenu();
+        break;
+
+    case StreamMenuItem::ResolutionPreset:
+        closeStreamMenu();
+        Session::get()->requestStreamSettingsChange(entry.value >> 16, entry.value & 0xFFFF,
+                                                    Session::get()->streamFps());
+        break;
+
+    case StreamMenuItem::FrameRatePreset:
+        closeStreamMenu();
+        Session::get()->requestStreamSettingsChange(Session::get()->streamWidth(), Session::get()->streamHeight(),
+                                                    entry.value);
         break;
 
     case StreamMenuItem::Disconnect:
@@ -276,8 +373,7 @@ bool SdlInputHandler::handleStreamMenuButton(GamepadState* state, SDL_Controller
     QVector<StreamMenuEntry> entries = streamMenuEntries();
     int selected = 0;
     for (int i = 0; i < entries.size(); i++) {
-        if (entries[i].item == m_StreamMenuSelectedItem &&
-                (entries[i].item != StreamMenuItem::BitratePreset || entries[i].kbps == m_StreamMenuSelectedKbps)) {
+        if (entries[i].item == m_StreamMenuSelectedItem && entries[i].value == m_StreamMenuSelectedValue) {
             selected = i;
             break;
         }
@@ -291,7 +387,7 @@ bool SdlInputHandler::handleStreamMenuButton(GamepadState* state, SDL_Controller
         selected = (selected + (event->button == SDL_CONTROLLER_BUTTON_DPAD_UP ? -1 : 1) + count) % count;
     }
         m_StreamMenuSelectedItem = entries[selected].item;
-        m_StreamMenuSelectedKbps = entries[selected].kbps;
+        m_StreamMenuSelectedValue = entries[selected].value;
         m_StreamMenuSelectionTouched = true;
         renderStreamMenu();
         break;
@@ -301,9 +397,13 @@ bool SdlInputHandler::handleStreamMenuButton(GamepadState* state, SDL_Controller
         break;
 
     case SDL_CONTROLLER_BUTTON_B:
-        if (m_StreamMenuPresetPage) {
-            m_StreamMenuPresetPage = false;
-            m_StreamMenuSelectedItem = StreamMenuItem::SetBitrate;
+        if (m_StreamMenuPage != StreamMenuPage::Main) {
+            // Back to the item that opened the page
+            m_StreamMenuSelectedItem = m_StreamMenuPage == StreamMenuPage::Resolutions ? StreamMenuItem::Resolution :
+                                       m_StreamMenuPage == StreamMenuPage::FrameRates ? StreamMenuItem::FrameRate :
+                                                                                        StreamMenuItem::SetBitrate;
+            m_StreamMenuSelectedValue = 0;
+            m_StreamMenuPage = StreamMenuPage::Main;
             renderStreamMenu();
         }
         else {
