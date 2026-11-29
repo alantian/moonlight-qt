@@ -545,7 +545,7 @@ private:
     {
         auto input = m_Source.buffer();
         pyrowave_rate_control rate = { size_t(double(bitrateKbps) * 1000.0 / m_Fps / 8.0) };
-        if (pyrowave_encoder_encode_cpu_synchronous(m_Encoder, &input, &rate) != PYROWAVE_SUCCESS) {
+        if (pyrowave_encoder_encode_cpu(m_Encoder, &input, &rate) != PYROWAVE_SUCCESS) {
             m_Error = QStringLiteral("Could not encode test image");
             return false;
         }

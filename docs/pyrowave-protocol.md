@@ -13,14 +13,17 @@ and `vibeshine/docs/pyrowave-protocol.md`). Change both together.
 
 ## Codec library and bitstream version
 
-Both ends vendor upstream PyroWave at the same commit through the
-`moonlight-pyrowave` submodule (moonlight-qt; `codec/fetch.sh`, see
-`moonlight-pyrowave/codec/VENDOR.txt`) and `third-party/pyrowave` (vibeshine). The PyroWave bitstream has no version field, so the
-host advertises the vendored commit (below) and the client warns on a mismatch.
+Both ends vendor upstream PyroWave: the `moonlight-pyrowave` submodule (moonlight-qt;
+`codec/fetch.sh`, see `moonlight-pyrowave/codec/VENDOR.txt`) and `third-party/pyrowave`
+(vibeshine). The PyroWave bitstream has no version field, so the host advertises its vendored
+commit (below) and the client warns on a mismatch. Upstream froze the bitstream as "v1" on
+2026-10-03 (186f0393 already emits it); the client codec may be newer within v1 (today
+a32b05e), gated by the frozen 186f0393 corpus in `moonlight-pyrowave/tests/corpus`, and keeps
+accepting the host's id.
 
 | Name | Value |
 |---|---|
-| `PYROWAVE_BITSTREAM_ID` | `186f0393` (first 8 hex digits of the vendored pyrowave commit) |
+| `PYROWAVE_BITSTREAM_ID` | `186f0393` (first 8 hex digits of the host's vendored pyrowave commit; the id the client accepts) |
 
 Local patches retain the native bitstream layout. The deterministic-padding encoder patch
 initializes unused sign bits and word-alignment bytes so identical coefficients

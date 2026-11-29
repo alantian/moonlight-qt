@@ -1,6 +1,6 @@
 # Upstream's native Metal PyroWave decoder, built as a static library from the
-# shared moonlight-pyrowave submodule (codec/src/metal, upstream a32b05e: decodes
-# the same frozen v1 bitstream as the 186f0393 Vulkan library; see
+# shared moonlight-pyrowave submodule (codec/src/metal, same pyrowave revision as
+# the Vulkan library; decodes the frozen v1 bitstream, see
 # moonlight-pyrowave/codec/VENDOR.txt). macOS decodes PyroWave on Apple-family
 # GPUs with it instead of Vulkan through MoltenVK. Sources, symbol renaming and
 # ARC flags are in moonlight-pyrowave/build/pyrowave-metal.pri.
