@@ -1291,7 +1291,7 @@ void PyroWaveCalibrator::startDecoderTest(const QString& hostUuid, int bitrateTa
         });
         QMetaObject::invokeMethod(this, [this, error, cancelled] {
             if (cancelled->load()) return;
-            m_Message = error.isEmpty() ? tr("Stress test complete. Select a format and choose Apply format.") : error;
+            m_Message = error.isEmpty() ? tr("Stress test complete. Select a format to apply it.") : error;
             emit changed();
         }, Qt::QueuedConnection);
     });
