@@ -2536,7 +2536,20 @@ bool FFmpegVideoDecoder::initializePyroWave(PDECODER_PARAMETERS params)
 #endif
 
     m_PyroWave = std::make_unique<PyroWaveDecoder>();
-    if (!m_PyroWave->initialize(config, pool)) {
+    bool pyroWaveReady = m_PyroWave->initialize(config, pool);
+#ifdef Q_OS_DARWIN
+    if (!pyroWaveReady && config.metalCommandQueue != nullptr) {
+        // Native Metal decoder setup failed (e.g. Metal shader compilation): fall back to the
+        // MoltenVK path this Mac used before the native decoder existed instead of failing the stream.
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Native Metal PyroWave decoder unavailable; falling back to MoltenVK");
+        m_PyroWave = std::make_unique<PyroWaveDecoder>();
+        config.metalCommandQueue = nullptr;
+        config.vulkanPool = m_BackendRenderer->getPyroWaveVulkanPool();
+        pyroWaveReady = config.vulkanPool != nullptr && m_PyroWave->initialize(config, pool);
+    }
+#endif
+    if (!pyroWaveReady) {
         reset();
         return false;
     }
