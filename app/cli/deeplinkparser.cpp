@@ -51,8 +51,14 @@ bool DeepLinkParser::isDeepLink(const QString& arg)
     return false;
 }
 
-QStringList DeepLinkParser::rewriteArguments(const QStringList& args)
+QStringList DeepLinkParser::rewriteArguments(const QStringList& args, LinkKind* kind)
 {
+    LinkKind dummy;
+    if (kind == nullptr) {
+        kind = &dummy;
+    }
+    *kind = NoLink;
+
     if (args.isEmpty()) {
         return args;
     }
@@ -72,9 +78,10 @@ QStringList DeepLinkParser::rewriteArguments(const QStringList& args)
     }
 
     // Anything that isn't a well-formed stream link falls back to a normal
-    // start. We intentionally drop all other arguments so a malicious or
+    // start (reported as LinkInvalid so the caller can show an error). We intentionally drop all other arguments so a malicious or
     // malformed deeplink cannot smuggle in extra CLI options.
     const QStringList normalStart = { args.first() };
+    *kind = LinkInvalid;
 
     const QUrl url(args.at(linkIndex), QUrl::StrictMode);
     if (!url.isValid()) {
@@ -105,5 +112,6 @@ QStringList DeepLinkParser::rewriteArguments(const QStringList& args)
     // Equivalent to "moonlight stream <host> <app>". The "--" terminator makes
     // sure the values are always taken as positional arguments, never options.
     // Streaming requires an already paired host; the stream action never pairs.
+    *kind = LinkStream;
     return { args.first(), "stream", "--", host, appName };
 }

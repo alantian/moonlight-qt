@@ -28,10 +28,19 @@ public:
     Q_INVOKABLE void quitRunningApp();
     Q_INVOKABLE bool isExecuted() const;
 
-    // For untrusted callers (moonlight:// links): only stream to a host that
-    // is already known and paired locally, and never add or contact any
-    // other host.
-    void setRequirePairedHost(bool require);
+    // For untrusted callers (moonlight:// links): resolve the host and app
+    // locally (paired hosts only, never a host control), refuse while a stream
+    // is active, never add or contact any other host, and require the user to
+    // confirm the resolved names first. 'valid' is false for a link that
+    // could not be parsed; prepareDeepLink() then reports it as an error.
+    void setDeepLink(bool valid);
+
+    Q_INVOKABLE bool isDeepLink() const;
+
+    // Deeplink mode, before execute(): resolves the link without any network
+    // activity. Returns the confirmation text (plain text), or an empty
+    // string after emitting failed().
+    Q_INVOKABLE QString prepareDeepLink(ComputerManager *manager);
 
 signals:
     void searchingComputer();

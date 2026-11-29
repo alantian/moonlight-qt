@@ -104,7 +104,6 @@ int QmlSelfTest::run(QQmlApplicationEngine& engine)
     // never run here.
     engine.rootContext()->setContextProperty(QStringLiteral("initialView"), QStringLiteral("qrc:/gui/SettingsView.qml"));
     engine.rootContext()->setContextProperty(QStringLiteral("isGuiLaunch"), false);
-    engine.rootContext()->setContextProperty(QStringLiteral("deepLinkConfirmText"), QString());
     engine.rootContext()->setContextProperty(QStringLiteral("launcher"), QVariant());
 
     // 1. Compile every QML file shipped in the qrc:/gui/ resource.

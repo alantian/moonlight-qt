@@ -43,9 +43,16 @@ Item {
             launcher.failed.connect(onLaunchFailed)
             launcher.appQuitRequired.connect(onAppQuitRequired)
 
-            // Streams requested by a moonlight:// link need explicit consent
-            if (deepLinkConfirmText) {
-                deepLinkConfirmDialog.open()
+            // Streams requested by a moonlight:// link are resolved locally
+            // first and need explicit consent naming the resolved host and app
+            if (launcher.isDeepLink()) {
+                errorDialog.title = qsTr("Cannot Open Link")
+                errorDialog.textFormat = Text.PlainText
+                var confirmText = launcher.prepareDeepLink(ComputerManager)
+                if (confirmText) {
+                    deepLinkConfirmDialog.text = confirmText
+                    deepLinkConfirmDialog.open()
+                }
             }
             else {
                 launcher.execute(ComputerManager)
@@ -55,7 +62,9 @@ Item {
 
     NavigableMessageDialog {
         id: deepLinkConfirmDialog
-        text: deepLinkConfirmText
+        title: qsTr("Start streaming?")
+        // Names come from the link and the host: never interpret markup
+        textFormat: Text.PlainText
         standardButtons: Dialog.Yes | Dialog.No
 
         onAccepted: launcher.execute(ComputerManager)

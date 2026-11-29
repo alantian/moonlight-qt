@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QVector>
 
 class ComputerManager;
 class NvComputer;
@@ -17,6 +18,13 @@ public:
     // Returns the known (persisted) computer matching the given name, UUID or
     // address without any network activity, or nullptr.
     static NvComputer* findKnownComputer(ComputerManager *manager, const QString& computerName);
+
+    // For moonlight:// links: the known computers that are paired (server
+    // certificate pinned during pairing) and match the given value, without
+    // any network activity. A UUID match wins over a name match, which wins
+    // over an address match (case-insensitive). More than one result (distinct
+    // UUIDs) means the value is ambiguous; unpaired computers never match.
+    static QVector<NvComputer*> findPairedComputers(ComputerManager *manager, const QString& value);
 
 signals:
     void computerFound(NvComputer *computer);

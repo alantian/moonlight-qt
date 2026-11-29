@@ -1,6 +1,8 @@
 #include "computerseeker.h"
 #include "computermanager.h"
 #include <QTimer>
+#include <QReadLocker>
+#include <QSet>
 
 ComputerSeeker::ComputerSeeker(ComputerManager *manager, QString computerName, QObject *parent)
     : QObject(parent), m_ComputerManager(manager), m_ComputerName(computerName),
@@ -85,6 +87,62 @@ NvComputer* ComputerSeeker::findKnownComputer(ComputerManager *manager, const QS
     }
 
     return nullptr;
+}
+
+QVector<NvComputer*> ComputerSeeker::findPairedComputers(ComputerManager *manager, const QString& value)
+{
+    const QString needle = value.toLower();
+    const auto computers = manager->getComputers();
+
+    for (int tier = 0; tier < 3; tier++) {
+        QVector<NvComputer*> matches;
+        QSet<QString> seenUuids;
+
+        for (NvComputer* computer : computers) {
+            QString uuid, name;
+            bool paired;
+            {
+                QReadLocker lock(&computer->lock);
+                paired = !computer->serverCert.isNull() && !computer->uuid.isEmpty();
+                uuid = computer->uuid.toLower();
+                name = computer->name.toLower();
+            }
+
+            if (!paired) {
+                continue;
+            }
+
+            bool match = false;
+            switch (tier) {
+            case 0:
+                match = uuid == needle;
+                break;
+            case 1:
+                match = name == needle;
+                break;
+            default:
+                // uniqueAddresses() takes the computer lock itself
+                for (const NvAddress& addr : computer->uniqueAddresses()) {
+                    if (addr.address().toLower() == needle || addr.toString().toLower() == needle) {
+                        match = true;
+                        break;
+                    }
+                }
+                break;
+            }
+
+            if (match && !seenUuids.contains(uuid)) {
+                seenUuids.insert(uuid);
+                matches.append(computer);
+            }
+        }
+
+        if (!matches.isEmpty()) {
+            return matches;
+        }
+    }
+
+    return {};
 }
 
 bool ComputerSeeker::isOnline(NvComputer *computer) const
