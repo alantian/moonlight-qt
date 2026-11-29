@@ -223,24 +223,6 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
         return;
     }
 
-    if (DebugMode::isEnabled() && event->state == SDL_PRESSED) {
-        // Log shortcut-like presses (two or more of Ctrl/Alt/Shift/GUI held),
-        // so a shortcut that "does nothing" can be traced.
-        const int held = !!(event->keysym.mod & KMOD_CTRL) + !!(event->keysym.mod & KMOD_ALT) +
-                         !!(event->keysym.mod & KMOD_SHIFT) + !!(event->keysym.mod & KMOD_GUI);
-        if (held >= 2) {
-            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                        "[debug] Key combo: %s%s%s%s'%s' (keycode 0x%x, scancode %d, mod 0x%x)",
-                        (event->keysym.mod & KMOD_CTRL) ? "Ctrl+" : "",
-                        (event->keysym.mod & KMOD_ALT) ? "Alt+" : "",
-                        (event->keysym.mod & KMOD_SHIFT) ? "Shift+" : "",
-                        (event->keysym.mod & KMOD_GUI) ? "GUI+" : "",
-                        SDL_GetKeyName(event->keysym.sym),
-                        (unsigned)event->keysym.sym, (int)event->keysym.scancode,
-                        (unsigned)event->keysym.mod);
-        }
-    }
-
     // Check for our special key combos
     if ((event->state == SDL_PRESSED) &&
             (event->keysym.mod & KMOD_CTRL) &&
@@ -261,7 +243,7 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
             if (m_SpecialKeyCombos[i].enabled && event->keysym.sym == m_SpecialKeyCombos[i].keyCode) {
                 if (DebugMode::isEnabled()) {
                     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                                "[debug] Ctrl+Alt+Shift combo %d matched by keycode", (int)m_SpecialKeyCombos[i].keyCombo);
+                                "[debug] Moonlight shortcut matched (combo id %d, by key)", (int)m_SpecialKeyCombos[i].keyCombo);
                 }
                 performSpecialKeyCombo(m_SpecialKeyCombos[i].keyCombo);
                 return;
@@ -272,18 +254,15 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
             if (m_SpecialKeyCombos[i].enabled && event->keysym.scancode == m_SpecialKeyCombos[i].scanCode) {
                 if (DebugMode::isEnabled()) {
                     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                                "[debug] Ctrl+Alt+Shift combo %d matched by scancode", (int)m_SpecialKeyCombos[i].keyCombo);
+                                "[debug] Moonlight shortcut matched (combo id %d, by key position)", (int)m_SpecialKeyCombos[i].keyCombo);
                 }
                 performSpecialKeyCombo(m_SpecialKeyCombos[i].keyCombo);
                 return;
             }
         }
 
-        if (DebugMode::isEnabled()) {
-            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                        "[debug] Ctrl+Alt+Shift+'%s' is not a Moonlight shortcut (or is disabled); forwarding to host",
-                        SDL_GetKeyName(event->keysym.sym));
-        }
+        // Keys that are not Moonlight shortcuts go to the host and are never
+        // logged, not even in debug mode (they may be typed passwords).
     }
 
     // Set modifier flags

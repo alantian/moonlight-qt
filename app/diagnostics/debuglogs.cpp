@@ -7,6 +7,7 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <cerrno>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
@@ -23,6 +24,8 @@
 #include <QUrl>
 
 #ifdef Q_OS_UNIX
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -39,6 +42,56 @@ extern "C" {
 namespace {
 // Number of most recent process logs included in an export.
 const int k_ExportLogCount = 5;
+// Per-file cap (the loggers stop at 10 MB, 32 MB in debug mode).
+const qint64 k_ExportMaxFileBytes = 32 * 1024 * 1024;
+
+// Read a log for export. The log folder may be shared (/tmp on macOS), so on
+// Unix only accept a regular file owned by us with a single link, opened
+// without following symlinks and checked on the opened descriptor.
+bool readLogForExport(const QString& path, QByteArray& contents)
+{
+    contents.clear();
+#ifdef Q_OS_UNIX
+    const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) {
+        return false;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != getuid() || st.st_nlink != 1) {
+        ::close(fd);
+        return false;
+    }
+    const qint64 limit = qMin<qint64>(st.st_size, k_ExportMaxFileBytes);
+    contents.resize(limit);
+    qint64 total = 0;
+    while (total < limit) {
+        const ssize_t n = ::read(fd, contents.data() + total, size_t(limit - total));
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            break;
+        }
+        total += n;
+    }
+    ::close(fd);
+    contents.truncate(total);
+    if (st.st_size > limit) {
+        contents.append("\n[export: truncated at 32 MB]\n");
+    }
+    return true;
+#else
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    contents = file.read(k_ExportMaxFileBytes);
+    if (file.size() > k_ExportMaxFileBytes) {
+        contents.append("\n[export: truncated at 32 MB]\n");
+    }
+    return true;
+#endif
+}
 }
 
 DebugLogs::DebugLogs(QObject* parent)
@@ -271,11 +324,11 @@ void DebugLogs::exportLogs()
         QVector<QPair<QString, QByteArray>> entries;
         entries.append({QStringLiteral("system-info.txt"), redact(info)});
         for (const QString& path : files) {
-            QFile file(path);
-            if (!file.open(QIODevice::ReadOnly)) {
+            QByteArray contents;
+            if (!readLogForExport(path, contents)) {
                 continue;
             }
-            entries.append({QFileInfo(path).fileName(), redact(file.readAll())});
+            entries.append({QFileInfo(path).fileName(), redact(contents)});
             result->logs++;
         }
         writeZipFromMemory(destination, entries, result->error);

@@ -21,6 +21,7 @@
 #include <sys/socket.h>
 #include <signal.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #endif
 
 // Don't let SDL hook our main function, since Qt is already
@@ -471,6 +472,21 @@ void configureSignalHandlers()
 
 #endif
 
+// Qt < 6.3 cannot pass permissions to QFile::open(). Create log files with
+// owner-only permissions anyway (umask), so a log in a shared directory such
+// as /tmp is never world-readable, not even briefly.
+[[maybe_unused]] static bool openOwnerOnly(QFile* file, QIODevice::OpenMode mode)
+{
+#ifdef Q_OS_UNIX
+    const mode_t oldMask = umask(077);
+    const bool ok = file->open(mode);
+    umask(oldMask);
+    return ok;
+#else
+    return file->open(mode);
+#endif
+}
+
 // Called by DebugMode whenever debug mode is switched on or off.
 static void applyDebugModeToLogger(bool enabled)
 {
@@ -489,8 +505,10 @@ static void applyDebugModeToLogger(bool enabled)
         if (file->open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::NewOnly,
                        QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
 #else
-        if (file->open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::NewOnly)) {
+        if (openOwnerOnly(file, QIODevice::WriteOnly | QIODevice::Text | QIODevice::NewOnly)) {
 #endif
+            // Older Qt cannot pass permissions to open(); restrict right away.
+            file->setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
             s_DebugTeeFile = file;
             s_DebugTeeStream.setDevice(file);
             DebugMode::setLogFilePath(file->fileName());
@@ -592,8 +610,11 @@ int main(int argc, char *argv[])
 #if QT_VERSION >= QT_VERSION_CHECK(6, 3, 0)
         if (s_LoggerFile->open(logOpenMode, QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
 #else
-        if (s_LoggerFile->open(logOpenMode)) {
+        if (openOwnerOnly(s_LoggerFile, logOpenMode)) {
 #endif
+            // Older Qt cannot pass permissions to open(); restrict right away
+            // so the log in a shared directory is never world-readable.
+            s_LoggerFile->setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
             QTextStream(stderr) << "Redirecting log output to " << s_LoggerFile->fileName() << Qt::endl;
             s_LoggerStream.setDevice(s_LoggerFile);
             DebugMode::setLogFilePath(s_LoggerFile->fileName());
