@@ -7,6 +7,10 @@
 
 #include "backend/nvaddress.h"
 
+// Pushed (SDL_USEREVENT) whenever the runtime bitrate support or the applied
+// bitrate changes, so the in-stream menu can redraw. Handled by Session.
+#define SDL_CODE_HOST_RUNTIME_UPDATED 107
+
 class NvComputer;
 class QThread;
 
@@ -33,6 +37,23 @@ public:
 
     // Step the stream bitrate up (+1) or down (-1). Non-blocking.
     void requestBitrateStep(int direction);
+
+    // Set an absolute stream bitrate (in-stream menu presets). Non-blocking.
+    void requestBitrateKbps(int kbps);
+
+    enum class RuntimeBitrateSupport { Unknown, Supported, Unsupported };
+
+    // Whether the host can change the bitrate while streaming. Unknown until the
+    // single /api/abr/capabilities probe has finished (see probeRuntimeBitrate()).
+    RuntimeBitrateSupport runtimeBitrateSupport();
+
+    // Starts the capability probe in the background if it hasn't run yet.
+    // Non-blocking; SDL_CODE_HOST_RUNTIME_UPDATED is pushed once it is known.
+    void probeRuntimeBitrate();
+
+    // Bitrate the host last applied, and the highest one we offer (kbps)
+    int currentBitrateKbps();
+    int maxBitrateKbps();
 
     // The stream was re-established (auto-reconnect): the host restarted it at
     // the launch bitrate and the new video transport needs the metrics grace again.

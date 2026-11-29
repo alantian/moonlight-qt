@@ -272,7 +272,8 @@ void SdlInputHandler::handleControllerAxisEvent(SDL_ControllerAxisEvent* event)
     }
 
     // Only send the gamepad state to the host if it's not in mouse emulation mode
-    if (state->mouseEmulationTimer == 0 && dirty) {
+    // (nor while the in-stream menu owns the gamepad)
+    if (state->mouseEmulationTimer == 0 && dirty && !m_StreamMenuOpen) {
         sendGamepadState(state);
     }
 }
@@ -306,6 +307,11 @@ void SdlInputHandler::handleControllerButtonEvent(SDL_ControllerButtonEvent* eve
             event->button = SDL_CONTROLLER_BUTTON_X;
             break;
         }
+    }
+
+    // While the in-stream menu is open it owns the gamepad buttons
+    if (handleStreamMenuButton(state, event)) {
+        return;
     }
 
     if (event->state == SDL_PRESSED) {
@@ -417,6 +423,26 @@ void SdlInputHandler::handleControllerButtonEvent(SDL_ControllerButtonEvent* eve
         // Clear buttons down on this gamepad
         LiSendMultiControllerEvent(state->index, m_GamepadMask,
                                    0, 0, 0, 0, 0, 0, 0);
+        return;
+    }
+
+    // Handle Select+L1+R1+A (Cross) as the in-stream menu combo
+    if (state->buttons == (BACK_FLAG | LB_FLAG | RB_FLAG | A_FLAG)) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Detected stream menu gamepad combo");
+
+        // In mouse emulation mode the combo's buttons were sent as mouse buttons,
+        // and the menu swallows their releases: release every emulated button now
+        if (state->mouseEmulationTimer != 0) {
+            LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
+            LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_RIGHT);
+            LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_MIDDLE);
+            LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_X1);
+            LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_X2);
+        }
+
+        // Clears the buttons down on every gamepad
+        openStreamMenu();
         return;
     }
 
@@ -884,6 +910,18 @@ void SdlInputHandler::handleControllerDeviceEvent(SDL_ControllerDeviceEvent* eve
 
             // Clear all remaining state from this slot
             SDL_memset(state, 0, sizeof(*state));
+
+            // Nothing could navigate the in-stream menu anymore
+            bool anyGamepad = false;
+            for (int i = 0; i < MAX_GAMEPADS; i++) {
+                if (m_GamepadState[i].controller != nullptr) {
+                    anyGamepad = true;
+                    break;
+                }
+            }
+            if (!anyGamepad) {
+                closeStreamMenu();
+            }
         }
     }
 }

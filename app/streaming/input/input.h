@@ -7,6 +7,8 @@
 #include "dualsensetriggers.h"
 #include "rumbleshaper.h"
 
+#include <QVector>
+
 #include <memory>
 
 
@@ -123,6 +125,11 @@ public:
 
     void raiseAllKeys();
 
+    // Redraws the in-stream menu if it is open (host runtime state changed)
+    void refreshStreamMenu();
+
+    bool isStreamMenuOpen() const { return m_StreamMenuOpen; }
+
     void notifyMouseLeave();
 
     void notifyFocusLost();
@@ -197,6 +204,36 @@ private:
     void handleRelativeFingerEvent(SDL_TouchFingerEvent* event);
 
     void performSpecialKeyCombo(KeyCombo combo);
+
+    // Gamepad in-stream menu (streammenu.cpp)
+    enum class StreamMenuItem {
+        BitrateUp,
+        BitrateDown,
+        SetBitrate,
+        Disconnect,
+        QuitAppAndExit,
+        Cancel,
+        BitratePreset,
+    };
+    struct StreamMenuEntry {
+        StreamMenuItem item;
+        int kbps;
+        QString label;
+    };
+    QVector<StreamMenuEntry> streamMenuEntries();
+    void openStreamMenu();
+    void closeStreamMenu();
+    void renderStreamMenu();
+    void activateStreamMenuEntry(const StreamMenuEntry& entry);
+    // Consumes the button while the menu is open. Returns true if handled.
+    bool handleStreamMenuButton(GamepadState* state, SDL_ControllerButtonEvent* event);
+
+    bool m_StreamMenuOpen = false;
+    bool m_StreamMenuPresetPage = false;
+    StreamMenuItem m_StreamMenuSelectedItem = StreamMenuItem::Disconnect;
+    int m_StreamMenuSelectedKbps = 0;
+    // The user moved the selection since the menu opened
+    bool m_StreamMenuSelectionTouched = false;
 
     static
     Uint32 longPressTimerCallback(Uint32 interval, void* param);

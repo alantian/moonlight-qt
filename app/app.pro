@@ -207,6 +207,7 @@ SOURCES += \
     streaming/input/mouse.cpp \
     streaming/input/reltouch.cpp \
     streaming/input/rumbleshaper.cpp \
+    streaming/input/streammenu.cpp \
     streaming/session.cpp \
     streaming/hostruntimecontrol.cpp \
     streaming/gpuperformancehold.cpp \

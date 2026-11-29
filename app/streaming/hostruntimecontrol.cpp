@@ -55,6 +55,7 @@ struct HostRuntimeControl::State
     int currentBitrateKbps = 0;
     int requestedBitrateKbps = 0;
     bool bitratePending = false;
+    bool probePending = false;
     // Highest bitrate we let the user step to. Starts at the legacy 500 Mbps cap and is
     // only raised when the host advertises a higher maximum in /api/abr/capabilities
     // ("max_bitrate_kbps") or applies a request above 500 Mbps unclamped.
@@ -85,6 +86,18 @@ struct HostRuntimeControl::State
         overlay->setStatusMessage(Overlay::StatusSource::HostControl, text.toUtf8().toStdString());
         toastVisible = true;
         toastExpiry = Clock::now() + BITRATE_TOAST_DURATION;
+    }
+
+    // Must be called with 'lock' held. Lets the in-stream menu redraw.
+    void notifyUpdated()
+    {
+        if (stopping) {
+            return;
+        }
+        SDL_Event event = {};
+        event.type = SDL_USEREVENT;
+        event.user.code = SDL_CODE_HOST_RUNTIME_UPDATED;
+        SDL_PushEvent(&event);
     }
 
     // Must be called with 'lock' held
@@ -207,6 +220,44 @@ static void handleBitrateRequest(HostRuntimeControl::State& state, std::unique_l
         }
         state.showToast(QObject::tr("Bitrate change failed: %1").arg(error));
     }
+    state.notifyUpdated();
+}
+
+static void handleProbe(HostRuntimeControl::State& state, std::unique_lock<std::mutex>& lock, NvHTTP& http)
+{
+    state.probePending = false;
+    if (state.runtimeBitrate != HostRuntimeControl::State::Support::Unknown) {
+        return;
+    }
+
+    lock.unlock();
+
+    int advertisedMax = 0;
+    try {
+        advertisedMax = probeRuntimeBitrate(http);
+    } catch (const std::exception& e) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Host runtime bitrate probe failed: %s",
+                    e.what());
+    }
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "Host runtime bitrate support: %s (advertised max %d kbps)",
+                advertisedMax != 0 ? "yes" : "no",
+                qMax(advertisedMax, 0));
+
+    lock.lock();
+
+    // A bitrate request may have probed meanwhile
+    if (state.runtimeBitrate == HostRuntimeControl::State::Support::Unknown) {
+        state.runtimeBitrate = advertisedMax != 0 ?
+                                   HostRuntimeControl::State::Support::Supported :
+                                   HostRuntimeControl::State::Support::Unsupported;
+        if (advertisedMax > 0) {
+            state.maxBitrateKbps = advertisedMax;
+            state.uncap = HostRuntimeControl::State::Uncap::Yes;
+        }
+    }
+    state.notifyUpdated();
 }
 
 static QString formatHardwareMetrics(const QJsonObject& root)
@@ -315,7 +366,7 @@ static void runWorker(std::shared_ptr<HostRuntimeControl::State> state)
 
     std::unique_lock<std::mutex> lock(state->lock);
     for (;;) {
-        auto wakeCondition = [&state] { return state->stopping || state->bitratePending; };
+        auto wakeCondition = [&state] { return state->stopping || state->bitratePending || state->probePending; };
         if (state->toastVisible || state->metricsEnabled) {
             Clock::time_point deadline = Clock::time_point::max();
             if (state->toastVisible) {
@@ -338,6 +389,9 @@ static void runWorker(std::shared_ptr<HostRuntimeControl::State> state)
 
         if (state->bitratePending) {
             handleBitrateRequest(*state, lock, http);
+        }
+        else if (state->probePending) {
+            handleProbe(*state, lock, http);
         }
         else if (state->metricsEnabled && Clock::now() >= state->metricsNextPoll) {
             handleMetricsPoll(*state, lock, http);
@@ -439,6 +493,64 @@ void HostRuntimeControl::requestBitrateStep(int direction)
     m_State->cv.notify_all();
 }
 
+void HostRuntimeControl::requestBitrateKbps(int kbps)
+{
+    std::lock_guard<std::mutex> lock(m_State->lock);
+
+    if (m_Thread == nullptr || m_State->runtimeBitrate == State::Support::Unsupported) {
+        m_State->showToast(QObject::tr("This host does not support changing the bitrate while streaming"));
+        return;
+    }
+
+    int next = qBound(MIN_RUNTIME_BITRATE_KBPS, kbps,
+                      qMax(m_State->maxBitrateKbps, m_State->currentBitrateKbps));
+    if (next == m_State->requestedBitrateKbps && !m_State->bitratePending &&
+            next == m_State->currentBitrateKbps) {
+        return;
+    }
+
+    m_State->requestedBitrateKbps = next;
+    m_State->bitratePending = true;
+    m_State->showToast(QObject::tr("Bitrate: %1 Mbps...").arg(formatMbps(next)));
+    m_State->cv.notify_all();
+}
+
+HostRuntimeControl::RuntimeBitrateSupport HostRuntimeControl::runtimeBitrateSupport()
+{
+    std::lock_guard<std::mutex> lock(m_State->lock);
+    switch (m_State->runtimeBitrate) {
+    case State::Support::Supported:
+        return RuntimeBitrateSupport::Supported;
+    case State::Support::Unsupported:
+        return RuntimeBitrateSupport::Unsupported;
+    default:
+        return RuntimeBitrateSupport::Unknown;
+    }
+}
+
+void HostRuntimeControl::probeRuntimeBitrate()
+{
+    std::lock_guard<std::mutex> lock(m_State->lock);
+    if (m_Thread == nullptr || m_State->runtimeBitrate != State::Support::Unknown ||
+            m_State->probePending || m_State->bitratePending) {
+        return;
+    }
+    m_State->probePending = true;
+    m_State->cv.notify_all();
+}
+
+int HostRuntimeControl::currentBitrateKbps()
+{
+    std::lock_guard<std::mutex> lock(m_State->lock);
+    return m_State->currentBitrateKbps;
+}
+
+int HostRuntimeControl::maxBitrateKbps()
+{
+    std::lock_guard<std::mutex> lock(m_State->lock);
+    return m_State->maxBitrateKbps;
+}
+
 void HostRuntimeControl::streamRestarted(int bitrateKbps)
 {
     std::lock_guard<std::mutex> lock(m_State->lock);
@@ -447,6 +559,7 @@ void HostRuntimeControl::streamRestarted(int bitrateKbps)
     m_State->bitratePending = false;
     m_State->metricsStart = m_State->metricsNextPoll = Clock::now();
     m_State->metricsBackoff = METRICS_MIN_POLL_INTERVAL;
+    m_State->notifyUpdated();
     m_State->cv.notify_all();
 }
 

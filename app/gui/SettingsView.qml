@@ -805,7 +805,7 @@ Flickable {
                     width: parent.width
                     id: bitrateDesc
                     text: qsTr("Lower the bitrate on slower connections. Raise the bitrate to increase image quality.") + "\n" +
-                          qsTr("On hosts that support it (Vibeshine), use Ctrl+Alt+Shift+Up/Down to change the bitrate while streaming.")
+                          qsTr("On hosts that support it (Vibeshine), use Ctrl+Alt+Shift+Up/Down or the gamepad stream menu (Select+L1+R1+A) to change the bitrate while streaming.")
                     font.pointSize: 9
                     wrapMode: Text.Wrap
                 }
