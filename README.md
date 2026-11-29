@@ -31,6 +31,7 @@ curl -fsSL https://raw.githubusercontent.com/alantian/moonlight-qt/vibe/scripts/
 - Clear message when the host refuses a stream for exceeding its pacing limit
 
 **PyroWave codec**
+- **[PyroWave user guide](https://github.com/alantian/moonlight-pyrowave/blob/vibe/docs/USER-GUIDE.md)**: settings, link calibration, overlay and troubleshooting, shared by the PC, Android and iOS/tvOS forks
 - PyroWave decoder/renderer and UDP link calibration on Windows (D3D11), Linux (Vulkan/libplacebo) and macOS (MoltenVK + Metal) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
 - Offered only when the host clearly advertises PyroWave (no clash with upstream's MPEG-2 values); follows host-side resolution caps
 - macOS: native Metal PyroWave decoding on Apple silicon with upstream's Metal port (same bitstream as Vibeshine; 4:4:4 and HDR; MoltenVK not loaded), MoltenVK on other Macs or with `PYROWAVE_MOLTENVK=1` — after [andygrundman/moonlight-qt](https://github.com/andygrundman/moonlight-qt/tree/andyg.macos-metal-frame-pacing-pyrowave2)
