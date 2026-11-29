@@ -2973,8 +2973,9 @@ Flickable {
                     width: parent.width
                     text: qsTr("Native DualSense haptics and speaker audio (Vibeshine hosts)")
                     font.pointSize: 12
-                    // The waveform/speaker backends exist on Windows and Linux only
-                    visible: Qt.platform.os === "windows" || Qt.platform.os === "linux"
+                    // Waveform/speaker backends: WASAPI/HID (Windows), ALSA/hidraw (Linux),
+                    // CoreAudio/IOHID (macOS)
+                    visible: Qt.platform.os === "windows" || Qt.platform.os === "linux" || Qt.platform.os === "osx"
                     checked: StreamingPreferences.dualSenseHaptics
                     onCheckedChanged: {
                         StreamingPreferences.dualSenseHaptics = checked

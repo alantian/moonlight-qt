@@ -1,0 +1,27 @@
+<RCC>
+    <!-- Shared host-capability vectors for CapabilitySelfTest (MOONLIGHT_QML_SELFTEST=1). -->
+    <!-- Keep in sync with the MANIFEST there: the self-test fails on a missing file. -->
+    <!-- describe/ is checked by moonlight-common-c itself and not embedded. -->
+    <qresource prefix="/capability-vectors">
+        <file alias="apps/host-controls.expect">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/apps/host-controls.expect</file>
+        <file alias="MANIFEST">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/MANIFEST</file>
+        <file alias="serverinfo/edge-flag-spellings.expect">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/edge-flag-spellings.expect</file>
+        <file alias="serverinfo/edge-flag-spellings.xml">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/edge-flag-spellings.xml</file>
+        <file alias="serverinfo/edge-pyrowave-444-bit-only.expect">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/edge-pyrowave-444-bit-only.expect</file>
+        <file alias="serverinfo/edge-pyrowave-444-bit-only.xml">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/edge-pyrowave-444-bit-only.xml</file>
+        <file alias="serverinfo/edge-pyrowave-base-bit-with-keys.expect">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/edge-pyrowave-base-bit-with-keys.expect</file>
+        <file alias="serverinfo/edge-pyrowave-base-bit-with-keys.xml">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/edge-pyrowave-base-bit-with-keys.xml</file>
+        <file alias="serverinfo/gfe.expect">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/gfe.expect</file>
+        <file alias="serverinfo/gfe.xml">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/gfe.xml</file>
+        <file alias="serverinfo/sunshine-mpeg2-h263p.expect">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/sunshine-mpeg2-h263p.expect</file>
+        <file alias="serverinfo/sunshine-mpeg2-h263p.xml">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/sunshine-mpeg2-h263p.xml</file>
+        <file alias="serverinfo/sunshine.expect">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/sunshine.expect</file>
+        <file alias="serverinfo/sunshine.xml">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/sunshine.xml</file>
+        <file alias="serverinfo/vibeshine-pyrowave-probe.expect">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/vibeshine-pyrowave-probe.expect</file>
+        <file alias="serverinfo/vibeshine-pyrowave-probe.xml">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/vibeshine-pyrowave-probe.xml</file>
+        <file alias="serverinfo/vibeshine-pyrowave-unpaired-http.expect">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/vibeshine-pyrowave-unpaired-http.expect</file>
+        <file alias="serverinfo/vibeshine-pyrowave-unpaired-http.xml">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/vibeshine-pyrowave-unpaired-http.xml</file>
+        <file alias="serverinfo/vibeshine-stable.expect">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/vibeshine-stable.expect</file>
+        <file alias="serverinfo/vibeshine-stable.xml">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/vibeshine-stable.xml</file>
+    </qresource>
+</RCC>

@@ -18,13 +18,20 @@
 #include <fstream>
 #include <cstdio>
 #endif
+#ifdef __APPLE__
+#include <AudioToolbox/AudioToolbox.h>
+#include <CoreAudio/CoreAudio.h>
+#include <IOKit/IOKitLib.h>
+#include <cctype>
+#include <cstdlib>
+#endif
 #include "dualsensehaptics.h"
 #include <ControllerHaptics.h>
 #include <ControllerSpeakerPcm.h>
 
-#if (defined(__linux__) || defined(_WIN32) || defined(MOONLIGHT_HAPTICS_TEST)) && SDL_VERSION_ATLEAST(2, 24, 0)
+#if (defined(__linux__) || defined(_WIN32) || defined(__APPLE__) || defined(MOONLIGHT_HAPTICS_TEST)) && SDL_VERSION_ATLEAST(2, 24, 0)
 #include "dualsensehid.h"
-#if defined(__linux__) || defined(_WIN32)
+#if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)
 #include "dualsensebtaudio.h"
 #endif
 #include "../../../third-party/saxense/packet.h"
@@ -234,7 +241,7 @@ struct Playback final : Backend {
     SDL_AudioStream* converter = nullptr;
     std::condition_variable wake;
     std::thread worker;
-#if defined(__linux__) || defined(_WIN32)
+#if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)
     std::unique_ptr<DualSenseBtAudio> speaker;
     // The silent 0x36 setup report switches the pad into its audio session.
     // It is sent on the first audible speaker PCM, not at connect. Worker only.
@@ -256,7 +263,7 @@ struct Playback final : Backend {
     bool write(uint8_t sequence, const uint8_t* samples) {
         uint8_t report[SAXENSE_REPORT_BYTES];
         saxense_packet(report, sequence, samples);
-#if defined(__linux__) || defined(_WIN32)
+#if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)
         if (speakerConfigured) {
             // Speaker and haptics share one Bluetooth audio-session sequence.
             report[1] = uint8_t((sequence & 15) << 4);
@@ -268,13 +275,13 @@ struct Playback final : Backend {
 
     void run() {
         uint8_t sequence = 0;
-#if defined(__linux__) || defined(_WIN32)
+#if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)
         uint8_t audioSequence = 0;
 #endif
         uint32_t expected = 0;
         bool haveSequence = false;
         bool active = false;
-#if defined(__linux__) || defined(_WIN32)
+#if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)
         std::deque<int16_t> speakerFifo;
         uint64_t speakerOwner = speakerOwnerToken.load();
         auto speakerLastNonzero = Clock::time_point{};
@@ -301,7 +308,7 @@ struct Playback final : Backend {
                 lock.lock();
                 waveformMode = true;
             }
-#if defined(__linux__) || defined(_WIN32)
+#if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)
             if (speakerOwner != speakerOwnerToken.load()) {
                 speakerOwner = speakerOwnerToken.load();
                 speakerFifo.clear();
@@ -405,7 +412,7 @@ struct Playback final : Backend {
                 memset(samples, 0, sizeof(samples));
                 waveformMode = false; haveSequence = false;
             }
-#if defined(__linux__) || defined(_WIN32)
+#if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)
             const bool speakerPending = speakerConfigured && speakerLastNonzero != Clock::time_point{} &&
                 now - speakerLastNonzero <= std::chrono::milliseconds(80);
             if (speakerPending && !speakerPrimed &&
@@ -434,7 +441,7 @@ struct Playback final : Backend {
 #endif
             lock.unlock();
             bool success = true;
-#if defined(__linux__) || defined(_WIN32)
+#if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)
             if (speakerActive) {
                 success = submitSpeakerFrame(outputOwner, [&](bool validOwner) {
                     if (!validOwner) return !includeHaptics || write(sequence++, samples);
@@ -467,7 +474,7 @@ struct Playback final : Backend {
     }
 };
 
-#if defined(_WIN32) || defined(HAVE_DUALSENSE_ALSA)
+#if defined(_WIN32) || defined(HAVE_DUALSENSE_ALSA) || defined(__APPLE__)
 // The pad's USB audio endpoint is opened only once PCM for it arrives and is
 // closed again after this much inactivity, so sessions that never carry
 // haptics or speaker audio leave the endpoint (possibly WASAPI-exclusive)
@@ -1087,6 +1094,362 @@ std::shared_ptr<Backend> openAlsaUsb(SDL_GameController* controller, const char*
 }
 #endif
 
+#ifdef __APPLE__
+// USB: macOS's class-compliant USB audio driver exposes the pad's audio
+// function as a four-channel CoreAudio output device ("DualSense Wireless
+// Controller"); channels 3/4 drive the actuators, as with WASAPI and ALSA.
+// The device is located through the USB device that owns SDL's HID service,
+// so a second pad (or another USB audio device) is never driven by mistake.
+std::string cfString(CFStringRef value) {
+    if (!value) return {};
+    char buffer[512];
+    return CFStringGetCString(value, buffer, sizeof(buffer), kCFStringEncodingUTF8) ? buffer : std::string();
+}
+
+bool registryNumber(io_registry_entry_t entry, CFStringRef key, long long& out) {
+    CFTypeRef value = IORegistryEntryCreateCFProperty(entry, key, kCFAllocatorDefault, 0);
+    const bool ok = value && CFGetTypeID(value) == CFNumberGetTypeID() &&
+                    CFNumberGetValue(static_cast<CFNumberRef>(value), kCFNumberLongLongType, &out);
+    if (value) CFRelease(value);
+    return ok;
+}
+
+std::string registryString(io_registry_entry_t entry, CFStringRef key) {
+    CFTypeRef value = IORegistryEntryCreateCFProperty(entry, key, kCFAllocatorDefault, 0);
+    std::string result;
+    if (value && CFGetTypeID(value) == CFStringGetTypeID()) result = cfString(static_cast<CFStringRef>(value));
+    if (value) CFRelease(value);
+    return result;
+}
+
+// The pad's USB device. Current macOS USB audio publishes no IOAudioEngine
+// below it, so the CoreAudio device is matched through its UID instead.
+struct UsbAudioIdentity {
+    long long location = -1;
+    std::string serial;
+};
+
+bool usbAudioIdentity(io_service_t hid, unsigned product, UsbAudioIdentity& identity) {
+    io_registry_entry_t entry = hid;
+    IOObjectRetain(entry);
+    long long vendorId = 0, productId = 0;
+    while (entry) {
+        if (registryNumber(entry, CFSTR("idVendor"), vendorId) &&
+            registryNumber(entry, CFSTR("idProduct"), productId)) break;
+        io_registry_entry_t parent = 0;
+        const kern_return_t result = IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent);
+        IOObjectRelease(entry);
+        entry = result == KERN_SUCCESS ? parent : 0;
+    }
+    if (!entry) return false;
+    // A Bluetooth receiver can itself be on USB. Require the controller's own
+    // Sony USB identity on this exact parent before matching any audio device.
+    bool ok = vendorId == 0x054c && productId == (long long)product;
+    if (ok) {
+        registryNumber(entry, CFSTR("locationID"), identity.location);
+        identity.serial = registryString(entry, CFSTR("USB Serial Number"));
+        if (identity.serial.empty()) identity.serial = registryString(entry, CFSTR("kUSBSerialNumberString"));
+    }
+    IOObjectRelease(entry);
+    return ok;
+}
+
+AudioObjectPropertyAddress audioAddress(AudioObjectPropertySelector selector,
+                                        AudioObjectPropertyScope scope = kAudioObjectPropertyScopeGlobal) {
+    return {selector, scope, 0 /* main element */};
+}
+
+std::string audioString(AudioObjectID object, AudioObjectPropertySelector selector) {
+    const auto address = audioAddress(selector);
+    CFStringRef value = nullptr;
+    UInt32 size = sizeof(value);
+    if (AudioObjectGetPropertyData(object, &address, 0, nullptr, &size, &value) != noErr || !value) return {};
+    auto result = cfString(value);
+    CFRelease(value);
+    return result;
+}
+
+bool audioUInt32(AudioObjectID object, AudioObjectPropertySelector selector, UInt32& out) {
+    const auto address = audioAddress(selector);
+    UInt32 size = sizeof(out);
+    return AudioObjectGetPropertyData(object, &address, 0, nullptr, &size, &out) == noErr;
+}
+
+UInt32 outputChannels(AudioObjectID device) {
+    const auto address = audioAddress(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput);
+    UInt32 size = 0;
+    if (AudioObjectGetPropertyDataSize(device, &address, 0, nullptr, &size) != noErr || size < sizeof(AudioBufferList))
+        return 0;
+    std::vector<uint8_t> storage(size);
+    auto* buffers = reinterpret_cast<AudioBufferList*>(storage.data());
+    if (AudioObjectGetPropertyData(device, &address, 0, nullptr, &size, buffers) != noErr) return 0;
+    UInt32 channels = 0;
+    for (UInt32 i = 0; i < buffers->mNumberBuffers; ++i) channels += buffers->mBuffers[i].mNumberChannels;
+    return channels;
+}
+
+std::vector<AudioObjectID> audioDevices() {
+    const auto address = audioAddress(kAudioHardwarePropertyDevices);
+    UInt32 size = 0;
+    if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &address, 0, nullptr, &size) != noErr) return {};
+    std::vector<AudioObjectID> devices(size / sizeof(AudioObjectID));
+    if (devices.empty() ||
+        AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, nullptr, &size, devices.data()) != noErr)
+        return {};
+    devices.resize(size / sizeof(AudioObjectID));
+    return devices;
+}
+
+// A USB audio output with exactly the pad's four channels.
+bool quadUsbOutput(AudioObjectID device) {
+    UInt32 transport = 0;
+    return audioUInt32(device, kAudioDevicePropertyTransportType, transport) &&
+           transport == kAudioDeviceTransportTypeUSB && outputChannels(device) == 4;
+}
+
+AudioObjectID audioDeviceForUid(const std::string& uid) {
+    for (const auto device : audioDevices())
+        if (audioString(device, kAudioDevicePropertyDeviceUID) == uid && quadUsbOutput(device)) return device;
+    return kAudioObjectUnknown;
+}
+
+bool containsDualSense(std::string name) {
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return name.find("dualsense") != std::string::npos;
+}
+
+// Apple's USB audio UIDs embed the device's location ID (or serial number):
+// "AppleUSBAudioEngine:<vendor>:<product>:<location or serial>:<interfaces>".
+bool uidNamesUsbDevice(const std::string& uid, const UsbAudioIdentity& identity) {
+    size_t start = 0;
+    while (start <= uid.size()) {
+        const size_t end = std::min(uid.find(':', start), uid.size());
+        const std::string token = uid.substr(start, end - start);
+        if (!token.empty()) {
+            if (!identity.serial.empty() && token == identity.serial) return true;
+            char* parsed = nullptr;
+            const unsigned long long value = std::strtoull(token.c_str(), &parsed, 16);
+            if (identity.location > 0 && parsed && *parsed == '\0' && value == (unsigned long long)identity.location)
+                return true;
+        }
+        start = end + 1;
+    }
+    return false;
+}
+
+unsigned wiredDualSenseCount() {
+    unsigned count = 0;
+    for (int i = 0; i < SDL_NumJoysticks(); ++i) {
+        const SDL_JoystickGUID guid = SDL_JoystickGetDeviceGUID(i);
+        const auto product = SDL_JoystickGetDeviceProduct(i);
+        if (SDL_JoystickGetDeviceVendor(i) == 0x054c && (product == 0x0ce6 || product == 0x0df2) &&
+            (guid.data[0] | guid.data[1] << 8) == 0x0003) ++count;
+    }
+    return count;
+}
+
+// Picks the CoreAudio device for this pad: the serial/location in Apple's UID,
+// else - with a single wired DualSense attached - the only four-channel USB
+// "DualSense" output.
+bool findDualSenseAudioDevice(const UsbAudioIdentity& identity, std::string& uid, const char*& matchedBy) {
+    std::string byLocation;
+    std::vector<std::string> byName;
+    for (const auto device : audioDevices()) {
+        if (!quadUsbOutput(device)) continue;
+        const auto candidate = audioString(device, kAudioDevicePropertyDeviceUID);
+        if (candidate.empty()) continue;
+        if (byLocation.empty() && uidNamesUsbDevice(candidate, identity)) byLocation = candidate;
+        else if (containsDualSense(audioString(device, kAudioObjectPropertyName)) ||
+                 containsDualSense(candidate))
+            byName.push_back(candidate);
+    }
+    if (!byLocation.empty()) {
+        uid = byLocation;
+        matchedBy = "USB location";
+        return true;
+    }
+    if (byName.size() == 1 && wiredDualSenseCount() == 1) {
+        uid = byName.front();
+        matchedBy = "device name (single wired DualSense)";
+        return true;
+    }
+    return false;
+}
+
+struct CoreAudioPlayback final : UsbPlayback {
+    static constexpr size_t ringFrames = 960; // 20 ms, as the WASAPI/ALSA buffers.
+    std::string uid;
+    AudioObjectID device = kAudioObjectUnknown;
+    AudioComponentInstance unit = nullptr;
+    // Single-producer (worker) / single-consumer (HAL IO thread) ring.
+    std::vector<float> ring = std::vector<float>(ringFrames * 4);
+    std::atomic<size_t> readFrames{0};
+    std::atomic<size_t> writtenFrames{0};
+    std::mutex eventMutex;
+    std::condition_variable event;
+    bool signaled = false;
+
+    ~CoreAudioPlayback() override {
+        stop();
+        closeDevice();
+    }
+
+    void notify() override {
+        { std::lock_guard<std::mutex> lock(eventMutex); signaled = true; }
+        event.notify_one();
+    }
+
+    bool waitForDevice(bool rendering, std::chrono::milliseconds timeout) override {
+        std::unique_lock<std::mutex> lock(eventMutex);
+        if (rendering)
+            event.wait_for(lock, std::chrono::milliseconds(5), [&] { return signaled; });
+        else if (timeout.count() >= 0)
+            event.wait_for(lock, timeout, [&] { return signaled; });
+        else
+            event.wait(lock, [&] { return signaled; });
+        signaled = false;
+        return true;
+    }
+
+    // HAL IO thread: never blocks; renders silence on underrun.
+    static OSStatus render(void* context, AudioUnitRenderActionFlags* flags, const AudioTimeStamp*,
+                           UInt32, UInt32 frames, AudioBufferList* data) {
+        auto* self = static_cast<CoreAudioPlayback*>(context);
+        if (!data || data->mNumberBuffers < 1 || !data->mBuffers[0].mData) return noErr;
+        auto* output = static_cast<float*>(data->mBuffers[0].mData);
+        frames = std::min<UInt32>(frames, data->mBuffers[0].mDataByteSize / (4 * sizeof(float)));
+        const size_t read = self->readFrames.load(std::memory_order_relaxed);
+        const size_t written = self->writtenFrames.load(std::memory_order_acquire);
+        const size_t count = std::min<size_t>(frames, written - read);
+        for (size_t i = 0; i < count; ++i)
+            memcpy(output + i * 4, self->ring.data() + ((read + i) % ringFrames) * 4, 4 * sizeof(float));
+        std::fill(output + count * 4, output + size_t(frames) * 4, 0.0f);
+        if (count == 0 && flags) *flags |= kAudioUnitRenderAction_OutputIsSilence;
+        self->readFrames.store(read + count, std::memory_order_release);
+        return noErr;
+    }
+
+    long availableFrames() override {
+        UInt32 alive = 0;
+        if (!audioUInt32(device, kAudioDevicePropertyDeviceIsAlive, alive) || !alive) return -1;
+        const size_t queued = writtenFrames.load(std::memory_order_relaxed) -
+                              readFrames.load(std::memory_order_acquire);
+        return long(ringFrames - std::min(queued, ringFrames));
+    }
+
+    long renderFrames(const float* samples, size_t frames) override {
+        const size_t written = writtenFrames.load(std::memory_order_relaxed);
+        const size_t queued = written - readFrames.load(std::memory_order_acquire);
+        const size_t count = std::min(frames, ringFrames - std::min(queued, ringFrames));
+        for (size_t i = 0; i < count; ++i)
+            memcpy(ring.data() + ((written + i) % ringFrames) * 4, samples + i * 4, 4 * sizeof(float));
+        writtenFrames.store(written + count, std::memory_order_release);
+        return long(count);
+    }
+
+    size_t openDevice() override {
+        // Re-resolve by UID: device IDs do not survive a replug.
+        return openUnit(audioDeviceForUid(uid));
+    }
+
+    size_t openUnit(AudioObjectID target) {
+        device = target;
+        if (device == kAudioObjectUnknown) return 0;
+        AudioComponentDescription description{};
+        description.componentType = kAudioUnitType_Output;
+        description.componentSubType = kAudioUnitSubType_HALOutput;
+        description.componentManufacturer = kAudioUnitManufacturer_Apple;
+        AudioComponent component = AudioComponentFindNext(nullptr, &description);
+        if (!component || AudioComponentInstanceNew(component, &unit) != noErr) {
+            unit = nullptr;
+            closeDevice();
+            return 0;
+        }
+        const UInt32 enable = 1;
+        AudioStreamBasicDescription format{};
+        format.mSampleRate = 48000;
+        format.mFormatID = kAudioFormatLinearPCM;
+        format.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
+        format.mChannelsPerFrame = 4;
+        format.mBitsPerChannel = 32;
+        format.mFramesPerPacket = 1;
+        format.mBytesPerFrame = 4 * sizeof(float);
+        format.mBytesPerPacket = format.mBytesPerFrame;
+        AURenderCallbackStruct callback{&CoreAudioPlayback::render, this};
+        // Client channel n maps to device channel n: 1/2 speaker, 3/4 actuators.
+        const SInt32 channelMap[4] = {0, 1, 2, 3};
+        readFrames = 0;
+        writtenFrames = 0;
+        if (AudioUnitSetProperty(unit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Output, 0,
+                                 &enable, sizeof(enable)) != noErr ||
+            AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                 &device, sizeof(device)) != noErr ||
+            AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0,
+                                 &format, sizeof(format)) != noErr ||
+            AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0,
+                                 &callback, sizeof(callback)) != noErr) {
+            closeDevice();
+            return 0;
+        }
+        // Identity is the HAL's default for a four-channel client on a
+        // four-channel device; set it explicitly where the unit accepts it.
+        AudioUnitSetProperty(unit, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Output, 0,
+                             channelMap, sizeof(channelMap));
+        // 5 ms IO periods keep playout latency close to the other backends.
+        // Best effort: the HAL may clamp or refuse it.
+        const UInt32 periodFrames = 240;
+        AudioUnitSetProperty(unit, kAudioDevicePropertyBufferFrameSize, kAudioUnitScope_Global, 0,
+                             &periodFrames, sizeof(periodFrames));
+        if (AudioUnitInitialize(unit) != noErr) {
+            closeDevice();
+            return 0;
+        }
+        if (AudioOutputUnitStart(unit) != noErr) {
+            closeDevice();
+            return 0;
+        }
+        return ringFrames;
+    }
+
+    void closeDevice() override {
+        if (unit) {
+            // Stop is synchronous: no render callback runs after it returns.
+            AudioOutputUnitStop(unit);
+            AudioUnitUninitialize(unit);
+            AudioComponentInstanceDispose(unit);
+            unit = nullptr;
+        }
+        device = kAudioObjectUnknown;
+    }
+};
+
+std::shared_ptr<Backend> openCoreAudioUsb(SDL_GameController* controller) {
+    const io_service_t hid = copyDualSenseHidService(controller);
+    if (!hid) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_INPUT, "Cannot locate the DualSense's HID service (CoreAudio)");
+        return nullptr;
+    }
+    UsbAudioIdentity identity;
+    const bool usb = usbAudioIdentity(hid, SDL_GameControllerGetProduct(controller), identity);
+    IOObjectRelease(hid);
+    if (!usb) return nullptr;
+    std::string uid;
+    const char* matchedBy = "";
+    if (!findDualSenseAudioDevice(identity, uid, matchedBy)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_INPUT, "Cannot find the DualSense's four-channel USB audio device (CoreAudio)");
+        return nullptr;
+    }
+    SDL_LogInfo(SDL_LOG_CATEGORY_INPUT, "DualSense USB audio device %s matched by %s", uid.c_str(), matchedBy);
+    auto playback = std::make_shared<CoreAudioPlayback>();
+    playback->uid = uid;
+    // The output unit itself is created by the worker on the first PCM packet.
+    playback->controller = controller;
+    playback->api = "CoreAudio";
+    playback->worker = std::thread([p = playback.get()] { p->play(); SDL_TLSCleanup(); });
+    return playback;
+}
+#endif
+
 std::mutex registryMutex;
 std::array<std::shared_ptr<Backend>, 16> registry;
 std::array<uint32_t, 16> speakerGenerationFloor{};
@@ -1108,7 +1471,7 @@ std::shared_ptr<Backend> openUsb(SDL_GameController* controller, const char* pat
 
 bool DualSenseHaptics::attach(unsigned slot, SDL_GameController* controller) {
     if (slot >= registry.size()) return false;
-#if defined(_WIN32) || defined(HAVE_DUALSENSE_ALSA)
+#if defined(_WIN32) || defined(HAVE_DUALSENSE_ALSA) || defined(__APPLE__)
     if (controller && SDL_GameControllerGetVendor(controller) == 0x054c &&
         (SDL_GameControllerGetProduct(controller) == 0x0ce6 ||
          SDL_GameControllerGetProduct(controller) == 0x0df2)) {
@@ -1122,6 +1485,9 @@ bool DualSenseHaptics::attach(unsigned slot, SDL_GameController* controller) {
 #ifdef _WIN32
             auto usb = openUsb(controller, path);
             const char* api = "WASAPI";
+#elif defined(__APPLE__)
+            auto usb = openCoreAudioUsb(controller);
+            const char* api = "CoreAudio";
 #else
             auto usb = openAlsaUsb(controller, path);
             const char* api = "ALSA";
@@ -1144,7 +1510,7 @@ bool DualSenseHaptics::attach(unsigned slot, SDL_GameController* controller) {
     if (!playback->output) return false;
     playback->converter = SDL_NewAudioStream(AUDIO_S16LSB, 2, 48000, AUDIO_S8, 2, SAXENSE_RATE);
     if (!playback->converter) return false;
-#if defined(__linux__) || defined(_WIN32)
+#if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)
     auto speaker = std::make_unique<DualSenseBtAudio>();
     // The silent setup report is deferred to the first speaker PCM so pads
     // stay out of their audio session unless the host actually uses it.

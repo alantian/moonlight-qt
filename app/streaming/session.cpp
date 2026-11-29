@@ -85,7 +85,7 @@ CONNECTION_LISTENER_CALLBACKS Session::k_ConnCallbacks = {
     Session::clSetMotionEventState,
     Session::clSetControllerLED,
     Session::clSetAdaptiveTriggers,
-#if (defined(Q_OS_LINUX) || defined(Q_OS_WIN)) && SDL_VERSION_ATLEAST(2, 24, 0)
+#if (defined(Q_OS_LINUX) || defined(Q_OS_WIN) || defined(Q_OS_MACOS)) && SDL_VERSION_ATLEAST(2, 24, 0)
     DualSenseHaptics::receive
 #else
     nullptr
@@ -2701,7 +2701,7 @@ bool Session::startConnectionAsync()
     // disabled DualSense haptics keeps the session identical to stock.
     CONNECTION_LISTENER_CALLBACKS connCallbacks = k_ConnCallbacks;
     ConnListenerControllerSpeakerPcm speakerPcmCallback = nullptr;
-#if (defined(Q_OS_WIN) || defined(Q_OS_LINUX)) && SDL_VERSION_ATLEAST(2, 24, 0)
+#if (defined(Q_OS_WIN) || defined(Q_OS_LINUX) || defined(Q_OS_MACOS)) && SDL_VERSION_ATLEAST(2, 24, 0)
     speakerPcmCallback = DualSenseHaptics::receiveSpeaker;
 #endif
     if (!m_Preferences->dualSenseHaptics) {

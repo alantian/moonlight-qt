@@ -166,7 +166,7 @@ macx {
     }
 
     LIBS += -lobjc -framework VideoToolbox -framework AVFoundation -framework CoreVideo -framework CoreGraphics -framework CoreMedia -framework AppKit -framework Metal -framework QuartzCore \
-        -framework Accelerate -framework AudioToolbox -framework AudioUnit -framework CoreAudio
+        -framework Accelerate -framework AudioToolbox -framework AudioUnit -framework CoreAudio -framework IOKit -framework CoreFoundation
     CONFIG += ffmpeg
 }
 
@@ -198,6 +198,7 @@ SOURCES += \
     diagnostics/debugmode.cpp \
     diagnostics/debuglogs.cpp \
     gui/qmlselftest.cpp \
+    backend/capabilityselftest.cpp \
     streaming/input/abstouch.cpp \
     streaming/input/gamepad.cpp \
     streaming/input/dualsensehaptics.cpp \
@@ -273,6 +274,7 @@ HEADERS += \
     diagnostics/debugmode.h \
     diagnostics/debuglogs.h \
     gui/qmlselftest.h \
+    backend/capabilityselftest.h \
     streaming/gpuperformancehold.h \
     streaming/video/amddecodepolicy.h \
     streaming/gamescopecomposition.h \
@@ -632,7 +634,8 @@ pyrowave {
 
 RESOURCES += \
     resources.qrc \
-    qml.qrc
+    qml.qrc \
+    capabilityvectors.qrc
 
 TRANSLATIONS += \
     languages/qml_zh_CN.ts \
