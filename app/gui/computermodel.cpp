@@ -43,7 +43,7 @@ QStringList ComputerModel::hostsMissingCalibrationProtocol() const
     for (const auto* computer : m_Computers) {
         QReadLocker lock(&computer->lock);
         if (computer->state == NvComputer::CS_ONLINE && computer->pairState == NvComputer::PS_PAIRED &&
-            (computer->serverCodecModeSupport & SCM_PYROWAVE) && !computer->pyrowaveCalibrationSupported) {
+            computer->isPyroWaveAdvertised() && !computer->pyrowaveCalibrationSupported) {
             names.append(computer->name);
         }
     }

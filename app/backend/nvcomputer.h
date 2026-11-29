@@ -108,7 +108,7 @@ public:
     // Caller holds the computer lock while inspecting discovery state.
     bool canCalibratePyroWave() const {
         return state == CS_ONLINE && pairState == PS_PAIRED && currentGameId == 0 &&
-               (serverCodecModeSupport & SCM_PYROWAVE) && pyrowaveCalibrationSupported;
+               isPyroWaveAdvertised() && pyrowaveCalibrationSupported;
     }
     // Compression is opt-in and requires an exact protocol version match.
     uint32_t pyrowaveCompressionVersion = 0;
