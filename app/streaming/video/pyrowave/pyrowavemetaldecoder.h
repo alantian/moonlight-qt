@@ -1,7 +1,7 @@
 #pragma once
 
-// Native Metal PyroWave decoding with upstream's Metal port (pyrowave/metal,
-// see pyrowave/VENDOR.txt; it decodes the frozen v1 bitstream that the Vulkan
+// Native Metal PyroWave decoding with upstream's Metal port (codec/src/metal,
+// see moonlight-pyrowave/codec/VENDOR.txt; it decodes the frozen v1 bitstream that the Vulkan
 // library and Vibeshine use).
 // No Vulkan or MoltenVK is involved.
 //

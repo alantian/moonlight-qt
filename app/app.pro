@@ -274,10 +274,6 @@ HEADERS += \
     streaming/video/amddecodepolicy.h \
     streaming/gamescopecomposition.h \
     streaming/video/pyrowave/pyrowavecalibrator.h \
-    streaming/video/pyrowave/pyrowavecalibrationpolicy.h \
-    streaming/video/pyrowave/pyrowavebandwidth.h \
-    streaming/video/pyrowave/pyrowavelinkpolicy.h \
-    streaming/video/pyrowave/pyrowavebitrate.h \
     streaming/audio/renderers/renderer.h \
     streaming/audio/renderers/sdl.h \
     gui/computermodel.h \
@@ -293,7 +289,6 @@ HEADERS += \
     gui/sdlgamepadkeynavigation.h \
     streaming/video/overlaymanager.h \
     streaming/video/clientpacingwarning.h \
-    streaming/video/pyrowave/pyrowavepacketlosswarning.h \
     streaming/video/pyrowave/pyrowavehostsize.h \
     backend/systemproperties.h \
     backend/networkbuffers.h \
@@ -571,9 +566,13 @@ wayland {
     HEADERS += streaming/video/ffmpeg-renderers/pacer/waylandvsyncsource.h
 }
 
+# Shared PyroWave policy headers (bitrate model, link/calibration policy, packet
+# loss warning) are used even when the decoder is disabled.
+include($$PWD/../moonlight-pyrowave/build/pyrowave-core.pri)
+
 # PyroWave decoding runs on Vulkan. Windows shares D3D11 surfaces; Linux
 # presents the decoded planes through libplacebo. macOS decodes natively with
-# upstream's Metal port (pyrowave/metal) on Apple-family GPUs, and otherwise
+# upstream's Metal port (moonlight-pyrowave codec/src/metal) on Apple-family GPUs, and otherwise
 # exports MoltenVK images as Metal textures; either way the Metal presenter in
 # vt_metal.mm samples the decoded planes directly (MoltenVK ships in the mac
 # prebuilts). Keep these conditions in sync with the SUBDIRS entries in
@@ -591,15 +590,14 @@ macx:!disable-prebuilts:!disable-pyrowave {
     CONFIG += pyrowave
 }
 pyrowave {
-    include($$PWD/../pyrowave/compression/compression.pri)
+    # Framing parser and LZ4 group expander from the shared moonlight-pyrowave core
+    include($$PWD/../moonlight-pyrowave/build/pyrowave-framing.pri)
     DEFINES += HAVE_PYROWAVE
 
     SOURCES += \
-        streaming/video/pyrowave/pyrowavedecoder.cpp \
-        streaming/video/pyrowave/pyrowaveframing.cpp
+        streaming/video/pyrowave/pyrowavedecoder.cpp
     HEADERS += \
         streaming/video/pyrowave/pyrowavedecoder.h \
-        streaming/video/pyrowave/pyrowaveframing.h \
         streaming/video/pyrowave/pyrowavesurfaces.h
     linux {
         SOURCES += streaming/video/pyrowave/pyrowaveplacebo.cpp
@@ -613,14 +611,14 @@ pyrowave {
                    streaming/video/pyrowave/pyrowavemetaldecoder.h \
                    streaming/video/pyrowave/pyrowavemetalcalibrator.h
 
-        # Native Metal decoder: <metal/pyrowave_metal.h> from the vendored
+        # Native Metal decoder: <metal/pyrowave_metal.h> from the shared codec
         # tree, included after pyrowave_metal_symbols.h (renamed symbols).
-        INCLUDEPATH += $$PWD/../pyrowave/metal
+        INCLUDEPATH += $$PWD/../moonlight-pyrowave/codec/metal
         LIBS += -L$$OUT_PWD/../pyrowave/metal/ -lpyrowave-metal
     }
 
-    # Only pyrowave.h is included from the vendored tree
-    INCLUDEPATH += $$PWD/../pyrowave/pyrowave
+    # Only pyrowave.h is included from the shared codec tree
+    INCLUDEPATH += $$PWD/../moonlight-pyrowave/codec/src
 
     win32:CONFIG(release, debug|release): LIBS += -L$$OUT_PWD/../pyrowave/release/ -lpyrowave
     else:win32:CONFIG(debug, debug|release): LIBS += -L$$OUT_PWD/../pyrowave/debug/ -lpyrowave

@@ -8,3 +8,7 @@
 [submodule "app/SDL_GameControllerDB"]
 	path = app/SDL_GameControllerDB
 	url = https://github.com/gabomdq/SDL_GameControllerDB.git
+[submodule "moonlight-pyrowave"]
+	path = moonlight-pyrowave
+	url = https://github.com/alantian/moonlight-pyrowave.git
+	branch = vibe

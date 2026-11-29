@@ -4,7 +4,7 @@
 #include "pyrowavemetaldecoder.h"
 
 // Must precede <pyrowave_metal.h>: the Metal port's symbols are renamed so
-// they link next to the Vulkan library (see pyrowave/metal/pyrowave_metal_symbols.h).
+// they link next to the Vulkan library (see moonlight-pyrowave/codec/metal/pyrowave_metal_symbols.h).
 #include "pyrowave_metal_symbols.h"
 #include <metal/pyrowave_metal.h>
 
