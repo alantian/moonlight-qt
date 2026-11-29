@@ -168,15 +168,16 @@ void Session::clStageStarting(int stage)
 
 void Session::clStageFailed(int stage, int errorCode)
 {
-    // The launch format is locked to PyroWave alone (see initialize()), so a host
-    // whose DESCRIBE lacks the PyroWave markers fails the handshake instead of
-    // negotiating a stock codec at a PyroWave-sized bitrate.
+    // PyroWave is normally offered together with a standard codec (see
+    // initialize()). Only when no standard codec was left can a host whose
+    // DESCRIBE lacks the PyroWave markers fail the handshake this way.
     if (stage == STAGE_RTSP_HANDSHAKE &&
             (s_ActiveSession->m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) &&
+            !(s_ActiveSession->m_StreamConfig.supportedVideoFormats & ~VIDEO_FORMAT_MASK_PYROWAVE) &&
             !LiIsHostPyroWaveCapable()) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                     "RTSP handshake failed while requesting PyroWave only, and the host did not "
-                    "confirm PyroWave (DESCRIBE markers). If it persists, choose another video codec for this host.");
+                    "confirm PyroWave (DESCRIBE markers). Choose another video codec for this host.");
     }
 
     // Perform the port test now, while we're on the async connection thread and not blocking the UI.
@@ -306,6 +307,18 @@ void Session::stopWithVideoError(const QString& message)
     SDL_PushEvent(&event);
 }
 
+int Session::negotiatedBitrateKbps() const
+{
+    // Same rule moonlight-common-c applies after the RTSP DESCRIBE exchange.
+    const int format = LiGetNegotiatedVideoFormat();
+    if (format != 0 && !(format & VIDEO_FORMAT_MASK_PYROWAVE) &&
+            (m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) &&
+            m_StreamConfig.pyrowaveFallbackBitrate > 0) {
+        return m_StreamConfig.pyrowaveFallbackBitrate;
+    }
+    return m_StreamConfig.bitrate;
+}
+
 void Session::notePyroWaveStreamSize(int width, int height, bool chroma444, bool hdr)
 {
     const QSize requested(m_StreamConfig.width, m_StreamConfig.height);
@@ -420,7 +433,7 @@ void Session::clConnectionStatusUpdate(int connectionStatus)
     {
     case CONN_STATUS_POOR:
         s_ActiveSession->m_OverlayManager.setStatusMessage(Overlay::StatusSource::Network,
-                                                            s_ActiveSession->m_StreamConfig.bitrate > 5000 ?
+                                                            s_ActiveSession->negotiatedBitrateKbps() > 5000 ?
                                                                 "Slow connection to PC\nReduce your bitrate" : "Poor connection to PC");
         break;
     case CONN_STATUS_OKAY:
@@ -1414,6 +1427,22 @@ bool Session::initialize(QQuickWindow* qtWindow)
     if (ret) {
         // Video format is now locked in
         m_StreamConfig.supportedVideoFormats = m_SupportedVideoFormats.front();
+
+        // A host can advertise PyroWave in serverinfo yet leave it out of its
+        // RTSP DESCRIBE response. Also offer the standard codec this launch
+        // would use without PyroWave, so it falls back instead of failing.
+        // The launch HDR mode follows the offered formats, so an 8-bit PyroWave
+        // launch only takes an 8-bit fallback (HDR mode as for PyroWave alone).
+        if (m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) {
+            const bool pyroWave10Bit = (m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_10BIT) != 0;
+            for (const int format : m_SupportedVideoFormats) {
+                if (!(format & VIDEO_FORMAT_MASK_PYROWAVE) &&
+                        (pyroWave10Bit || !(format & VIDEO_FORMAT_MASK_10BIT))) {
+                    m_StreamConfig.supportedVideoFormats |= format;
+                    break;
+                }
+            }
+        }
 
         // Populate decoder-dependent properties.
         // Must be done after validateLaunch() since m_StreamConfig is finalized.
@@ -2422,7 +2451,7 @@ bool Session::tryReconnect()
         // The host restarted the stream at the launch bitrate, so any runtime
         // bitrate steps from before the drop no longer apply.
         if (HostRuntimeControl* control = m_HostRuntimeControl.load()) {
-            control->streamRestarted(m_StreamConfig.bitrate);
+            control->streamRestarted(negotiatedBitrateKbps());
         }
 
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Reconnected");
@@ -2621,6 +2650,24 @@ bool Session::startConnectionAsync()
                         "PyroWave is unavailable for this launch; using the standard default bitrate %d Kbps instead of %d Kbps",
                         stockBitrate, m_StreamConfig.bitrate);
             m_StreamConfig.bitrate = stockBitrate;
+        }
+    }
+
+    // PyroWave offered together with a standard codec: moonlight-common-c switches
+    // to this bitrate if the host negotiates the standard codec. Like the fallback
+    // above, the bitrate setting is sized for PyroWave, so use the stock default.
+    m_StreamConfig.pyrowaveFallbackBitrate = 0;
+    if (m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) {
+        const int stockFormats = m_StreamConfig.supportedVideoFormats & ~VIDEO_FORMAT_MASK_PYROWAVE;
+        if (stockFormats != 0) {
+            m_StreamConfig.pyrowaveFallbackBitrate =
+                StreamingPreferences::getDefaultBitrate(m_StreamConfig.width,
+                                                        m_StreamConfig.height,
+                                                        m_StreamConfig.fps,
+                                                        (stockFormats & VIDEO_FORMAT_MASK_YUV444) != 0);
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "PyroWave requested with standard codec fallback 0x%x at %d Kbps",
+                        stockFormats, m_StreamConfig.pyrowaveFallbackBitrate);
         }
     }
 
@@ -2997,7 +3044,7 @@ void Session::exec()
 
     // Optional Vibeshine in-stream controls (runtime bitrate, host metrics).
     // All network I/O happens on its own thread.
-    m_HostRuntimeControl = new HostRuntimeControl(m_Computer, m_OverlayManager, m_StreamConfig.bitrate);
+    m_HostRuntimeControl = new HostRuntimeControl(m_Computer, m_OverlayManager, negotiatedBitrateKbps());
 
     // Debug mode only: periodic frame-flow heartbeat (no-op otherwise)
     DebugMode::startStreamHeartbeat();
@@ -3562,7 +3609,7 @@ void Session::logDebugStreamSummary()
                  .arg(int(m_Preferences->videoDecoderSelection)).arg(int(m_Preferences->rendererSelection))
                  .arg(int(m_Preferences->windowMode));
     parts << QString("sent to host %1x%2@%3 %4 kbps")
-                 .arg(m_StreamConfig.width).arg(m_StreamConfig.height).arg(m_StreamConfig.fps).arg(m_StreamConfig.bitrate);
+                 .arg(m_StreamConfig.width).arg(m_StreamConfig.height).arg(m_StreamConfig.fps).arg(negotiatedBitrateKbps());
     parts << QString("host stream %1x%2@%3 format 0x%4 (%5)")
                  .arg(m_ActiveVideoWidth).arg(m_ActiveVideoHeight).arg(m_ActiveVideoFrameRate)
                  .arg(m_ActiveVideoFormat, 0, 16).arg(debugVideoFormatName(m_ActiveVideoFormat));
