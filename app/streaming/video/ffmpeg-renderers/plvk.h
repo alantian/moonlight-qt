@@ -70,6 +70,7 @@ public:
     virtual bool initialize(PDECODER_PARAMETERS params) override;
     virtual bool prepareDecoderContext(AVCodecContext* context, AVDictionary** options) override;
     virtual void renderFrame(AVFrame* frame) override;
+    void renderFrameWithCaptureTiming(AVFrame* frame, const CapturePresentObserver& observer) override;
     virtual IVrrFramePresenter* getVrrFramePresenter() override;
     virtual VrrFallbackReason checkSupport() const override;
     virtual bool canLatchAdaptivePresent() const override;
@@ -116,6 +117,10 @@ public:
 #endif
 
 private:
+#ifdef HAS_WAYLAND
+    void pollWaylandPresentation(VrrPresentFeedback& feedback);
+    std::atomic<bool> m_CaptureOutputChanged{false};
+#endif
     static void lockQueue(AVHWDeviceContext *dev_ctx, uint32_t queue_family, uint32_t index);
     static void unlockQueue(AVHWDeviceContext *dev_ctx, uint32_t queue_family, uint32_t index);
     static void overlayUploadComplete(void* opaque);
@@ -139,7 +144,7 @@ private:
     bool waitForScheduledPresentSlot();
     void recoverFromScheduledPresentationFailure(const char* reason);
     bool submitPendingSwapchainFrame();
-    bool submitSwapchainFrame();
+    bool submitSwapchainFrame(uint64_t* submissionUs = nullptr);
     void finishVrrRenderTiming();
     bool cancelVrrFrame();
     bool waitForVrrGpuReady(VrrPresentFeedback& feedback);

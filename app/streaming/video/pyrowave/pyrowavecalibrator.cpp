@@ -931,11 +931,9 @@ void PyroWaveCalibrator::start(ComputerManager* manager, const QString& hostUuid
     bool useTrueUid = false;
     {
         QReadLocker lock(&(*host)->lock);
-        if ((*host)->state != NvComputer::CS_ONLINE ||
-            (*host)->pairState != NvComputer::PS_PAIRED ||
-            !(*host)->isPyroWaveAdvertised()) {
+        if (!(*host)->canCalibratePyroWave()) {
             m_Results.clear();
-            m_Message = tr("Choose an online, paired host that supports PyroWave.");
+            m_Message = tr("Choose an idle, online, paired host with PyroWave calibration support.");
             emit changed();
             return;
         }
@@ -1012,6 +1010,9 @@ void PyroWaveCalibrator::start(ComputerManager* manager, const QString& hostUuid
         try {
             NvHTTP http(hostAddress, hostHttpsPort, hostCertificate, useTrueUid);
             const QString serverInfo = http.getServerInfo(NvHTTP::NVLL_ERROR);
+            if (NvHTTP::getCurrentGame(serverInfo) != 0) {
+                throw std::runtime_error("The host is busy. Finish the active stream before calibrating.");
+            }
             if (NvHTTP::getXmlString(serverInfo, "PyroWaveUdpProbeVersion") != "1" ||
                 NvHTTP::getXmlString(serverInfo, "PyroWaveWireBudgetVersion") != "1") {
                 throw std::runtime_error("Update Vibeshine to support UDP loss testing and FEC-aware calibration");
@@ -1209,16 +1210,16 @@ void PyroWaveCalibrator::start(ComputerManager* manager, const QString& hostUuid
             if (!paceNote.isEmpty()) m_LinkSummary += QStringLiteral(" ") + paceNote;
             const auto grade = bandwidthQuality();
             if (!pace.qualified) {
-                m_Message = tr("No tested packet speed met all loss limits. The best available speed is selected; visible damage may remain. Choose Next to test the decoder.");
+                m_Message = tr("No tested packet speed met all loss limits. The best available speed is selected; visible damage may remain. Continue with Test decoder.");
             }
             else if (grade == QStringLiteral("target")) {
-                m_Message = tr("Selected quality target met for %1. Choose Next to test the decoder.").arg(m_VideoDescription);
+                m_Message = tr("Selected quality target met for %1. Continue with Test decoder.").arg(m_VideoDescription);
             }
             else if (grade == QStringLiteral("reduced")) {
-                m_Message = tr("Reduced quality for %1: bandwidth is below the selected target. Choose Next to test the decoder.").arg(m_VideoDescription);
+                m_Message = tr("Reduced quality for %1: bandwidth is below the selected target. Continue with Test decoder.").arg(m_VideoDescription);
             }
             else {
-                m_Message = tr("Bandwidth is below Minimum for %1. Choose Next to check lower resolutions or formats.").arg(m_VideoDescription);
+                m_Message = tr("Bandwidth is below Minimum for %1. Test the decoder to check lower resolutions or formats.").arg(m_VideoDescription);
             }
             emit changed();
         }, Qt::QueuedConnection);
@@ -1262,6 +1263,7 @@ void PyroWaveCalibrator::watchWorker()
 void PyroWaveCalibrator::startDecoderTest(const QString& hostUuid, int bitrateTarget)
 {
     if (m_Running || m_Worker) return;
+    m_Results.clear();
     if (!m_BandwidthReady || hostUuid != m_HostUuid || bitrateTarget != m_Target) {
         m_Message = tr("Test bandwidth for this host and target before continuing.");
         emit changed();
@@ -1274,7 +1276,6 @@ void PyroWaveCalibrator::startDecoderTest(const QString& hostUuid, int bitrateTa
     }
 #if defined(HAVE_PYROWAVE) && (defined(Q_OS_LINUX) || defined(Q_OS_WIN32) || defined(Q_OS_DARWIN))
     m_Running = true;
-    m_Results.clear();
     m_Message = tr("Stress testing decoder and rendering at %1 FPS…").arg(m_Fps);
     auto cancelled = std::make_shared<std::atomic<bool>>(false);
     m_Cancel = cancelled;

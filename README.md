@@ -34,9 +34,11 @@ curl -fsSL https://raw.githubusercontent.com/alantian/moonlight-qt/vibe/scripts/
 - PyroWave decoder/renderer and UDP link calibration on Windows (D3D11), Linux (Vulkan/libplacebo) and macOS (MoltenVK + Metal) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
 - Offered only when the host clearly advertises PyroWave (no clash with upstream's MPEG-2 values); follows host-side resolution caps
 - macOS: native Metal PyroWave decoding on Apple silicon with upstream's Metal port (same bitstream as Vibeshine; 4:4:4 and HDR; MoltenVK not loaded), MoltenVK on other Macs or with `PYROWAVE_MOLTENVK=1` — after [andygrundman/moonlight-qt](https://github.com/andygrundman/moonlight-qt/tree/andyg.macos-metal-frame-pacing-pyrowave2)
+- Calibration lists only idle hosts that support the UDP bandwidth test, explains hosts that don't, and applying a result keeps the calibrated bitrate — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
 
 **Video & pacing**
 - VRR frame pacer (off by default) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
+- End-to-end (capture → display) latency in the stats overlay, matched per frame on Metal, D3D11 and Vulkan, with a conservative uncertainty bound; shown only when the host negotiates capture timing (or VRR is requested) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
 - Video Super Resolution: NVIDIA RTX VSR / Intel VPE on Windows — from [qiin2333/moonlight-qt](https://github.com/qiin2333/moonlight-qt); sharper Lanczos upscaling on Linux (off by default)
 - Fix: Vulkan renderer no longer deadlocks on the first frame (black screen and unquittable app on macOS); this is an upstream bug, and the fix is kept ready for upstream on [`upstream-fix/plvk-colorspace-hint-deadlock`](https://github.com/alantian/moonlight-qt/compare/master...upstream-fix/plvk-colorspace-hint-deadlock)
 
@@ -49,6 +51,11 @@ curl -fsSL https://raw.githubusercontent.com/alantian/moonlight-qt/vibe/scripts/
 **Connection**
 - Auto-reconnect after a dropped stream, with fresh input-encryption keys per attempt — from [qiin2333/moonlight-qt](https://github.com/qiin2333/moonlight-qt)
 - `moonlight://stream?host=…&app=…` deep links (paired hosts only, with confirmation) — from [MrOz59/Hestia](https://github.com/MrOz59/Hestia)
+
+**Settings & HUD**
+- Launch warnings collected in one readable card before the stream starts — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
+- Coarse bitrate steps on the bitrate slider: PgUp/PgDn or LB/RB ±10 Mbps, Ctrl+PgUp/PgDn or LT/RT ±100 Mbps — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
+- Simplified in-stream latency/pacing HUD for VRR sessions (glass-to-glass estimate, p95, uncertainty); stock rows unchanged otherwise — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
 
 **Troubleshooting**
 - Debug mode (Settings > Debug logging, `--debug` or `MOONLIGHT_DEBUG=1`): verbose SDL/Qt render logs, stream/decoder/display summary, shortcut tracing and a 5 s frame-flow heartbeat; one-click log ZIP export
