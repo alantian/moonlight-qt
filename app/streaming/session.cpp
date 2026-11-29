@@ -561,17 +561,17 @@ int Session::drSetup(int videoFormat, int width, int height, int frameRate, void
     // host really offered PyroWave (SCM bit plus DESCRIBE markers).
     if (videoFormat & VIDEO_FORMAT_MASK_PYROWAVE) {
         // The PyroWave bitstream has no version field; the host advertises the
-        // codec commit it encodes with and both ends must match.
+        // codec commit it encodes with, which must be in our bitstream family (v1).
         const char* hostBitstream = LiGetHostPyroWaveBitstreamId();
         if (hostBitstream == nullptr || hostBitstream[0] == 0) {
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                        "PyroWave host did not advertise its bitstream; this client decodes %s",
-                        PYROWAVE_BITSTREAM_ID);
+                        "PyroWave host did not advertise its bitstream; this client decodes %s (e.g. %s)",
+                        PYROWAVE_BITSTREAM_FAMILY, PYROWAVE_BITSTREAM_ID);
         }
-        else if (SDL_strcmp(hostBitstream, PYROWAVE_BITSTREAM_ID) != 0) {
+        else if (!LiIsPyroWaveBitstreamCompatible(hostBitstream)) {
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                        "PyroWave bitstream mismatch: host %s, client %s. Frames may not decode.",
-                        hostBitstream, PYROWAVE_BITSTREAM_ID);
+                        "PyroWave bitstream mismatch: host %s is not a known %s revision. Frames may not decode.",
+                        hostBitstream, PYROWAVE_BITSTREAM_FAMILY);
         }
     }
     else if (s_ActiveSession->m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) {

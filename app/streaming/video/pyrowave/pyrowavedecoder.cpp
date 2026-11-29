@@ -609,7 +609,7 @@ bool PyroWaveDecoder::initialize(const Config& config, IPyroWaveSurfacePool* poo
                     config.width, config.height,
                     config.chroma444 ? "4:4:4" : "4:2:0",
                     config.tenBit ? 10 : 8,
-                    PYROWAVE_BITSTREAM_ID);
+                    PYROWAVE_BITSTREAM_FAMILY);
         m_Impl = std::move(impl);
         return true;
     }
@@ -684,7 +684,7 @@ bool PyroWaveDecoder::initialize(const Config& config, IPyroWaveSurfacePool* poo
                 config.chroma444 ? "4:4:4" : "4:2:0",
                 config.tenBit ? 10 : 8,
                 (int)impl->surfaces.size(),
-                major, minor, patch, PYROWAVE_BITSTREAM_ID,
+                major, minor, patch, PYROWAVE_BITSTREAM_FAMILY,
                 impl->fragmentPath ? " (fragment path)" : "");
 #else
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
@@ -694,7 +694,7 @@ bool PyroWaveDecoder::initialize(const Config& config, IPyroWaveSurfacePool* poo
                 config.tenBit ? 10 : 8,
                 impl->vulkanPool ? "shared renderer surfaces, graphics queue" :
                                    "Vulkan readback",
-                major, minor, patch, PYROWAVE_BITSTREAM_ID,
+                major, minor, patch, PYROWAVE_BITSTREAM_FAMILY,
                 impl->fragmentPath ? " (fragment path)" : "");
 #endif
 
