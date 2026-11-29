@@ -2638,10 +2638,13 @@ int FFmpegVideoDecoder::sendPyroWaveFrame(int length, uint32_t rtpTimestamp)
     if (m_PyroWave->lastFramePartial()) {
         m_PyroWavePartialFrames++;
     }
-    m_PyroWaveHold.frameDecoded(LiGetMicroseconds(),
-                                !m_PyroWave->lastFramePartial() &&
-                                std::none_of(m_PyroWavePackets.begin(), m_PyroWavePackets.end(),
-                                             [](const PyroWaveFraming::Segment& packet) { return packet.lost; }));
+    if (m_PyroWaveHold.enabled()) {
+        // Only scan the packets when the option is on
+        m_PyroWaveHold.frameDecoded(LiGetMicroseconds(),
+                                    !m_PyroWave->lastFramePartial() &&
+                                    std::none_of(m_PyroWavePackets.begin(), m_PyroWavePackets.end(),
+                                                 [](const PyroWaveFraming::Segment& packet) { return packet.lost; }));
+    }
 
     if (!m_PyroWaveSizeReported && !m_TestOnly && Session::get() != nullptr) {
         m_PyroWaveSizeReported = true;
