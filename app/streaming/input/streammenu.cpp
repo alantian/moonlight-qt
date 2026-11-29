@@ -12,7 +12,8 @@
 // It also offers Qt's Quit App and Exit (Ctrl+Alt+Shift+E).
 //
 // Resolution... and Frame Rate... follow iOS (ios-reconnect): same presets
-// and gating (runtime-bitrate hosts only). Picking one reconnects (/resume)
+// and gating (runtime-bitrate hosts only; not in host-control sessions, whose
+// reconnect would /launch again). Picking one reconnects (/resume)
 // with the new values for this stream only (Session::requestStreamSettingsChange).
 
 #include "input.h"
@@ -51,6 +52,10 @@ QVector<SdlInputHandler::StreamMenuEntry> SdlInputHandler::streamMenuEntries()
     bool runtimeBitrate = control != nullptr &&
             control->runtimeBitrateSupport() == HostRuntimeControl::RuntimeBitrateSupport::Supported;
 
+    // Resolution / frame rate changes reconnect, which a host-control session
+    // (remote join) would do with /launch: not offered there
+    bool streamSettings = runtimeBitrate && !session->isHostControlSession();
+
     // Every sub-page belongs to runtime-bitrate hosts; otherwise only the main page exists
     if (m_StreamMenuPage == StreamMenuPage::BitratePresets && runtimeBitrate) {
         int current = control->currentBitrateKbps();
@@ -69,7 +74,7 @@ QVector<SdlInputHandler::StreamMenuEntry> SdlInputHandler::streamMenuEntries()
         return entries;
     }
 
-    if (m_StreamMenuPage == StreamMenuPage::Resolutions && runtimeBitrate) {
+    if (m_StreamMenuPage == StreamMenuPage::Resolutions && streamSettings) {
         QVector<QSize> modes;
         for (const auto& preset : k_ResolutionPresets) {
             modes.append(QSize(preset[0], preset[1]));
@@ -95,7 +100,7 @@ QVector<SdlInputHandler::StreamMenuEntry> SdlInputHandler::streamMenuEntries()
         return entries;
     }
 
-    if (m_StreamMenuPage == StreamMenuPage::FrameRates && runtimeBitrate) {
+    if (m_StreamMenuPage == StreamMenuPage::FrameRates && streamSettings) {
         int current = session->streamFps();
         int maxFps = qMax(60, session->displayRefreshRate());
         for (int fps : k_FrameRatePresets) {
@@ -115,6 +120,8 @@ QVector<SdlInputHandler::StreamMenuEntry> SdlInputHandler::streamMenuEntries()
         entries.append({ StreamMenuItem::BitrateUp, 0, QObject::tr("Increase Bitrate") });
         entries.append({ StreamMenuItem::BitrateDown, 0, QObject::tr("Decrease Bitrate") });
         entries.append({ StreamMenuItem::SetBitrate, 0, QObject::tr("Set Bitrate...") });
+    }
+    if (streamSettings) {
         entries.append({ StreamMenuItem::Resolution, 0, QObject::tr("Resolution...") });
         entries.append({ StreamMenuItem::FrameRate, 0, QObject::tr("Frame Rate...") });
     }
@@ -205,7 +212,8 @@ void SdlInputHandler::renderStreamMenu()
     HostRuntimeControl* control = Session::get()->getHostRuntimeControl();
     bool runtimeBitrate = control != nullptr &&
             control->runtimeBitrateSupport() == HostRuntimeControl::RuntimeBitrateSupport::Supported;
-    if (!runtimeBitrate) {
+    if (!runtimeBitrate ||
+            (Session::get()->isHostControlSession() && m_StreamMenuPage != StreamMenuPage::BitratePresets)) {
         // streamMenuEntries() already fell back to the main page
         m_StreamMenuPage = StreamMenuPage::Main;
     }

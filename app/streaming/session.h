@@ -406,6 +406,7 @@ private:
     int m_LastTerminationErrorCode;      // stored to show final error if reconnect gives up
     // In-stream resolution / frame rate change waiting for the event loop
     bool m_StreamSettingsChangePending;
+    bool m_StreamSettingsChangeCancelled; // the user cancelled its reconnect
     int m_PendingStreamWidth;
     int m_PendingStreamHeight;
     int m_PendingStreamFps;

@@ -915,6 +915,7 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_HasReceivedVideo(false),
       m_LastTerminationErrorCode(0),
       m_StreamSettingsChangePending(false),
+      m_StreamSettingsChangeCancelled(false),
       m_PendingStreamWidth(0),
       m_PendingStreamHeight(0),
       m_PendingStreamFps(0),
@@ -2304,7 +2305,7 @@ void Session::requestStreamSettingsChange(int width, int height, int fps)
     if (width == m_StreamConfig.width && height == m_StreamConfig.height && fps == m_StreamConfig.fps) {
         return;
     }
-    if (m_ShouldExit || m_ConnectionInterrupted || m_StreamSettingsChangePending) {
+    if (m_ShouldExit || m_ConnectionInterrupted || m_StreamSettingsChangePending || m_App.isHostControl()) {
         return;
     }
 
@@ -2550,7 +2551,14 @@ bool Session::tryReconnect(bool settingsChange)
         return true;
     }
 
-    if (cancelled) {
+    if (cancelled && settingsChange) {
+        // Cancelling a stream settings change only leaves the stream (like
+        // Android and iOS): Moonlight keeps running and the host app is not
+        // quit (Quit app after streaming applies only to a normal end).
+        m_StreamSettingsChangeCancelled = true;
+        m_UnexpectedTermination = true;
+    }
+    else if (cancelled) {
         // User asked to quit during reconnect; honor it without an error dialog
         m_ShouldExit = true;
         m_UnexpectedTermination = false;
@@ -3273,11 +3281,13 @@ void Session::exec()
                     // reconnects, now with the new settings
                     break;
                 }
+                m_StreamSettingsChangeCancelled = false;
                 if (tryReconnect(true)) {
                     break;
                 }
-                // Gave up or cancelled: leave the stream like a failed reconnect
-                if (!m_ShouldExit) {
+                // Gave up: leave the stream like a failed reconnect.
+                // Cancelled: just leave it, without an error dialog.
+                if (!m_ShouldExit && !m_StreamSettingsChangeCancelled) {
                     m_UnexpectedTermination = true;
                     emit displayLaunchError(tr("Moonlight couldn't reconnect to your host PC with the new stream settings (%1x%2, %3 FPS).")
                                                 .arg(m_StreamConfig.width).arg(m_StreamConfig.height).arg(m_StreamConfig.fps));
