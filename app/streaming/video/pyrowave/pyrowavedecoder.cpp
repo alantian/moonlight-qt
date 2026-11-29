@@ -588,7 +588,7 @@ bool PyroWaveDecoder::initialize(const Config& config, IPyroWaveSurfacePool* poo
 #else
 #ifdef __APPLE__
     if (config.metalCommandQueue != nullptr) {
-        // Upstream's native Metal port of the same pyrowave commit; neither
+        // Upstream's native Metal port (same v1 bitstream); neither
         // Vulkan nor MoltenVK is loaded.
         PyroWaveMetalDecoder::Config metalConfig;
         metalConfig.commandQueue = config.metalCommandQueue;

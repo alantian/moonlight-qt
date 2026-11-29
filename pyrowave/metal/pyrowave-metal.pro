@@ -1,5 +1,6 @@
-# Upstream's native Metal PyroWave decoder (pyrowave/pyrowave/metal, same
-# commit and bitstream as the Vulkan library; see ../VENDOR.txt). macOS decodes
+# Upstream's native Metal PyroWave decoder (pyrowave/pyrowave/metal, upstream
+# a32b05e: decodes the same frozen v1 bitstream as the 186f0393 Vulkan library;
+# see ../VENDOR.txt). macOS decodes
 # PyroWave on Apple-family GPUs with it instead of Vulkan through MoltenVK.
 # Only the decoder is built; the shaders are MSL embedded in a committed
 # header and compiled at runtime, so no shader tools are needed.

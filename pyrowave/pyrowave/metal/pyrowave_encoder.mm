@@ -507,7 +507,7 @@ id<MTLTexture> wrap_surface_plane(pyrowave_device device, IOSurfaceRef surface, 
 // is bound twice with the wanted component broadcast into red -- what the Vulkan API
 // documents for NV12 too ("pass in the same plane for Cb and Cr, but use swizzle"). An
 // R8 format view of an RG8 texture is impossible, 8 versus 16 bpp, so only the swizzle
-// changes.
+// changes. The same goes for RG16 chroma from P010 surfaces.
 bool make_interleaved_chroma_views(pyrowave_device device, InputTextures &input, id<MTLTexture> chroma)
 {
 	static const MTLTextureSwizzle components[2] = { MTLTextureSwizzleRed, MTLTextureSwizzleGreen };
@@ -839,7 +839,10 @@ pyrowave_result encode_frame(pyrowave_encoder encoder, id<MTLTexture> const plan
 		return PYROWAVE_ERROR_GENERIC;
 	cmd.label = @("pyrowave encode");
 
-	auto blit = [cmd blitCommandEncoder];
+	// Per pass timestamps, null unless collection is on.
+	auto batch = encoder->device->timestamps->begin_batch();
+
+	auto blit = begin_blit_pass(cmd, batch.get(), "encode clear");
 	if (!blit)
 		return PYROWAVE_ERROR_GENERIC;
 	// Accumulated into, so they have to start from zero. The rest of the payload buffer
@@ -864,8 +867,9 @@ pyrowave_result encode_frame(pyrowave_encoder encoder, id<MTLTexture> const plan
 	// the Vulkan encoder has them. Everything between two barriers is independent -- each
 	// dispatch owns a distinct (component, level, band) region -- and a serial encoder
 	// would barrier between all ~170.
-	id<MTLComputeCommandEncoder> enc = [cmd computeCommandEncoderWithDispatchType:
-			bench_serial_dispatch() ? MTLDispatchTypeSerial : MTLDispatchTypeConcurrent];
+	id<MTLComputeCommandEncoder> enc = begin_compute_pass(
+			cmd, bench_serial_dispatch() ? MTLDispatchTypeSerial : MTLDispatchTypeConcurrent,
+			batch.get(), "encode compute");
 	if (!enc)
 		return PYROWAVE_ERROR_GENERIC;
 	enc.label = @("pyrowave encode");
@@ -884,6 +888,23 @@ pyrowave_result encode_frame(pyrowave_encoder encoder, id<MTLTexture> const plan
 	dispatch_block_packing(encoder, enc);
 
 	[enc endEncoding];
+
+	if (batch)
+		batch->submit(cmd);
+
+	// Whole command buffer timing. Unlike the pass breakdown it needs no counter
+	// support, and this buffer is ours alone, so nothing foreign is counted.
+	if (encoder->device->timestamps->collecting())
+	{
+		auto timestamps = encoder->device->timestamps;
+		[cmd addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+			// Both are zero if the command buffer never ran.
+			const double seconds = completed.GPUEndTime - completed.GPUStartTime;
+			if (seconds > 0.0)
+				timestamps->accumulate("encode command buffer", seconds);
+		}];
+	}
+
 	[cmd commit];
 
 	encoder->pending = cmd;
@@ -987,7 +1008,7 @@ pyrowave_result upload_cpu_input(pyrowave_encoder encoder, const pyrowave_cpu_bu
 	return PYROWAVE_SUCCESS;
 }
 
-// Wraps the caller's IOSurfaces: either one biplanar NV12 surface, or three
+// Wraps the caller's IOSurfaces: either one biplanar NV12 or P010 surface, or three
 // single plane R8 surfaces.
 pyrowave_result wrap_gpu_input(pyrowave_encoder encoder, const pyrowave_gpu_input *input,
                                InputTextures &wrapped)
@@ -1056,11 +1077,22 @@ pyrowave_result wrap_gpu_input(pyrowave_encoder encoder, const pyrowave_gpu_inpu
 		    !plane_matches(surface(0), 1, chroma_width, chroma_height))
 			return PYROWAVE_ERROR_INVALID_ARGUMENT;
 
+		// P010 style surfaces (e.g. 'x420' and 'xf20') store each sample in 16 bits
+		const size_t luma_bytes = IOSurfaceGetBytesPerElementOfPlane(surface(0), 0);
+		if (luma_bytes != 1 && luma_bytes != 2)
+		{
+			device->log("Biplanar input has %zu bytes per luma sample, expected 1 or 2.", luma_bytes);
+			return PYROWAVE_ERROR_INVALID_ARGUMENT;
+		}
+		const bool is_16bit = luma_bytes == 2;
+
 		wrapped.sampled[0] = wrapped.adopt(wrap_surface_plane(
-				device, surface(0), 0, MTLPixelFormatR8Unorm, layout.width, layout.height, false));
+				device, surface(0), 0, is_16bit ? MTLPixelFormatR16Unorm : MTLPixelFormatR8Unorm,
+				layout.width, layout.height, false));
 
 		auto *chroma = wrapped.adopt(wrap_surface_plane(
-				device, surface(0), 1, MTLPixelFormatRG8Unorm, chroma_width, chroma_height, true));
+				device, surface(0), 1, is_16bit ? MTLPixelFormatRG16Unorm : MTLPixelFormatRG8Unorm,
+				chroma_width, chroma_height, true));
 
 		if (!wrapped.sampled[0] || !chroma)
 			return PYROWAVE_ERROR_OUT_OF_DEVICE_MEMORY;
@@ -1145,9 +1177,9 @@ void pyrowave_encoder_destroy(pyrowave_encoder encoder)
 	delete encoder;
 }
 
-pyrowave_result pyrowave_encoder_encode_gpu_synchronous(pyrowave_encoder encoder,
-                                                        const pyrowave_gpu_input *input,
-                                                        const pyrowave_rate_control *rate_control)
+pyrowave_result pyrowave_encoder_encode_gpu(pyrowave_encoder encoder,
+                                            const pyrowave_gpu_input *input,
+                                            const pyrowave_rate_control *rate_control)
 {
 	if (!encoder || !input || !rate_control)
 		return PYROWAVE_ERROR_INVALID_ARGUMENT;
@@ -1163,9 +1195,9 @@ pyrowave_result pyrowave_encoder_encode_gpu_synchronous(pyrowave_encoder encoder
 	return encode_frame(encoder, wrapped.sampled, rate_control);
 }
 
-pyrowave_result pyrowave_encoder_encode_cpu_synchronous(pyrowave_encoder encoder,
-                                                        const pyrowave_cpu_buffer *input,
-                                                        const pyrowave_rate_control *rate_control)
+pyrowave_result pyrowave_encoder_encode_cpu(pyrowave_encoder encoder,
+                                            const pyrowave_cpu_buffer *input,
+                                            const pyrowave_rate_control *rate_control)
 {
 	if (!encoder || !input || !rate_control)
 		return PYROWAVE_ERROR_INVALID_ARGUMENT;

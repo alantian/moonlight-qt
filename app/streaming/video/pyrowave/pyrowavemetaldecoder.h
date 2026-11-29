@@ -1,7 +1,8 @@
 #pragma once
 
 // Native Metal PyroWave decoding with upstream's Metal port (pyrowave/metal,
-// vendored at the same commit as the Vulkan library, so the same bitstream).
+// see pyrowave/VENDOR.txt; it decodes the frozen v1 bitstream that the Vulkan
+// library and Vibeshine use).
 // No Vulkan or MoltenVK is involved.
 //
 // The interface is plain C++ with Metal objects passed as void*, so code that
