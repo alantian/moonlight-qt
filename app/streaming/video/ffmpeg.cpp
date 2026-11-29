@@ -419,6 +419,11 @@ void FFmpegVideoDecoder::reset()
                         "PyroWave skipped %u stale frames this session",
                         m_PyroWaveStaleSkips);
         }
+        if (m_PyroWaveHold.heldFrames() != 0) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "PyroWave held the last complete frame in place of %u damaged frames this session",
+                        m_PyroWaveHold.heldFrames());
+        }
         if (m_PyroWaveHeldDecodes != 0) {
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                         "PyroWave held %u decodes clear of a VRR flip this session (average %.2f ms)",
@@ -432,6 +437,7 @@ void FFmpegVideoDecoder::reset()
     m_PyroWaveSizeReported = false;
     m_PyroWaveRejectedFrames = 0;
     m_PyroWavePartialFrames = 0;
+    m_PyroWaveHold = PyroWaveHoldLastFrame();
     m_PyroWaveHeldDecodes = 0;
     m_PyroWaveHeldUs = 0;
     m_PyroWaveStaleSkips = 0;
@@ -2531,6 +2537,8 @@ bool FFmpegVideoDecoder::initializePyroWave(PDECODER_PARAMETERS params)
         return false;
     }
     m_PyroWaveActive = true;
+    m_PyroWaveHold = PyroWaveHoldLastFrame(!m_TestOnly && Session::get() != nullptr &&
+                                           Session::get()->pyroWaveHoldLastFrameEnabled());
 
     if (!completeInitialization(nullptr, AV_PIX_FMT_NONE, params,
                                 m_TestOnly ? TestMode::TestFrameOnly : TestMode::NoTesting,
@@ -2629,6 +2637,13 @@ int FFmpegVideoDecoder::sendPyroWaveFrame(int length, uint32_t rtpTimestamp)
 
     if (m_PyroWave->lastFramePartial()) {
         m_PyroWavePartialFrames++;
+    }
+    if (m_PyroWaveHold.enabled()) {
+        // Only scan the packets when the option is on
+        m_PyroWaveHold.frameDecoded(LiGetMicroseconds(),
+                                    !m_PyroWave->lastFramePartial() &&
+                                    std::none_of(m_PyroWavePackets.begin(), m_PyroWavePackets.end(),
+                                                 [](const PyroWaveFraming::Segment& packet) { return packet.lost; }));
     }
 
     if (!m_PyroWaveSizeReported && !m_TestOnly && Session::get() != nullptr) {
@@ -3363,8 +3378,10 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
         }
     }
     if (!m_TestOnly) {
+        // Same switch as the stock poor-connection warning (shown next to it, not instead of
+        // it); the VRR buffer setting doesn't apply here
         const bool visible = m_PyroWavePacketLossWarning.observe(LiGetMicroseconds(),
-            m_PyroWaveActive && Session::get()->clientPacingWarningsEnabled(), totalPackets, lostPackets);
+            m_PyroWaveActive && Session::get()->connectionWarningsEnabled(), totalPackets, lostPackets);
         Session::get()->getOverlayManager().setStatusMessage(Overlay::StatusSource::PacketLoss,
             visible ? PyroWavePacketLossWarning::Message : "");
     }
@@ -3464,6 +3481,13 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
                         m_PyroWaveSkipRun, m_PyroWaveSkipRunWaitUs / 1000.0);
             m_PyroWaveSkipRun = 0;
         }
+    }
+
+    // Hold Last Good PyroWave Frame: keep the last complete frame on screen
+    // instead of a damaged one, for up to PyroWaveHoldLastFrame::MaxHoldUs
+    if (m_PyroWaveActive && m_PyroWaveHold.shouldHold(LiGetMicroseconds(), lostPackets != 0)) {
+        m_ActiveWndVideoStats.decoderSkippedFrames++;
+        return DR_OK;
     }
 
     int requiredBufferSize = du->fullLength;

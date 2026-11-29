@@ -914,6 +914,23 @@ Flickable {
                     onPaceEdited: function(value) { StreamingPreferences.pyroWavePaceMbps = value }
                 }
 
+                CheckBox {
+                    id: pyroWaveHoldLastFrameCheck
+                    width: parent.width
+                    text: qsTr("Hold Last Good PyroWave Frame")
+                    font.pointSize: 12
+                    visible: SystemProperties.hasPyroWave && slider.pyroWave
+                    checked: StreamingPreferences.pyroWaveHoldLastFrame
+                    onCheckedChanged: {
+                        StreamingPreferences.pyroWaveHoldLastFrame = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 10000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Briefly holds the most recent complete frame when packets are missing. If loss continues, Moonlight resumes decoding partial frames after about 100 ms.")
+                }
+
                 Column {
                     width: parent.width
                     spacing: 5
