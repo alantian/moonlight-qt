@@ -109,8 +109,9 @@ SystemProperties::SystemProperties()
     hasDiscordIntegration = false;
 #endif
 
-    // PyroWave has a D3D11 path on Windows and a Vulkan path on Linux.
-#if defined(HAVE_PYROWAVE) && (defined(Q_OS_WIN32) || defined(Q_OS_LINUX))
+    // PyroWave uses Vulkan decoding with each platform's GPU surface renderer
+    // (D3D11 on Windows, libplacebo on Linux, Metal via MoltenVK on macOS).
+#if defined(HAVE_PYROWAVE) && (defined(Q_OS_WIN32) || defined(Q_OS_LINUX) || defined(Q_OS_DARWIN))
     hasPyroWave = true;
 #else
     hasPyroWave = false;
