@@ -1,3 +1,56 @@
+# Moonlight PC — `vibe` fork
+
+This is **alantian's personal fork** of [moonlight-stream/moonlight-qt](https://github.com/moonlight-stream/moonlight-qt),
+tuned for the [Vibeshine](https://github.com/Nonary/vibeshine) host while staying compatible with stock
+Sunshine and GFE (every addition is feature-detected and falls back to upstream behaviour).
+
+[![Build (vibe)](https://github.com/alantian/moonlight-qt/actions/workflows/build.yml/badge.svg?branch=vibe)](https://github.com/alantian/moonlight-qt/actions/workflows/build.yml?query=branch%3Avibe)
+
+
+## What this fork adds over upstream
+
+**Vibeshine host features**
+- Launch options: virtual display (Auto/Always/Never) and scale factor (sent only to hosts that support them), client name
+- Request VRR from host — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
+- Host warnings shown in-stream — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
+- PlayStation controller hint (`psmap`) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
+- Sleep host from the PC tile menu (sleep request from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt))
+- Runtime bitrate change with Ctrl+Alt+Shift+Up/Down (above 500 Mbps on hosts that allow it)
+- Host CPU/GPU/encoder metrics and frame-limiter info in the stats overlay
+- Remote Monitor / Remote Input tiles with clear labels, no quit prompt, extra-monitor support
+- Box-art cache keyed on the host's art version
+- Clear message when the host refuses a stream for exceeding its pacing limit
+
+**PyroWave codec**
+- PyroWave decoder/renderer and UDP link calibration — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
+- Offered only when the host clearly advertises PyroWave (no clash with upstream's MPEG-2 values); follows host-side resolution caps
+
+**Video & pacing**
+- VRR frame pacer (off by default) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
+- Video Super Resolution: NVIDIA RTX VSR / Intel VPE on Windows — from [qiin2333/moonlight-qt](https://github.com/qiin2333/moonlight-qt); sharper Lanczos upscaling on Linux (off by default)
+
+**Controllers**
+- DualSense waveform haptics and speaker audio — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt); audio device opened only while the host sends haptics
+
+**Connection**
+- Auto-reconnect after a dropped stream, with fresh input-encryption keys per attempt — from [qiin2333/moonlight-qt](https://github.com/qiin2333/moonlight-qt)
+- `moonlight://stream?host=…&app=…` deep links (paired hosts only, with confirmation) — from [MrOz59/Hestia](https://github.com/MrOz59/Hestia)
+
+## Builds, branches, provenance
+
+- **Builds:** download installers/AppImage from the latest green
+  [CI run on `vibe`](https://github.com/alantian/moonlight-qt/actions/workflows/build.yml?query=branch%3Avibe)
+  (Artifacts section). Tested snapshots are tagged `v<upstream>-vibe.<n>` (e.g. `v6.2.0-vibe.1`).
+- **Branches:** `vibe` = this fork (default). `master` = exact mirror of upstream (only fast-forwarded,
+  e.g. via GitHub's "Sync fork"). Upstream is merged into `vibe` (never rebased), so history stays intact.
+- **Provenance:** features from other repos are cherry-picked with `-x` keeping their original authors
+  (Nonary/moonlight-qt, qiin2333, Hestia, …); our adaptations are separate `Adapt(...)` commits.
+- **Protocol library:** uses [alantian/moonlight-common-c](https://github.com/alantian/moonlight-common-c/tree/vibe) (`vibe`).
+
+Please report issues with this fork here, not upstream. Everything below is the original upstream README.
+
+---
+
 # Moonlight PC
 
 [Moonlight PC](https://moonlight-stream.org) is an open source PC client for NVIDIA GameStream and [Sunshine](https://github.com/LizardByte/Sunshine).
