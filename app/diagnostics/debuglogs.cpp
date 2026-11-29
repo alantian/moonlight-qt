@@ -215,7 +215,7 @@ QString DebugLogs::systemInfo()
 
     s << "\nGPU/adapter names: with debug logging on, see the qt.rhi.* and qt.scenegraph.* lines in the logs, "
          "and the decoder/renderer lines logged when a stream starts.\n";
-    s << "\nNotes: logs are redacted for export (host IP addresses replaced with <ip#N>, pairing data, session keys, client unique id and tokens removed).\n";
+    s << "\nNotes: logs are redacted for export (host IP addresses replaced with <ip#N>, MAC addresses replaced with <mac#N>, pairing data, session keys, client unique id and tokens removed).\n";
     return info;
 }
 
@@ -240,6 +240,36 @@ QByteArray DebugLogs::redact(const QByteArray& input)
         QRegularExpression::CaseInsensitiveOption);
     text.replace(xmlSecrets, QStringLiteral("<\\1>REDACTED</"));
 
+    // MAC addresses (aa:bb:cc:dd:ee:ff or aa-bb-...), each distinct one as a
+    // stable <mac#N> token like the host addresses. Done before IPv6, which
+    // would take them as 6 groups. The all-zero MAC is kept like 0.0.0.0.
+    static const QRegularExpression mac(
+        QStringLiteral("(?<![0-9A-Fa-f:-])[0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\\1){4}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:-])"));
+    static const QRegularExpression zeroMac(QStringLiteral("^[0:-]*$"));
+    static const QRegularExpression wholeMac(QRegularExpression::anchoredPattern(mac.pattern()));
+    {
+        QHash<QString, int> macTokens;
+        QString out;
+        qsizetype last = 0;
+        auto it = mac.globalMatch(text);
+        while (it.hasNext()) {
+            const auto match = it.next();
+            const QString address = match.captured(0);
+            out += text.mid(last, match.capturedStart(0) - last);
+            if (zeroMac.match(address).hasMatch()) {
+                out += address;
+            }
+            else {
+                int& token = macTokens[address.toLower()];
+                if (token == 0) token = macTokens.size();
+                out += QStringLiteral("<mac#%1>").arg(token);
+            }
+            last = match.capturedEnd(0);
+        }
+        out += text.mid(last);
+        text = out;
+    }
+
     // Host addresses: replace each distinct address with a stable token so
     // different hosts stay distinguishable. Loopback/unspecified are kept.
     QHash<QString, int> tokens;
@@ -259,6 +289,8 @@ QByteArray DebugLogs::redact(const QByteArray& input)
                                             qMin<qsizetype>(24, match.capturedStart(0)));
             if (address == QLatin1String("127.0.0.1") || address == QLatin1String("0.0.0.0") ||
                     address == QLatin1String("::1") ||
+                    // A MAC still present here is a kept all-zero one, not IPv6
+                    wholeMac.match(address).hasMatch() ||
                     versionPrefix.match(before).hasMatch()) {
                 out += address;
             }
