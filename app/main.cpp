@@ -62,6 +62,7 @@
 #include "diagnostics/debuglogs.h"
 #include "diagnostics/debugmode.h"
 #include "gui/qmlselftest.h"
+#include "backend/capabilityselftest.h"
 #include "gui/computermodel.h"
 #include "gui/appmodel.h"
 #include "backend/autoupdatechecker.h"
@@ -1237,7 +1238,8 @@ int main(int argc, char *argv[])
 
     // Build/CI check that every QML page compiles and Settings instantiates.
     if (qEnvironmentVariable("MOONLIGHT_QML_SELFTEST") == "1") {
-        const int result = QmlSelfTest::run(engine);
+        const int qmlResult = QmlSelfTest::run(engine);
+        const int result = CapabilitySelfTest::run() ? 1 : qmlResult;
         s_LoggerThread.waitForDone();
         fflush(stdout);
         fflush(stderr);
