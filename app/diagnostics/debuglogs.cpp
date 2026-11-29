@@ -1,6 +1,7 @@
 #include "debuglogs.h"
 
 #include "debugmode.h"
+#include "backend/identitymanager.h"
 #include "diagnosticzip.h"
 #include "path.h"
 #include "utils.h"
@@ -227,6 +228,13 @@ QByteArray DebugLogs::redact(const QByteArray& input)
         QStringLiteral("\\b(salt|clientcert|clientchallenge|serverchallengeresp|clientpairingsecret|rikey|rikeyid|pin|uniqueid|token)=[^&\\s\"']+"),
         QRegularExpression::CaseInsensitiveOption);
     text.replace(params, QStringLiteral("\\1=REDACTED"));
+
+    // The client unique id is also printed outside URLs (e.g. "Loaded unique ID
+    // from settings: ..."), so remove every literal occurrence of the current one.
+    const QString uniqueId = IdentityManager::get()->getUniqueId();
+    if (uniqueId.length() >= 8) {
+        text.replace(uniqueId, QStringLiteral("<uniqueid>"), Qt::CaseInsensitive);
+    }
     static const QRegularExpression xmlSecrets(
         QStringLiteral("<(plaincert|challengeresponse|pairingsecret|encodedcipher|secret)>[^<]*</"),
         QRegularExpression::CaseInsensitiveOption);
