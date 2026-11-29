@@ -23,6 +23,12 @@ extern "C" {
 #include <fcntl.h>
 #include <unistd.h>
 #include <cerrno>
+#elif defined(__APPLE__)
+#include <IOKit/IOKitLib.h>
+#include <IOKit/hid/IOHIDDevice.h>
+#include <IOKit/hid/IOHIDKeys.h>
+#include <cstdio>
+#include <string>
 #endif
 
 namespace {
@@ -80,12 +86,71 @@ public:
         return result == static_cast<ssize_t>(size);
     }
 };
+#elif defined(__APPLE__)
+long long hidNumber(IOHIDDeviceRef device, CFStringRef key) {
+    long long result = -1;
+    CFTypeRef value = IOHIDDeviceGetProperty(device, key);
+    if (!value || CFGetTypeID(value) != CFNumberGetTypeID() ||
+        !CFNumberGetValue(static_cast<CFNumberRef>(value), kCFNumberLongLongType, &result)) return -1;
+    return result;
+}
+
+std::string hidString(IOHIDDeviceRef device, CFStringRef key) {
+    CFTypeRef value = IOHIDDeviceGetProperty(device, key);
+    char buffer[128];
+    if (!value || CFGetTypeID(value) != CFStringGetTypeID() ||
+        !CFStringGetCString(static_cast<CFStringRef>(value), buffer, sizeof(buffer), kCFStringEncodingUTF8))
+        return {};
+    return buffer;
+}
+
+// A second, non-exclusive IOHIDManager-style open of the pad SDL already
+// drives; output reports go through the same IOHIDDeviceSetReport path as SDL's.
+class MacHidOutput final : public DualSenseHidOutput {
+public:
+    IOHIDDeviceRef device = nullptr;
+    bool opened = false;
+    size_t maxReport = 0;
+
+    ~MacHidOutput() override {
+        if (device) {
+            if (opened) IOHIDDeviceClose(device, kIOHIDOptionsTypeNone);
+            CFRelease(device);
+        }
+    }
+
+    bool supportsReport(size_t size) const override { return size <= maxReport; }
+
+    bool write(const uint8_t* report, size_t size) override {
+        // As hidapi: a numbered report is passed including its ID byte.
+        return size && size <= maxReport &&
+               IOHIDDeviceSetReport(device, kIOHIDReportTypeOutput, report[0], report, CFIndex(size)) == kIOReturnSuccess;
+    }
+};
 #endif
 }
 
+#if defined(__APPLE__)
+uint32_t copyDualSenseHidService(SDL_GameController* controller)
+{
+#if SDL_VERSION_ATLEAST(2, 24, 0)
+    const char* path = controller ? SDL_GameControllerPath(controller) : nullptr;
+    unsigned long long id = 0;
+    int consumed = 0;
+    if (!path || std::sscanf(path, "DevSrvsID:%llu%n", &id, &consumed) != 1 || path[consumed] != '\0') return 0;
+    CFMutableDictionaryRef matching = IORegistryEntryIDMatching(id);
+    if (!matching) return 0;
+    return IOServiceGetMatchingService(MACH_PORT_NULL, matching); // Consumes matching.
+#else
+    (void)controller;
+    return 0;
+#endif
+}
+#endif
+
 std::unique_ptr<DualSenseHidOutput> openDualSenseBluetoothOutput(SDL_GameController* controller)
 {
-#if (defined(_WIN32) || defined(__linux__)) && SDL_VERSION_ATLEAST(2, 24, 0)
+#if (defined(_WIN32) || defined(__linux__) || defined(__APPLE__)) && SDL_VERSION_ATLEAST(2, 24, 0)
     if (!controller || SDL_GameControllerGetVendor(controller) != 0x054c ||
         (SDL_GameControllerGetProduct(controller) != 0x0ce6 &&
          SDL_GameControllerGetProduct(controller) != 0x0df2)) return nullptr;
@@ -123,6 +188,26 @@ std::unique_ptr<DualSenseHidOutput> openDualSenseBluetoothOutput(SDL_GameControl
     output->buffer.resize(caps.OutputReportByteLength);
     output->completed = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     if (!output->completed) return nullptr;
+#elif defined(__APPLE__)
+    const io_service_t service = copyDualSenseHidService(controller);
+    if (!service) return nullptr;
+    auto output = std::make_unique<MacHidOutput>();
+    output->device = IOHIDDeviceCreate(kCFAllocatorDefault, service);
+    IOObjectRelease(service);
+    if (!output->device) return nullptr;
+    // Only the exact Sony pad, and only over Bluetooth: USB uses CoreAudio.
+    const auto transport = hidString(output->device, CFSTR(kIOHIDTransportKey));
+    const auto maxOutput = hidNumber(output->device, CFSTR(kIOHIDMaxOutputReportSizeKey));
+    if (transport != "Bluetooth" || hidNumber(output->device, CFSTR(kIOHIDVendorIDKey)) != 0x054c ||
+        hidNumber(output->device, CFSTR(kIOHIDProductIDKey)) != SDL_GameControllerGetProduct(controller) ||
+        maxOutput < SAXENSE_REPORT_BYTES || maxOutput > 4096) return nullptr;
+    output->maxReport = size_t(maxOutput);
+    const IOReturn result = IOHIDDeviceOpen(output->device, kIOHIDOptionsTypeNone);
+    if (result != kIOReturnSuccess) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_INPUT, "Cannot open DualSense waveform output (IOKit error 0x%x)", result);
+        return nullptr;
+    }
+    output->opened = true;
 #else
     auto output = std::make_unique<LinuxHidOutput>();
     output->device = open(path, O_RDWR | O_CLOEXEC | O_NONBLOCK);

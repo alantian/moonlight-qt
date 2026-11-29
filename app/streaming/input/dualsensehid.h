@@ -19,3 +19,9 @@ public:
 };
 
 std::unique_ptr<DualSenseHidOutput> openDualSenseBluetoothOutput(SDL_GameController* controller);
+
+#ifdef __APPLE__
+// SDL's HIDAPI path ("DevSrvsID:<registry entry id>") resolved to its IOHIDDevice
+// service, retained (IOObjectRelease it), or 0.
+uint32_t copyDualSenseHidService(SDL_GameController* controller);
+#endif

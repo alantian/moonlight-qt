@@ -446,7 +446,7 @@ static void testTriggers() {
     require(memcmp(captured.data(), &report, sizeof(report)) == 0, "SDL trigger dispatch");
 }
 
-#if defined(_WIN32) || defined(HAVE_DUALSENSE_ALSA)
+#if defined(_WIN32) || defined(HAVE_DUALSENSE_ALSA) || defined(__APPLE__)
 void testUsbWorkerRouting() {
     struct RecordingUsb final : UsbPlayback {
         std::mutex deviceMutex;
@@ -548,7 +548,7 @@ void testUsbWorkerRouting() {
 }
 #endif
 
-#if defined(__linux__) || defined(_WIN32)
+#if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)
 static void testBluetoothSpeakerAndHaptics() {
     {
         Playback probe;
@@ -718,10 +718,10 @@ int main(int argc, char** argv) {
             return 0;
         }
         testAdmission();
-#if defined(__linux__) || defined(_WIN32)
+#if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)
         testBluetoothSpeakerAndHaptics();
 #endif
-#if defined(_WIN32) || defined(HAVE_DUALSENSE_ALSA)
+#if defined(_WIN32) || defined(HAVE_DUALSENSE_ALSA) || defined(__APPLE__)
         testUsbWorkerRouting();
 #endif
         testSpeakerWireAndNegotiation();
