@@ -56,8 +56,13 @@ IAudioRenderer* Session::createAudioRenderer(const POPUS_MULTISTREAM_CONFIGURATI
 #endif
 
 #ifdef HAVE_COREAUDIO
-    // Native renderer for macOS/iOS/tvOS, suports spatial audio
-    TRY_INIT_RENDERER(CoreAudioRenderer, opusConfig)
+    // Opt-in native renderer for surround streams: renders 5.1/7.1 as spatial
+    // audio on headphones and built-in speakers. Stereo and the default stay on
+    // the stock SDL path.
+    if (m_Preferences->spatialAudioConfig != StreamingPreferences::SAC_DISABLED &&
+            opusConfig->channelCount > 2) {
+        TRY_INIT_RENDERER(CoreAudioRenderer, opusConfig)
+    }
 #endif
 
     // Default to SDL

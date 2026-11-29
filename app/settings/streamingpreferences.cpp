@@ -270,7 +270,7 @@ void StreamingPreferences::reload()
     audioConfig = static_cast<AudioConfig>(settings.value(SER_AUDIOCFG,
                                                   static_cast<int>(AudioConfig::AC_STEREO)).toInt());
     spatialAudioConfig = static_cast<SpatialAudioConfig>(settings.value(SER_SPATIALAUDIOCFG,
-                                                  static_cast<int>(SpatialAudioConfig::SAC_AUTO)).toInt());
+                                                  static_cast<int>(SpatialAudioConfig::SAC_DISABLED)).toInt());
     videoCodecConfig = static_cast<VideoCodecConfig>(settings.value(SER_VIDEOCFG,
                                                   static_cast<int>(VideoCodecConfig::VCC_AUTO)).toInt());
     // Retired optional transports must not be restored by old settings.

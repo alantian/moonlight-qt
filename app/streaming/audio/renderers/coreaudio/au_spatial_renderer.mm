@@ -20,12 +20,15 @@ AUSpatialRenderer::AUSpatialRenderer()
                                       0,
                                       0};
     AudioComponent comp = AudioComponentFindNext(NULL, &desc);
-    assert(comp);
+    if (!comp) {
+        // setup() fails without a mixer; the stream falls back to SDL audio
+        return;
+    }
 
     OSStatus status = AudioComponentInstanceNew(comp, &m_Mixer);
     if (status != noErr) {
         CA_LogError(status, "Failed to create Spatial Mixer");
-        assert(status == noErr);
+        m_Mixer = nullptr;
     }
 }
 
@@ -166,6 +169,10 @@ OSStatus inputCallback(void *inRefCon,
 
 bool AUSpatialRenderer::setup(AUSpatialMixerOutputType outputType, float sampleRate, int inChannelCount)
 {
+    if (!m_Mixer) {
+        return false;
+    }
+
      // Set the number of input elements (buses).
     uint32_t numInputs = 1;
     OSStatus status = AudioUnitSetProperty(m_Mixer, kAudioUnitProperty_ElementCount, kAudioUnitScope_Input, 0, &numInputs, sizeof(numInputs));

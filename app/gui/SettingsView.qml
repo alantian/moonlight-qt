@@ -2051,7 +2051,7 @@ Flickable {
                 Label {
                     width: parent.width
                     id: resSpatialAudioTitle
-                    text: qsTr("Spatial audio")
+                    text: qsTr("Spatial audio (surround on headphones and built-in speakers)")
                     font.pointSize: 12
                     wrapMode: Text.Wrap
                     visible: Qt.platform.os == "osx"
@@ -2083,12 +2083,12 @@ Flickable {
                         model: ListModel {
                             id: spatialAudioListModel
                             ListElement {
-                                text: qsTr("Enabled")
-                                val: StreamingPreferences.SAC_AUTO
-                            }
-                            ListElement {
                                 text: qsTr("Disabled")
                                 val: StreamingPreferences.SAC_DISABLED
+                            }
+                            ListElement {
+                                text: qsTr("Enabled")
+                                val: StreamingPreferences.SAC_AUTO
                             }
                         }
 
@@ -2100,7 +2100,7 @@ Flickable {
                         ToolTip.delay: 1000
                         ToolTip.timeout: 5000
                         ToolTip.visible: hovered
-                        ToolTip.text: qsTr("Spatial audio will be used when using any type of headphones, built-in Macbook speakers, and 2-channel USB devices.")
+                        ToolTip.text: qsTr("Plays 5.1 and 7.1 streams through a native CoreAudio renderer that spatializes them on headphones, built-in MacBook speakers and 2-channel USB devices. Requires an Apple silicon Mac.")
                     }
 
                     CheckBox {

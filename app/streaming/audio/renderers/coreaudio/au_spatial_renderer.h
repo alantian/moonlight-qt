@@ -35,8 +35,8 @@ public:
     uint32_t m_PersonalizedHRTF;
 
 private:
-    AudioUnit _Nonnull m_Mixer;
-    const TPCircularBuffer* _Nonnull m_RingBufferPtr; // pointer to RingBuffer in the outer CoreAudioRenderer
+    AudioUnit _Nullable m_Mixer = nullptr;
+    const TPCircularBuffer* _Nullable m_RingBufferPtr = nullptr; // pointer to RingBuffer in the outer CoreAudioRenderer
     SimpleBlock _Nonnull m_StatsTrackRenderBlock;
 
     bool m_Initialized = false;

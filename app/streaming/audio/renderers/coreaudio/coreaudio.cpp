@@ -1,6 +1,5 @@
 #include "coreaudio.h"
 #include "coreaudio_helpers.h"
-#include "imgui/devui.h"
 #include "settings/streamingpreferences.h"
 
 #if TARGET_OS_OSX
@@ -36,8 +35,9 @@ CoreAudioRenderer::CoreAudioRenderer()
 
     OSStatus status = AudioComponentInstanceNew(comp, &m_OutputAU);
     if (status != noErr) {
+        // prepareForPlayback() fails without an output unit
         CA_LogError(status, "Failed to create an instance of HALOutput or RemoteIO");
-        throw std::runtime_error("Failed to create an instance of HALOutput or RemoteIO");
+        m_OutputAU = nullptr;
     }
 }
 
@@ -283,25 +283,13 @@ bool CoreAudioRenderer::prepareForPlayback(const OPUS_MULTISTREAM_CONFIGURATION*
     return true;
 }
 
-void CoreAudioRenderer::updateMetrics()
-{
-    DevUISettings::instance().UpdateMetrics([&](DevUIMetrics& metrics) {
-        metrics.opusChannelCount = m_opusConfig->channelCount;
-        strncpy(metrics.audioOutputDeviceName, m_OutputDeviceName, sizeof(metrics.audioOutputDeviceName));
-        metrics.audioSampleRate = m_OutputASBD.mSampleRate;
-        metrics.audioChannels = m_OutputASBD.mChannelsPerFrame;
-        metrics.spatialAudioEnabled = m_Spatial;
-        metrics.audioPersonalizedHRTF = m_SpatialAU.m_PersonalizedHRTF;
-        metrics.audioHeadTracking = m_SpatialAU.m_HeadTracking;
-        strncpy(metrics.audioOutputTransportType, m_OutputTransportType, 5);
-        strncpy(metrics.audioOutputDataSource, m_OutputDataSource, 5);
-        metrics.audioTotalSoftwareLatency = m_TotalSoftwareLatency;
-        metrics.audioOutputHardwareLatency = m_OutputHardwareLatency;
-    });
-}
 
 bool CoreAudioRenderer::initAudioUnit()
 {
+    if (m_OutputAU == nullptr) {
+        return false;
+    }
+
     // Initialize the audio unit interface to begin configuring it.
     OSStatus status = AudioUnitInitialize(m_OutputAU);
     if (status != noErr) {
