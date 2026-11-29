@@ -197,6 +197,10 @@ private:
     pl_renderer m_Renderer = nullptr;
     pl_tex m_Textures[PL_MAX_PLANES] = {};
     pl_color_space m_LastColorspace = {};
+    // Colorspace change found while a swapchain frame is pending; applied by
+    // submitPendingSwapchainFrame() once the swapchain lock is released.
+    pl_color_space m_PendingColorspaceHint = {};
+    bool m_HasPendingColorspaceHint = false;
     // pl_swapchain_submit_frame() takes libplacebo's pending graphics command
     // outside the lock that guards command recording. Work recorded on other
     // threads (overlay uploads, offscreen preparation, PyroWave surface holds)
