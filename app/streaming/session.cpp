@@ -47,6 +47,7 @@
 #define SDL_CODE_GAMECONTROLLER_SET_MOTION_EVENT_STATE 103
 #define SDL_CODE_GAMECONTROLLER_SET_CONTROLLER_LED 104
 #define SDL_CODE_GAMECONTROLLER_SET_ADAPTIVE_TRIGGERS 105
+#define SDL_CODE_APPLY_STREAM_SETTINGS 108
 
 #include <openssl/rand.h>
 
@@ -913,6 +914,11 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_ReconnectRendererFailed(false),
       m_HasReceivedVideo(false),
       m_LastTerminationErrorCode(0),
+      m_StreamSettingsChangePending(false),
+      m_StreamSettingsChangeCancelled(false),
+      m_PendingStreamWidth(0),
+      m_PendingStreamHeight(0),
+      m_PendingStreamFps(0),
       m_AsyncConnectionSuccess(false),
       m_PortTestResults(0),
       m_OpusDecoder(nullptr),
@@ -2294,7 +2300,84 @@ void Session::destroyReconnectOverlay()
     m_ReconnectRendererFailed = false;
 }
 
-bool Session::tryReconnect()
+void Session::requestStreamSettingsChange(int width, int height, int fps)
+{
+    if (width == m_StreamConfig.width && height == m_StreamConfig.height && fps == m_StreamConfig.fps) {
+        return;
+    }
+    if (m_ShouldExit || m_ConnectionInterrupted || m_StreamSettingsChangePending || m_App.isHostControl()) {
+        return;
+    }
+
+    m_PendingStreamWidth = width;
+    m_PendingStreamHeight = height;
+    m_PendingStreamFps = fps;
+    m_StreamSettingsChangePending = true;
+
+    SDL_Event event = {};
+    event.type = SDL_USEREVENT;
+    event.user.code = SDL_CODE_APPLY_STREAM_SETTINGS;
+    SDL_PushEvent(&event);
+}
+
+void Session::applyPendingStreamSettings()
+{
+    int fps = m_PendingStreamFps;
+
+    // Same rules initialize() applies to the frame rate under VRR
+    if (m_PresentationSettings.enableVrr) {
+        if (m_PresentationSettings.refreshRate > 0 && m_Preferences->ultraLowLatencyVrr) {
+            const int limit = VrrRatePolicy::ultraLowLatencyMaxFps(
+                m_PresentationSettings.refreshRate, m_PresentationSettings.ultraLowLatencyVrr);
+            if (limit > 0 && fps > limit) {
+                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                            "Ultra Low Latency VRR: requested %d FPS, cap %d FPS",
+                            fps, limit);
+                fps = limit;
+            }
+        }
+        if (!VrrRatePolicy::hasAdaptiveHeadroom(fps, m_PresentationSettings.refreshRate)) {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                        "VRR disabled for this session: %d FPS exceeds the display maximum of %d Hz; falling back to fixed pacing",
+                        fps, m_PresentationSettings.refreshRate);
+            m_PresentationSettings.enableVrr = false;
+        }
+    }
+
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "Changing stream to %dx%d %d FPS (reconnecting)",
+                m_PendingStreamWidth, m_PendingStreamHeight, fps);
+    m_StreamConfig.width = m_PendingStreamWidth;
+    m_StreamConfig.height = m_PendingStreamHeight;
+    m_StreamConfig.fps = fps;
+    // Absolute mouse and touch positions are scaled to the stream size
+    m_InputHandler->setStreamSize(m_StreamConfig.width, m_StreamConfig.height);
+}
+
+QSize Session::nativeDisplaySize()
+{
+    if (m_Window == nullptr) {
+        return QSize();
+    }
+    int displayIndex = SDL_GetWindowDisplayIndex(m_Window);
+    SDL_DisplayMode mode;
+    SDL_Rect safeArea;
+    if (displayIndex < 0 || !StreamUtils::getNativeDesktopMode(displayIndex, &mode, &safeArea)) {
+        return QSize();
+    }
+    return QSize(mode.w & ~1, mode.h & ~1);
+}
+
+int Session::displayRefreshRate()
+{
+    int refreshRate = 0;
+    if (m_Window == nullptr || !StreamUtils::tryGetDisplayRefreshRate(m_Window, refreshRate)) {
+        return 0;
+    }
+    return refreshRate;
+}
+
+bool Session::tryReconnect(bool settingsChange)
 {
     // The decoder can only be used between LiStartConnection() and
     // LiStopConnection(), so tear it down before stopping the dead connection.
@@ -2365,7 +2448,9 @@ bool Session::tryReconnect()
     for (int attempt = 1;
          attempt <= maxAttempts && !cancelled && SDL_GetTicks() - startTicks < graceMs;
          attempt++) {
-        renderReconnectOverlay(tr("Connection lost. Reconnecting (attempt %1 of %2)...")
+        renderReconnectOverlay((settingsChange ?
+                                    tr("Applying new stream settings. Reconnecting (attempt %1 of %2)...") :
+                                    tr("Connection lost. Reconnecting (attempt %1 of %2)..."))
                                    .arg(attempt).arg(maxAttempts) + "\n\n" + cancelHint);
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                     "Reconnect attempt %d of %d", attempt, maxAttempts);
@@ -2416,7 +2501,9 @@ bool Session::tryReconnect()
             Uint32 secLeft = (backoffUntil - SDL_GetTicks() + 999) / 1000;
             if (secLeft != lastShownSec) {
                 lastShownSec = secLeft;
-                renderReconnectOverlay(tr("Connection lost. Retrying in %1 s (attempt %2 of %3)...")
+                renderReconnectOverlay((settingsChange ?
+                                            tr("Applying new stream settings. Retrying in %1 s (attempt %2 of %3)...") :
+                                            tr("Connection lost. Retrying in %1 s (attempt %2 of %3)..."))
                                            .arg(secLeft).arg(attempt + 1).arg(maxAttempts) +
                                        "\n\n" + cancelHint);
             }
@@ -2454,11 +2541,24 @@ bool Session::tryReconnect()
             control->streamRestarted(negotiatedBitrateKbps());
         }
 
+        // The display mode follows a new stream resolution / frame rate
+        // (only used in full-screen exclusive mode)
+        if (settingsChange) {
+            updateOptimalWindowDisplayMode();
+        }
+
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Reconnected");
         return true;
     }
 
-    if (cancelled) {
+    if (cancelled && settingsChange) {
+        // Cancelling a stream settings change only leaves the stream (like
+        // Android and iOS): Moonlight keeps running and the host app is not
+        // quit (Quit app after streaming applies only to a normal end).
+        m_StreamSettingsChangeCancelled = true;
+        m_UnexpectedTermination = true;
+    }
+    else if (cancelled) {
         // User asked to quit during reconnect; honor it without an error dialog
         m_ShouldExit = true;
         m_UnexpectedTermination = false;
@@ -3167,6 +3267,34 @@ void Session::exec()
             case SDL_CODE_HOST_RUNTIME_UPDATED:
                 m_InputHandler->refreshStreamMenu();
                 break;
+            case SDL_CODE_APPLY_STREAM_SETTINGS:
+                if (!m_StreamSettingsChangePending) {
+                    break;
+                }
+                m_StreamSettingsChangePending = false;
+                if (m_ShouldExit) {
+                    break;
+                }
+                applyPendingStreamSettings();
+                if (m_ConnectionInterrupted) {
+                    // The connection dropped meanwhile: the pending SDL_QUIT
+                    // reconnects, now with the new settings
+                    break;
+                }
+                m_StreamSettingsChangeCancelled = false;
+                if (tryReconnect(true)) {
+                    break;
+                }
+                // Gave up: leave the stream like a failed reconnect.
+                // Cancelled: just leave it, without an error dialog.
+                if (!m_ShouldExit && !m_StreamSettingsChangeCancelled) {
+                    m_UnexpectedTermination = true;
+                    emit displayLaunchError(tr("Moonlight couldn't reconnect to your host PC with the new stream settings (%1x%2, %3 FPS).")
+                                                .arg(m_StreamConfig.width).arg(m_StreamConfig.height).arg(m_StreamConfig.fps));
+                }
+                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                            "Leaving the stream after a failed stream settings change");
+                goto DispatchDeferredCleanup;
             default:
                 SDL_assert(false);
             }

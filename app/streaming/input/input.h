@@ -73,6 +73,13 @@ public:
 
     void setWindow(SDL_Window* window);
 
+    // The stream resolution changed (in-stream resolution change)
+    void setStreamSize(int width, int height)
+    {
+        m_StreamWidth = width;
+        m_StreamHeight = height;
+    }
+
     void handleKeyEvent(SDL_KeyboardEvent* event);
 
     void handleMouseButtonEvent(SDL_MouseButtonEvent* event);
@@ -210,14 +217,25 @@ private:
         BitrateUp,
         BitrateDown,
         SetBitrate,
+        Resolution,
+        FrameRate,
         Disconnect,
         QuitAppAndExit,
         Cancel,
         BitratePreset,
+        ResolutionPreset,
+        FrameRatePreset,
+    };
+    enum class StreamMenuPage {
+        Main,
+        BitratePresets,
+        Resolutions,
+        FrameRates,
     };
     struct StreamMenuEntry {
         StreamMenuItem item;
-        int kbps;
+        // BitratePreset: kbps; ResolutionPreset: width << 16 | height; FrameRatePreset: FPS
+        int value;
         QString label;
     };
     QVector<StreamMenuEntry> streamMenuEntries();
@@ -229,9 +247,9 @@ private:
     bool handleStreamMenuButton(GamepadState* state, SDL_ControllerButtonEvent* event);
 
     bool m_StreamMenuOpen = false;
-    bool m_StreamMenuPresetPage = false;
+    StreamMenuPage m_StreamMenuPage = StreamMenuPage::Main;
     StreamMenuItem m_StreamMenuSelectedItem = StreamMenuItem::Disconnect;
-    int m_StreamMenuSelectedKbps = 0;
+    int m_StreamMenuSelectedValue = 0;
     // The user moved the selection since the menu opened
     bool m_StreamMenuSelectionTouched = false;
 

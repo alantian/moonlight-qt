@@ -186,6 +186,17 @@ public:
     // offered alongside a standard codec but the host negotiated the latter.
     int negotiatedBitrateKbps() const;
 
+    // In-stream resolution / frame rate change (stream menu, Vibeshine hosts):
+    // reconnects (/resume) with the new values. Only this stream changes, not the
+    // saved settings. Main thread; applied from the event loop.
+    void requestStreamSettingsChange(int width, int height, int fps);
+    int streamWidth() const { return m_StreamConfig.width; }
+    int streamHeight() const { return m_StreamConfig.height; }
+    int streamFps() const { return m_StreamConfig.fps; }
+    // Native size and refresh rate of the stream window's display (0 if unknown)
+    QSize nativeDisplaySize();
+    int displayRefreshRate();
+
 signals:
     void stageStarting(QString stage);
 
@@ -210,8 +221,11 @@ private:
     bool startConnectionAsync();
 
     // Attempt to silently re-establish a streaming session after an
-    // unexpected network interruption. Returns true if streaming resumed.
-    bool tryReconnect();
+    // unexpected network interruption, or (settingsChange) to apply new stream
+    // settings from the stream menu. Returns true if streaming resumed.
+    bool tryReconnect(bool settingsChange = false);
+    // Applies m_PendingStream* to the stream config (see requestStreamSettingsChange)
+    void applyPendingStreamSettings();
     void renderReconnectOverlay(const QString& text);
     void destroyReconnectOverlay();
 
@@ -390,6 +404,12 @@ private:
     std::atomic<bool> m_HasReceivedVideo;
     std::atomic<bool> m_VideoErrorReported {false};
     int m_LastTerminationErrorCode;      // stored to show final error if reconnect gives up
+    // In-stream resolution / frame rate change waiting for the event loop
+    bool m_StreamSettingsChangePending;
+    bool m_StreamSettingsChangeCancelled; // the user cancelled its reconnect
+    int m_PendingStreamWidth;
+    int m_PendingStreamHeight;
+    int m_PendingStreamFps;
 
     bool m_AsyncConnectionSuccess;
     int m_PortTestResults;
