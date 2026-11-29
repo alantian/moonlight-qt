@@ -3378,8 +3378,10 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
         }
     }
     if (!m_TestOnly) {
+        // Same switch as the stock poor-connection warning (shown next to it, not instead of
+        // it); the VRR buffer setting doesn't apply here
         const bool visible = m_PyroWavePacketLossWarning.observe(LiGetMicroseconds(),
-            m_PyroWaveActive && Session::get()->clientPacingWarningsEnabled(), totalPackets, lostPackets);
+            m_PyroWaveActive && Session::get()->connectionWarningsEnabled(), totalPackets, lostPackets);
         Session::get()->getOverlayManager().setStatusMessage(Overlay::StatusSource::PacketLoss,
             visible ? PyroWavePacketLossWarning::Message : "");
     }

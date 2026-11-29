@@ -138,6 +138,7 @@ public:
         return m_OverlayManager;
     }
 
+    bool connectionWarningsEnabled() const { return m_Preferences->connectionWarnings; }
     bool clientPacingWarningsEnabled() const { return m_Preferences->connectionWarnings && !m_Preferences->hideVrrBufferWarnings; }
     bool pyroWaveHoldLastFrameEnabled() const { return m_Preferences->pyroWaveHoldLastFrame; }
     ClientPacingWarning& clientPacingWarning() { return m_ClientPacingWarning; }
