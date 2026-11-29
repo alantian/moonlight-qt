@@ -87,3 +87,32 @@ Confirm the headset channels remain silent. The deterministic recording-output
 test exercises Bluetooth and the shared receive queue; it does not validate
 WASAPI discovery, engine buffering or physical USB feedback. USB hardware
 validation is pending.
+
+## macOS
+
+Build and run the suite against the prebuilt dependencies (`setup-deps.py`):
+
+```sh
+mkdir -p build/tests-haptics && cd build/tests-haptics
+qmake ../../tests/haptics/haptics.pro CONFIG+=release
+make -j10
+DYLD_LIBRARY_PATH=../../libs/mac/lib ./tst_dualsensehaptics
+```
+
+USB: macOS's class-compliant USB audio driver exposes a wired DualSense/Edge as a
+four-channel CoreAudio output ("DualSense Wireless Controller"). Moonlight finds
+it through the USB device that owns SDL's HID service (`DevSrvsID:` path): the
+CoreAudio UID embeds that device's serial number or location ID. Only if neither
+matches and exactly one wired DualSense is attached is the single four-channel USB
+"DualSense" output used. Playback is an AUHAL output unit (48 kHz float, 4 ch;
+1/2 speaker, 3/4 actuators), created on the first PCM and disposed after 5 s idle,
+as on Windows/Linux. The log must show `DualSense USB audio device ... matched by
+...` and `DualSense USB speaker and waveform output ready ... (CoreAudio; ...)`.
+If effects feel weak, check the controller's output volume in Audio MIDI Setup.
+
+Bluetooth: output reports are written with `IOHIDDeviceSetReport` on a second,
+non-exclusive open of the same IOHIDDevice SDL uses (SAxense waveform, and the
+speaker session when the descriptor's maximum output report fits it). The log
+must show `DualSense Bluetooth waveform backend ready`.
+
+Hardware validation on macOS is pending; run the checks above on both transports.

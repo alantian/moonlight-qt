@@ -166,7 +166,7 @@ macx {
     }
 
     LIBS += -lobjc -framework VideoToolbox -framework AVFoundation -framework CoreVideo -framework CoreGraphics -framework CoreMedia -framework AppKit -framework Metal -framework QuartzCore \
-        -framework Accelerate -framework AudioToolbox -framework AudioUnit -framework CoreAudio
+        -framework Accelerate -framework AudioToolbox -framework AudioUnit -framework CoreAudio -framework IOKit -framework CoreFoundation
     CONFIG += ffmpeg
 }
 
