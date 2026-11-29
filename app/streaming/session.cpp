@@ -98,8 +98,10 @@ QSemaphore Session::s_ActiveSessionSemaphore(1);
 namespace {
 
 // Held while a session is active so other instances (moonlight:// links) can
-// tell that a stream is running. QLockFile records the owner's PID, so a lock
-// left behind by a crashed instance is detected as stale and ignored.
+// tell that a stream is running. A lock left behind by a crashed instance is
+// removed by the probe: removeStaleLockFile() only succeeds when no live process
+// holds it (flock/fcntl on Unix, no FILE_SHARE_DELETE on Windows), which also
+// covers a changed hostname or a recycled PID where QLockFile's own check doesn't.
 std::unique_ptr<QLockFile> s_StreamActiveLock;
 
 QString streamActiveLockPath()
@@ -150,7 +152,10 @@ bool Session::isStreamActiveInAnyInstance()
         probe.unlock();
         return false;
     }
-    return probe.error() == QLockFile::LockFailedError;
+    if (probe.error() != QLockFile::LockFailedError) {
+        return false;
+    }
+    return !probe.removeStaleLockFile();
 }
 
 void Session::clStageStarting(int stage)
