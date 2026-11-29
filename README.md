@@ -9,6 +9,12 @@ Sunshine and GFE (every addition is feature-detected and falls back to upstream 
 
 **Download:** [latest release](https://github.com/alantian/moonlight-qt/releases/latest) — Windows (x64 / arm64) · macOS · Linux AppImage · Steam Link. Every push to `vibe` is also built by [CI](https://github.com/alantian/moonlight-qt/actions/workflows/build.yml?query=branch%3Avibe) (development builds under *Artifacts*; GitHub login required).
 
+**macOS install / update without the Gatekeeper prompt** (builds aren't Developer-ID signed; downloads made this way aren't quarantined):
+```sh
+curl -fsSL https://raw.githubusercontent.com/alantian/moonlight-qt/vibe/scripts/install-macos.sh | bash            # latest release
+curl -fsSL https://raw.githubusercontent.com/alantian/moonlight-qt/vibe/scripts/install-macos.sh | bash -s -- --ci # newest CI build of vibe (needs `gh auth login`)
+```
+
 
 ## What this fork adds over upstream
 
