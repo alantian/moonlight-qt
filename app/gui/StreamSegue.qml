@@ -13,6 +13,7 @@ Item {
                                            qsTr("Starting %1...").arg(appName)
     property bool isResume : false
     property bool quitAfter : false
+    property string launchWarningText: ""
 
     function stageStarting(stage)
     {
@@ -36,6 +37,8 @@ Item {
 
     function connectionStarted()
     {
+        launchWarningText = ""
+
         // Hide the UI contents so the user doesn't
         // see them briefly when we pop off the StackView
         stageSpinner.visible = false
@@ -142,6 +145,7 @@ Item {
             gc()
 
             // Run the streaming session to completion
+            launchWarningText = ""
             session.start()
         }
     }
@@ -174,37 +178,31 @@ Item {
             // which causes re-entrant event loop livelocks with libdecor-gtk.
             stageSpinner.visible = true
 
-            // Don't wait unless we have toasts to display
-            startSessionTimer.interval = 0
-
-            // Display the toasts together in a vertical centered arrangement
-            var yOffset = 0
-            for (var i = 0; i < session.launchWarnings.length; i++) {
-                var text = session.launchWarnings[i]
-                console.warn(text)
-
-                // Show the tooltip for 3 seconds
-                var toast = Qt.createQmlObject('import QtQuick.Controls 2.2; ToolTip {}', parent, '')
-                toast.timeout = 3000
-                toast.text = text
-                toast.y += yOffset
-                toast.visible = true
-
-                // Offset the next toast below the previous one
-                yOffset = toast.y + toast.padding + toast.height
-
-                // Allow an extra 500 ms for the tooltip's fade-out animation to finish
-                startSessionTimer.interval = toast.timeout + 500;
+            // Show any launch warnings together in one readable card, and
+            // wait as long as the old toasts did before connecting.
+            var warnings = session.launchWarnings
+            for (var i = 0; i < warnings.length; i++) {
+                console.warn(warnings[i])
             }
-
-            // Start the timer to wait for toasts (or start the session immediately)
+            launchWarningText = warnings.join("\n\n")
+            startSessionTimer.interval = launchWarningText ? 3500 : 0
             startSessionTimer.start()
         }
 
         sourceComponent: Item {}
     }
 
+    StreamWarningCard {
+        anchors.bottom: stageRow.top
+        anchors.bottomMargin: 30
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(parent.width * 0.85, 900)
+        uiScale: 0.75
+        message: launchWarningText
+    }
+
     Row {
+        id: stageRow
         anchors.centerIn: parent
         spacing: 5
 
