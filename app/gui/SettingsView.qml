@@ -883,9 +883,13 @@ Flickable {
                 Column {
                     width: parent.width
                     spacing: 5
-                    visible: slider.pyroWave && (Qt.platform.os === "linux" || Qt.platform.os === "windows")
+                    visible: slider.pyroWave && Qt.platform.os === "windows"
 
-                    Component.onCompleted: NetworkBuffers.refresh()
+                    Component.onCompleted: {
+                        if (Qt.platform.os === "windows") {
+                            NetworkBuffers.refresh()
+                        }
+                    }
 
                     Label {
                         width: parent.width
@@ -901,7 +905,6 @@ Flickable {
 
                         Button {
                             text: qsTr("Fix it")
-                            visible: NetworkBuffers.canApply
                             enabled: !NetworkBuffers.busy
                             onClicked: NetworkBuffers.apply()
 
@@ -915,14 +918,6 @@ Flickable {
                             text: qsTr("Copy command")
                             onClicked: NetworkBuffers.copyCommand()
                         }
-                    }
-
-                    Label {
-                        width: parent.width
-                        wrapMode: Text.Wrap
-                        visible: NetworkBuffers.needsFix && !NetworkBuffers.canApply
-                        font.pointSize: 9
-                        text: NetworkBuffers.manualHint + "\n" + NetworkBuffers.manualCommand
                     }
 
                     Label {
