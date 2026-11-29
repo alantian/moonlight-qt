@@ -48,6 +48,11 @@ curl -fsSL https://raw.githubusercontent.com/alantian/moonlight-qt/vibe/scripts/
 - Auto-reconnect after a dropped stream, with fresh input-encryption keys per attempt — from [qiin2333/moonlight-qt](https://github.com/qiin2333/moonlight-qt)
 - `moonlight://stream?host=…&app=…` deep links (paired hosts only, with confirmation) — from [MrOz59/Hestia](https://github.com/MrOz59/Hestia)
 
+**Settings & HUD**
+- Launch warnings collected in one readable card before the stream starts — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
+- Coarse bitrate steps on the bitrate slider: PgUp/PgDn or LB/RB ±10 Mbps, Ctrl+PgUp/PgDn or LT/RT ±100 Mbps — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
+- Simplified in-stream latency/pacing HUD for VRR sessions (glass-to-glass estimate, p95, uncertainty); stock rows unchanged otherwise — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
+
 **Troubleshooting**
 - Debug mode (Settings > Debug logging, `--debug` or `MOONLIGHT_DEBUG=1`): verbose SDL/Qt render logs, stream/decoder/display summary, shortcut tracing and a 5 s frame-flow heartbeat; one-click log ZIP export
 

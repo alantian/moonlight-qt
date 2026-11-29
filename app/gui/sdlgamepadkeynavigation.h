@@ -4,6 +4,7 @@
 #include <QEvent>
 #include <QHash>
 #include <QPair>
+#include <QSet>
 
 #include "SDL_compat.h"
 
@@ -28,8 +29,15 @@ public:
 
     Q_INVOKABLE int getConnectedGamepads();
 
+signals:
+    void triggerPressed(int direction);
+    // LB/RB are not mapped to keys; QML editors may use them for coarse steps.
+    void shoulderPressed(int direction);
+
 private:
     void sendKey(QEvent::Type type, Qt::Key key, Qt::KeyboardModifiers modifiers = Qt::NoModifier);
+
+    void suppressHeldTriggers();
 
     void updateTimerState();
 
@@ -50,4 +58,5 @@ private:
     // Popups can change navigation mode during a button press. Its release
     // must still match the key and modifiers sent for that same press.
     QHash<quint64, QPair<Qt::Key, Qt::KeyboardModifiers>> m_PressedControllerKeys;
+    QSet<QPair<SDL_JoystickID, int>> m_HeldTriggers;
 };
