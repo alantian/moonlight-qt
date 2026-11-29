@@ -98,3 +98,57 @@ bool writeDiagnosticZip(const QDir& source, const QString& destination, QString&
     }
     return true;
 }
+
+bool writeZipFromMemory(const QString& destination,
+                        const QVector<QPair<QString, QByteArray>>& entries, QString& error)
+{
+    constexpr auto maximum = std::numeric_limits<quint32>::max();
+    if (entries.isEmpty() || entries.size() > std::numeric_limits<quint16>::max() ||
+            QFileInfo::exists(destination)) {
+        error = QCoreApplication::translate("DiagnosticCapture", "Nothing to export, or the destination already exists.");
+        return false;
+    }
+    QSaveFile archive(destination);
+    if (!archive.open(QIODevice::WriteOnly)) {
+        error = archive.errorString();
+        return false;
+    }
+    QDataStream out(&archive);
+    out.setByteOrder(QDataStream::LittleEndian);
+    struct Entry { QByteArray name; quint32 size, crc, offset; };
+    QVector<Entry> written;
+    bool ok = true;
+    for (const auto& input : entries) {
+        Entry entry{input.first.toUtf8(), quint32(input.second.size()), 0, quint32(archive.pos())};
+        if (entry.name.size() > 65535 ||
+                quint64(archive.pos()) + quint64(input.second.size()) + 65536 >= maximum) {
+            ok = false;
+            break;
+        }
+        entry.crc = crc32(input.second, 0xffffffffU) ^ 0xffffffffU;
+        // Sizes and CRC are known up front, so no data descriptor is needed.
+        out << quint32(0x04034b50) << quint16(20) << quint16(0x0800) << quint16(0)
+            << quint16(0) << quint16(33) << entry.crc << entry.size << entry.size
+            << quint16(entry.name.size()) << quint16(0);
+        ok = archive.write(entry.name) == entry.name.size() &&
+             archive.write(input.second) == input.second.size();
+        if (!ok) break;
+        written.append(entry);
+    }
+    const auto centralOffset = archive.pos();
+    for (const auto& entry : written) {
+        out << quint32(0x02014b50) << quint16(20) << quint16(20) << quint16(0x0800) << quint16(0)
+            << quint16(0) << quint16(33) << entry.crc << entry.size << entry.size
+            << quint16(entry.name.size()) << quint16(0) << quint16(0) << quint16(0)
+            << quint16(0) << quint32(0) << entry.offset;
+        if (archive.write(entry.name) != entry.name.size()) ok = false;
+    }
+    const auto centralSize = archive.pos() - centralOffset;
+    out << quint32(0x06054b50) << quint16(0) << quint16(0) << quint16(written.size())
+        << quint16(written.size()) << quint32(centralSize) << quint32(centralOffset) << quint16(0);
+    if (!ok || out.status() != QDataStream::Ok || !archive.commit()) {
+        error = QCoreApplication::translate("DiagnosticCapture", "Export failed: unable to write the ZIP file.");
+        return false;
+    }
+    return true;
+}

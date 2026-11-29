@@ -15,10 +15,12 @@
 #include <QElapsedTimer>
 #include <QTemporaryFile>
 #include <QRegularExpression>
+#include <QFileInfo>
 
 #ifdef Q_OS_UNIX
 #include <sys/socket.h>
 #include <signal.h>
+#include <unistd.h>
 #endif
 
 // Don't let SDL hook our main function, since Qt is already
@@ -56,6 +58,9 @@
 #include "path.h"
 #include "utils.h"
 #include "diagnostics/diagnosticcapture.h"
+#include "diagnostics/debuglogs.h"
+#include "diagnostics/debugmode.h"
+#include "gui/qmlselftest.h"
 #include "gui/computermodel.h"
 #include "gui/appmodel.h"
 #include "backend/autoupdatechecker.h"
@@ -93,11 +98,21 @@ static QMutex s_SyncLoggerMutex;
 static bool s_SuppressVerboseOutput;
 static QRegularExpression k_RikeyRegex("&rikey=\\w+");
 static QRegularExpression k_RikeyIdRegex("&rikeyid=[\\d-]+");
+// Pairing requests carry the PIN-derived salt/challenges and certificates.
+// Together they allow brute-forcing the 4-digit PIN, so never log them.
+static QRegularExpression k_PairingParamRegex("\\b(salt|clientcert|clientchallenge|serverchallengeresp|clientpairingsecret)=[0-9A-Fa-f]+");
 #ifdef LOG_TO_FILE
-// Max log file size of 10 MB
-static const uint64_t k_MaxLogSizeBytes = 10 * 1024 * 1024;
+// Max log file size of 10 MB (32 MB in debug mode)
+static uint64_t s_MaxLogSizeBytes = 10 * 1024 * 1024;
 static QAtomicInteger<uint64_t> s_LogBytesWritten = 0;
 static QFile* s_LoggerFile;
+#else
+// Platforms that log to the console also write a file in debug mode, so the
+// Settings page can show and export it.
+static QFile* s_DebugTeeFile;
+static QTextStream s_DebugTeeStream;
+static QAtomicInteger<uint64_t> s_DebugTeeBytesWritten = 0;
+static const uint64_t k_MaxDebugTeeBytes = 32 * 1024 * 1024;
 #endif
 
 #ifdef HAVE_DRM_MASTER_HOOKS
@@ -123,6 +138,13 @@ public:
             s_LoggerStream << m_Msg;
             s_LoggerStream.flush();
         }
+#ifndef LOG_TO_FILE
+        if (s_DebugTeeFile != nullptr &&
+                s_DebugTeeBytesWritten.fetchAndAddRelaxed(m_Msg.size()) < k_MaxDebugTeeBytes) {
+            s_DebugTeeStream << m_Msg;
+            s_DebugTeeStream.flush();
+        }
+#endif
         DiagnosticCapture::appendLog(m_Msg);
     }
 
@@ -155,15 +177,16 @@ void logToLoggerStream(QString& message)
     // Strip session encryption keys and IVs from the logs
     message.replace(k_RikeyRegex, "&rikey=REDACTED");
     message.replace(k_RikeyIdRegex, "&rikeyid=REDACTED");
+    message.replace(k_PairingParamRegex, "\\1=REDACTED");
 
     bool normalOutput = true;
 #ifdef LOG_TO_FILE
     auto oldLogSize = s_LogBytesWritten.fetchAndAddRelaxed(message.size());
-    if (oldLogSize >= k_MaxLogSizeBytes) {
+    if (oldLogSize >= s_MaxLogSizeBytes) {
         if (!DiagnosticCapture::isActive()) return;
         normalOutput = false;
     }
-    else if (oldLogSize >= k_MaxLogSizeBytes - message.size()) {
+    else if (oldLogSize >= s_MaxLogSizeBytes - message.size()) {
         // Write one final message
         message = "Log size limit reached!";
     }
@@ -448,6 +471,53 @@ void configureSignalHandlers()
 
 #endif
 
+// Called by DebugMode whenever debug mode is switched on or off.
+static void applyDebugModeToLogger(bool enabled)
+{
+#ifdef LOG_TO_FILE
+    if (enabled) {
+        s_MaxLogSizeBytes = 32 * 1024 * 1024;
+    }
+#else
+    QMutexLocker locker(&s_SyncLoggerMutex);
+    if (enabled && s_DebugTeeFile == nullptr) {
+        auto* file = new QFile(QDir(Path::getLogDir()).filePath(
+            QString("Moonlight-%1.log").arg(QDateTime::currentSecsSinceEpoch())));
+        // The log directory may be shared with other users (/tmp), so never
+        // open a file or symlink that someone else planted there.
+#if QT_VERSION >= QT_VERSION_CHECK(6, 3, 0)
+        if (file->open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::NewOnly,
+                       QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+#else
+        if (file->open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::NewOnly)) {
+#endif
+            s_DebugTeeFile = file;
+            s_DebugTeeStream.setDevice(file);
+            DebugMode::setLogFilePath(file->fileName());
+            QTextStream(stderr) << "Debug mode: also logging to " << file->fileName() << Qt::endl;
+
+            // Keep the 10 most recent logs, as the file-logging platforms do
+            QDir logDir(Path::getLogDir());
+            const QStringList existing = logDir.entryList(QStringList("Moonlight-*.log"), QDir::Files, QDir::Time);
+            for (int i = 10; i < existing.size(); i++) {
+                QFileInfo info(logDir.filePath(existing.at(i)));
+#ifdef Q_OS_UNIX
+                if (info.ownerId() != uint(getuid())) {
+                    continue;
+                }
+#endif
+                QFile::remove(info.absoluteFilePath());
+            }
+        }
+        else {
+            delete file;
+        }
+    }
+    // Once opened, the file stays open for the rest of the process so that
+    // toggling the setting off and on again continues the same log.
+#endif
+}
+
 int main(int argc, char *argv[])
 {
     // Available headlessly from every package; includes the exact covered source.
@@ -526,6 +596,7 @@ int main(int argc, char *argv[])
 #endif
             QTextStream(stderr) << "Redirecting log output to " << s_LoggerFile->fileName() << Qt::endl;
             s_LoggerStream.setDevice(s_LoggerFile);
+            DebugMode::setLogFilePath(s_LoggerFile->fileName());
         }
     }
 #endif
@@ -544,6 +615,11 @@ int main(int argc, char *argv[])
     SDL_LogSetOutputFunction(sdlLogToDiskHandler, nullptr);
 #endif
     qInstallMessageHandler(qtLogToDiskHandler);
+
+    // Debug mode (Settings > Debug logging, MOONLIGHT_DEBUG=1 or --debug).
+    // Decided after the logger is installed so its own messages are captured.
+    DebugMode::setApplyHook(applyDebugModeToLogger);
+    DebugMode::initialize(argc, argv);
 
 #if defined(Q_OS_LINUX) && defined(HAVE_LIBVA)
     // Mesa snapshots driver options when its screen is first created, which
@@ -1095,6 +1171,11 @@ int main(int argc, char *argv[])
                                                   [](QQmlEngine*, QJSEngine*) -> QObject* {
                                                       return new PyroWaveCalibrator();
                                                   });
+    qmlRegisterSingletonType<DebugLogs>("DebugLogs", 1, 0,
+                                        "DebugLogs",
+                                        [](QQmlEngine*, QJSEngine*) -> QObject* {
+                                            return new DebugLogs();
+                                        });
     qmlRegisterSingletonType<NetworkBuffers>("NetworkBuffers", 1, 0,
                                              "NetworkBuffers",
                                              [](QQmlEngine*, QJSEngine*) -> QObject* {
@@ -1127,6 +1208,25 @@ int main(int argc, char *argv[])
     QQmlApplicationEngine engine;
     QString initialView;
     bool hasGUI = true;
+
+    // Build/CI check that every QML page compiles and Settings instantiates.
+    if (qEnvironmentVariable("MOONLIGHT_QML_SELFTEST") == "1") {
+        const int result = QmlSelfTest::run(engine);
+        s_LoggerThread.waitForDone();
+        fflush(stdout);
+        fflush(stderr);
+        // Skip static/engine teardown: only the exit status matters here.
+        _Exit(result);
+    }
+
+    if (DebugMode::isEnabled()) {
+        QObject::connect(&app, &QCoreApplication::aboutToQuit, [] {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[debug] Application is quitting (Qt aboutToQuit)");
+        });
+        QObject::connect(&app, &QGuiApplication::lastWindowClosed, [] {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[debug] Last Qt window closed");
+        });
+    }
 
     switch (commandLineParserResult) {
     case GlobalCommandLineParser::NormalStartRequested:

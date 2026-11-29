@@ -156,6 +156,15 @@ jobs:
           sudo ldconfig
           scripts/build-appimage.sh
 
+      # QML is only compiled at runtime, so a broken page (e.g. Settings) still builds.
+      # Run the app's QML self-test on the freshly built binary: compiles every
+      # qrc:/gui/*.qml page and instantiates SettingsView. Offscreen, no network.
+      - name: QML self-test
+        run: |
+          sudo apt install -y qt6-qpa-plugins || true
+          MOONLIGHT_QML_SELFTEST=1 QT_QPA_PLATFORM=offscreen HOME="$RUNNER_TEMP" \
+            timeout 120 build/build-release/app/moonlight
+
       - name: Upload Binaries
         uses: actions/upload-artifact@v6
         with:

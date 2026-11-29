@@ -39,6 +39,9 @@ Sunshine and GFE (every addition is feature-detected and falls back to upstream 
 - Auto-reconnect after a dropped stream, with fresh input-encryption keys per attempt — from [qiin2333/moonlight-qt](https://github.com/qiin2333/moonlight-qt)
 - `moonlight://stream?host=…&app=…` deep links (paired hosts only, with confirmation) — from [MrOz59/Hestia](https://github.com/MrOz59/Hestia)
 
+**Troubleshooting**
+- Debug mode (Settings > Debug logging, `--debug` or `MOONLIGHT_DEBUG=1`): verbose SDL/Qt render logs, stream/decoder/display summary, shortcut tracing and a 5 s frame-flow heartbeat; one-click log ZIP export
+
 ## Builds, branches, provenance
 
 - **Builds:** each `v<upstream>-vibe.<n>` tag (e.g. `v6.2.0-vibe.1`) is published automatically as a [GitHub Release](https://github.com/alantian/moonlight-qt/releases) with the CI-built binaries.
@@ -47,6 +50,21 @@ Sunshine and GFE (every addition is feature-detected and falls back to upstream 
 - **Provenance:** features from other repos are cherry-picked with `-x` keeping their original authors
   (Nonary/moonlight-qt, qiin2333, Hestia, …); our adaptations are separate `Adapt(...)` commits.
 - **Protocol library:** uses [alantian/moonlight-common-c](https://github.com/alantian/moonlight-common-c/tree/vibe) (`vibe`).
+
+### Reporting problems / debug logs
+
+1. Turn on debug logging: **Settings > Debug logging > Enable debug logging** (takes effect immediately and
+   stays on until you untick it; restart Moonlight to also capture startup/render-backend details), or start Moonlight once with `--debug` / `MOONLIGHT_DEBUG=1`.
+   macOS: `open -a Moonlight --args --debug`, or `MOONLIGHT_DEBUG=1 /Applications/Moonlight.app/Contents/MacOS/Moonlight`.
+2. Reproduce the problem (start the stream, press the shortcut, etc.) and quit Moonlight.
+3. Click **Export logs (ZIP)** in the same Settings group. The ZIP lands on your Desktop and holds the 5 newest logs plus
+   a short system-info file (OS, Qt, screens, graphics API, app version/commit); host IP addresses and pairing data are removed.
+   Attach it to an issue.
+
+Log files: macOS `/tmp/Moonlight-*.log`; Windows `%TEMP%\Moonlight-*.log`; Linux writes to the console and, in debug mode,
+also to `/tmp/Moonlight-*.log`. The Settings group shows the current file and has an **Open log folder** button.
+While streaming in debug mode, a `[debug] heartbeat` line every 5 s shows frames received / decoded / rendered / dropped,
+so a black screen shows where frames stop.
 
 Please report issues with this fork here, not upstream. Everything below is the original upstream README.
 

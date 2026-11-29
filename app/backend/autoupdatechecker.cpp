@@ -29,6 +29,11 @@ AutoUpdateChecker::AutoUpdateChecker(QObject *parent) :
 
 void AutoUpdateChecker::start()
 {
+    // The QML self-test (MOONLIGHT_QML_SELFTEST=1) must not touch the network.
+    if (qEnvironmentVariableIsSet("MOONLIGHT_QML_SELFTEST")) {
+        return;
+    }
+
     if (!m_Nam) {
         Q_ASSERT(m_Nam);
         return;

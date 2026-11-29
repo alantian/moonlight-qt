@@ -194,6 +194,9 @@ SOURCES += \
     diagnostics/diagnosticcapture.cpp \
     diagnostics/gputrace.cpp \
     diagnostics/diagnosticzip.cpp \
+    diagnostics/debugmode.cpp \
+    diagnostics/debuglogs.cpp \
+    gui/qmlselftest.cpp \
     streaming/input/abstouch.cpp \
     streaming/input/gamepad.cpp \
     streaming/input/dualsensehaptics.cpp \
@@ -263,6 +266,9 @@ HEADERS += \
     diagnostics/diagnosticcapture.h \
     diagnostics/gputrace.h \
     diagnostics/diagnosticzip.h \
+    diagnostics/debugmode.h \
+    diagnostics/debuglogs.h \
+    gui/qmlselftest.h \
     streaming/gpuperformancehold.h \
     streaming/video/amddecodepolicy.h \
     streaming/gamescopecomposition.h \
@@ -733,6 +739,12 @@ macx {
 
 VERSION = "$$cat(version.txt)"
 DEFINES += VERSION_STR=\\\"$$cat(version.txt)\\\"
+
+# Commit shown in debug logs and exported system info (evaluated at qmake time).
+MOONLIGHT_GIT_COMMIT = $$system(git -C \"$$PWD\" rev-parse --short=12 HEAD)
+!isEmpty(MOONLIGHT_GIT_COMMIT) {
+    DEFINES += MOONLIGHT_GIT_COMMIT=\\\"$$MOONLIGHT_GIT_COMMIT\\\"
+}
 
 SOURCES += $$PWD/streaming/video/ffmpeg-renderers/pacer/vrr/profile.cpp
 

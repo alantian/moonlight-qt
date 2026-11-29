@@ -16,6 +16,7 @@
 #include "video/pyrowave/pyrowavebitrate.h"
 #include "video/pyrowave/pyrowavehostsize.h"
 #include "path.h"
+#include "diagnostics/debugmode.h"
 
 #include <Limelight.h>
 #include "SDL_compat.h"
@@ -587,6 +588,7 @@ int Session::drSetup(int videoFormat, int width, int height, int frameRate, void
 int Session::drSubmitDecodeUnit(PDECODE_UNIT du)
 {
     s_ActiveSession->m_HasReceivedVideo = true;
+    DebugMode::count(DebugMode::FramesReceived);
 
     // Use a lock since we'll be yanking this decoder out
     // from underneath the session when we initiate destruction.
@@ -601,16 +603,21 @@ int Session::drSubmitDecodeUnit(PDECODE_UNIT du)
         if (decoder != nullptr) {
             int ret = decoder->submitDecodeUnit(du);
             SDL_UnlockMutex(s_ActiveSession->m_DecoderLock);
+            if (ret == DR_NEED_IDR) {
+                DebugMode::count(DebugMode::FramesNeedIdr);
+            }
             return ret;
         }
         else {
             SDL_UnlockMutex(s_ActiveSession->m_DecoderLock);
+            DebugMode::count(DebugMode::FramesNoDecoder);
             return DR_OK;
         }
     }
     else {
         // Decoder is going away. Ignore anything coming in until
         // the lock is released.
+        DebugMode::count(DebugMode::FramesNoDecoder);
         return DR_OK;
     }
 }
@@ -1760,8 +1767,21 @@ private:
         // LiStartConnection() and LiStopConnection().
         SDL_assert(m_Session->m_VideoDecoder == nullptr);
 
+        if (DebugMode::isEnabled()) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "[debug] Session cleanup: quit host app %s, exit Moonlight afterwards %s; stopping connection",
+                        shouldQuit ? "yes" : "no", m_Session->m_ShouldExit ? "yes" : "no");
+        }
+        const uint32_t stopStartTicks = SDL_GetTicks();
+
         // Finish cleanup of the connection state
         LiStopConnection();
+
+        if (DebugMode::isEnabled()) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "[debug] Connection stopped in %u ms",
+                        SDL_GetTicks() - stopStartTicks);
+        }
 
         // Perform a best-effort app quit
         if (shouldQuit) {
@@ -1785,6 +1805,9 @@ private:
         }
 
         if (m_Session->m_ShouldExit) {
+            if (DebugMode::isEnabled()) {
+                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[debug] Quit path: requesting application exit");
+            }
             if (QCoreApplication* app = QCoreApplication::instance()) {
                 QMetaObject::invokeMethod(app, []() {
                     QCoreApplication::quit();
@@ -2906,7 +2929,11 @@ void Session::exec()
     // All network I/O happens on its own thread.
     m_HostRuntimeControl = new HostRuntimeControl(m_Computer, m_OverlayManager, m_StreamConfig.bitrate);
 
+    // Debug mode only: periodic frame-flow heartbeat (no-op otherwise)
+    DebugMode::startStreamHeartbeat();
+
     for (;;) {
+        DebugMode::noteMainLoopIteration();
         if (hostWarningVisible && std::chrono::steady_clock::now() >= hostWarningExpiresAt) {
             m_OverlayManager.setStatusMessage(Overlay::StatusSource::HostLaunch, "");
             hostWarningVisible = false;
@@ -2963,6 +2990,13 @@ void Session::exec()
             }
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                         "Quit event received");
+            if (DebugMode::isEnabled()) {
+                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                            "[debug] Quit path: leaving stream (exit app afterwards: %s, unexpected termination: %s, quit host app: %s)",
+                            m_ShouldExit ? "yes" : "no",
+                            m_UnexpectedTermination ? "yes" : "no",
+                            m_Preferences->quitAppAfter ? "yes" : "no");
+            }
             goto DispatchDeferredCleanup;
 
         case SDL_APP_WILLENTERBACKGROUND:
@@ -3271,6 +3305,10 @@ void Session::exec()
                 needsPostDecoderCreationCapture = false;
             }
 
+            if (DebugMode::isEnabled()) {
+                logDebugStreamSummary();
+            }
+
             // Request an IDR frame to complete the reset
             LiRequestIdrFrame();
 
@@ -3347,6 +3385,7 @@ void Session::exec()
     }
 
 DispatchDeferredCleanup:
+    DebugMode::stopStreamHeartbeat();
     m_OverlayManager.setStatusMessage(Overlay::StatusSource::HostLaunch, "");
     m_HostLaunchWarning.clear();
     // Switch back to synchronous logging mode
@@ -3421,6 +3460,82 @@ DispatchDeferredCleanup:
     // When it is complete, it will release our s_ActiveSessionSemaphore
     // reference.
     QThreadPool::globalInstance()->start(new DeferredSessionCleanupTask(this));
+}
+
+static QString debugVideoFormatName(int format)
+{
+    QString name;
+    if (format & VIDEO_FORMAT_MASK_H264) name = "H.264";
+    else if (format & VIDEO_FORMAT_MASK_H265) name = "HEVC";
+    else if (format & VIDEO_FORMAT_MASK_AV1) name = "AV1";
+    else if (format & VIDEO_FORMAT_MASK_PYROWAVE) name = "PyroWave";
+    else if (format & VIDEO_FORMAT_MASK_MPEG2) name = "MPEG-2";
+    else name = "unknown";
+    name += (format & VIDEO_FORMAT_MASK_10BIT) ? " 10-bit" : " 8-bit";
+    name += (format & VIDEO_FORMAT_MASK_YUV444) ? " 4:4:4" : " 4:2:0";
+    return name;
+}
+
+void Session::logDebugStreamSummary()
+{
+    QStringList parts;
+    parts << QString("requested %1x%2@%3 %4 kbps (codec setting %5, decoder setting %6, renderer setting %7, window mode %8)")
+                 .arg(m_Preferences->width).arg(m_Preferences->height).arg(m_Preferences->fps)
+                 .arg(m_Preferences->bitrateKbps).arg(int(m_Preferences->videoCodecConfig))
+                 .arg(int(m_Preferences->videoDecoderSelection)).arg(int(m_Preferences->rendererSelection))
+                 .arg(int(m_Preferences->windowMode));
+    parts << QString("sent to host %1x%2@%3 %4 kbps")
+                 .arg(m_StreamConfig.width).arg(m_StreamConfig.height).arg(m_StreamConfig.fps).arg(m_StreamConfig.bitrate);
+    parts << QString("host stream %1x%2@%3 format 0x%4 (%5)")
+                 .arg(m_ActiveVideoWidth).arg(m_ActiveVideoHeight).arg(m_ActiveVideoFrameRate)
+                 .arg(m_ActiveVideoFormat, 0, 16).arg(debugVideoFormatName(m_ActiveVideoFormat));
+    parts << QString("decoder %1, color space %2, range %3")
+                 .arg(m_VideoDecoder && m_VideoDecoder->isHardwareAccelerated() ? "hardware" : "software")
+                 .arg(m_StreamConfig.colorSpace)
+                 .arg(m_StreamConfig.colorRange == COLOR_RANGE_FULL ? "full" : "limited");
+    parts << QString("HDR requested %1, host HDR mode %2")
+                 .arg(m_Preferences->enableHdr ? "yes" : "no")
+                 .arg(LiGetCurrentHostDisplayHdrMode() ? "on" : "off");
+    parts << QString("VRR requested %1, active %2, V-sync %3, frame pacing %4, refresh %5 Hz")
+                 .arg(m_Preferences->enableVrr ? "yes" : "no")
+                 .arg(m_PresentationSettings.enableVrr ? "yes" : "no")
+                 .arg(m_PresentationSettings.effectiveVsync ? "on" : "off")
+                 .arg(m_PresentationSettings.enableFramePacing ? "on" : "off")
+                 .arg(m_PresentationSettings.refreshRate);
+
+    if (m_Window != nullptr) {
+        int w = 0, h = 0, pw = 0, ph = 0;
+        SDL_GetWindowSize(m_Window, &w, &h);
+#if SDL_VERSION_ATLEAST(2, 26, 0)
+        SDL_GetWindowSizeInPixels(m_Window, &pw, &ph);
+#endif
+        const int displayIndex = SDL_GetWindowDisplayIndex(m_Window);
+        QString window = QString("window %1x%2 (pixels %3x%4) %5 on display %6")
+                             .arg(w).arg(h).arg(pw).arg(ph)
+                             .arg((SDL_GetWindowFlags(m_Window) & SDL_WINDOW_FULLSCREEN) ? "fullscreen" : "windowed")
+                             .arg(displayIndex);
+        SDL_DisplayMode mode;
+        if (displayIndex >= 0 && SDL_GetCurrentDisplayMode(displayIndex, &mode) == 0) {
+            const char* displayName = SDL_GetDisplayName(displayIndex);
+            window += QString(" \"%1\" mode %2x%3@%4")
+                          .arg(displayName ? displayName : "?").arg(mode.w).arg(mode.h).arg(mode.refresh_rate);
+        }
+        if (displayIndex >= 0 && SDL_GetDesktopDisplayMode(displayIndex, &mode) == 0) {
+            window += QString(" (desktop %1x%2@%3)").arg(mode.w).arg(mode.h).arg(mode.refresh_rate);
+        }
+        float ddpi = 0;
+        if (displayIndex >= 0 && SDL_GetDisplayDPI(displayIndex, &ddpi, nullptr, nullptr) == 0) {
+            window += QString(" %1 dpi").arg(ddpi, 0, 'f', 0);
+        }
+        parts << window;
+    }
+    parts << QString("SDL video driver %1, Qt platform %2")
+                 .arg(SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "none")
+                 .arg(QGuiApplication::platformName());
+
+    const QString summary = parts.join("; ");
+    DebugMode::setLastStreamSummary(summary);
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "[debug] stream: %s", qPrintable(summary));
 }
 
 QString Session::vrrCalibrationContext() const

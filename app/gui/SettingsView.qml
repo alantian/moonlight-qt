@@ -10,6 +10,7 @@ import SdlGamepadKeyNavigation 1.0
 import SystemProperties 1.0
 import PyroWaveCalibrator 1.0
 import NetworkBuffers 1.0
+import DebugLogs 1.0
 
 Flickable {
     id: settingsPage
@@ -3084,6 +3085,81 @@ Flickable {
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Shows planned, submitted and displayed frame intervals in separate lanes during VRR streaming, so you can see where a stutter starts. Variation under 1 ms is drawn flat.") + "\n\n" +
                                   qsTr("You can toggle it at any time while streaming using Ctrl+Alt+Shift+F or Select+L1+R1+Y (Triangle).")
+                }
+            }
+        }
+
+        GroupBox {
+            id: debugLoggingGroupBox
+            width: (parent.width - (parent.leftPadding + parent.rightPadding))
+            padding: 12
+            title: "<font color=\"skyblue\">" + qsTr("Debug logging") + "</font>"
+            font.pointSize: 12
+
+            Column {
+                anchors.fill: parent
+                spacing: 5
+
+                CheckBox {
+                    id: debugLoggingCheck
+                    width: parent.width
+                    text: qsTr("Enable debug logging")
+                    font.pointSize: 12
+                    checked: DebugLogs.debugLogging
+                    onCheckedChanged: {
+                        DebugLogs.debugLogging = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 10000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Writes detailed logs for troubleshooting: decoder and renderer selection, stream format, display/HDR/VRR state, keyboard shortcuts and a frame-flow heartbeat every 5 seconds while streaming.") + "\n\n" +
+                                  qsTr("Takes effect immediately; restart Moonlight to also capture startup and graphics-backend details. You can also start Moonlight with --debug or MOONLIGHT_DEBUG=1.")
+                }
+
+                Label {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    visible: DebugLogs.forcedBy.length > 0
+                    text: qsTr("Debug logging is on for this run (%1).").arg(DebugLogs.forcedBy)
+                }
+
+                Label {
+                    width: parent.width
+                    wrapMode: Text.WrapAnywhere
+                    textFormat: Text.PlainText
+                    text: DebugLogs.logFilePath.length > 0 ?
+                              qsTr("Current log file: %1").arg(DebugLogs.logFilePath) :
+                              qsTr("Logging to the console. Enable debug logging to also write a log file in %1").arg(DebugLogs.logFolder)
+                }
+
+                Row {
+                    spacing: 5
+
+                    Button {
+                        text: qsTr("Open log folder")
+                        onClicked: DebugLogs.openLogFolder()
+                    }
+
+                    Button {
+                        text: DebugLogs.exporting ? qsTr("Exporting...") : qsTr("Export logs (ZIP)")
+                        enabled: !DebugLogs.exporting
+                        onClicked: DebugLogs.exportLogs()
+                    }
+                }
+
+                Label {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    text: qsTr("The ZIP contains the 5 most recent logs and basic system information, with host IP addresses and pairing data removed. It is saved to your Desktop. Nothing is uploaded.")
+                }
+
+                Label {
+                    width: parent.width
+                    wrapMode: Text.WrapAnywhere
+                    textFormat: Text.PlainText
+                    visible: text.length > 0
+                    text: DebugLogs.status
                 }
             }
         }

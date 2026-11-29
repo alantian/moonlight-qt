@@ -1,4 +1,5 @@
 #include "streaming/session.h"
+#include "diagnostics/debugmode.h"
 
 #include <Limelight.h>
 #include "SDL_compat.h"
@@ -28,6 +29,10 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
     case KeyComboQuit:
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                     "Detected quit key combo");
+        if (DebugMode::isEnabled()) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "[debug] Quit path: disconnecting stream via key combo (Moonlight keeps running)");
+        }
 
         // Push a quit event to the main loop
         SDL_Event event;
@@ -159,6 +164,10 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
     case KeyComboQuitAndExit:
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                     "Detected quitAndExit key combo");
+        if (DebugMode::isEnabled()) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "[debug] Quit path: disconnecting stream and exiting Moonlight via key combo");
+        }
 
         // Indicate that we want to exit afterwards
         Session::get()->setShouldExit(true);
@@ -214,6 +223,24 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
         return;
     }
 
+    if (DebugMode::isEnabled() && event->state == SDL_PRESSED) {
+        // Log shortcut-like presses (two or more of Ctrl/Alt/Shift/GUI held),
+        // so a shortcut that "does nothing" can be traced.
+        const int held = !!(event->keysym.mod & KMOD_CTRL) + !!(event->keysym.mod & KMOD_ALT) +
+                         !!(event->keysym.mod & KMOD_SHIFT) + !!(event->keysym.mod & KMOD_GUI);
+        if (held >= 2) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "[debug] Key combo: %s%s%s%s'%s' (keycode 0x%x, scancode %d, mod 0x%x)",
+                        (event->keysym.mod & KMOD_CTRL) ? "Ctrl+" : "",
+                        (event->keysym.mod & KMOD_ALT) ? "Alt+" : "",
+                        (event->keysym.mod & KMOD_SHIFT) ? "Shift+" : "",
+                        (event->keysym.mod & KMOD_GUI) ? "GUI+" : "",
+                        SDL_GetKeyName(event->keysym.sym),
+                        (unsigned)event->keysym.sym, (int)event->keysym.scancode,
+                        (unsigned)event->keysym.mod);
+        }
+    }
+
     // Check for our special key combos
     if ((event->state == SDL_PRESSED) &&
             (event->keysym.mod & KMOD_CTRL) &&
@@ -232,6 +259,10 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
 
         for (int i = 0; i < KeyComboMax; i++) {
             if (m_SpecialKeyCombos[i].enabled && event->keysym.sym == m_SpecialKeyCombos[i].keyCode) {
+                if (DebugMode::isEnabled()) {
+                    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                                "[debug] Ctrl+Alt+Shift combo %d matched by keycode", (int)m_SpecialKeyCombos[i].keyCombo);
+                }
                 performSpecialKeyCombo(m_SpecialKeyCombos[i].keyCombo);
                 return;
             }
@@ -239,9 +270,19 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
 
         for (int i = 0; i < KeyComboMax; i++) {
             if (m_SpecialKeyCombos[i].enabled && event->keysym.scancode == m_SpecialKeyCombos[i].scanCode) {
+                if (DebugMode::isEnabled()) {
+                    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                                "[debug] Ctrl+Alt+Shift combo %d matched by scancode", (int)m_SpecialKeyCombos[i].keyCombo);
+                }
                 performSpecialKeyCombo(m_SpecialKeyCombos[i].keyCombo);
                 return;
             }
+        }
+
+        if (DebugMode::isEnabled()) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "[debug] Ctrl+Alt+Shift+'%s' is not a Moonlight shortcut (or is disabled); forwarding to host",
+                        SDL_GetKeyName(event->keysym.sym));
         }
     }
 
