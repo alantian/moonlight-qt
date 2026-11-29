@@ -39,7 +39,7 @@ done
 [ "$(uname -s)" = "Darwin" ] || die "this script is for macOS"
 need hdiutil; need ditto; need xattr
 
-WORK="$(mktemp -d -t moonlight-install)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/moonlight-install.XXXXXX")"
 MOUNT=""
 cleanup() {
   if [ -n "$MOUNT" ]; then hdiutil detach -quiet "$MOUNT" >/dev/null 2>&1 || true; fi
@@ -94,15 +94,32 @@ if pgrep -xq Moonlight; then
 fi
 
 TARGET="$DEST/Moonlight.app"
+if [ ! -e "$TARGET" ] && [ -d "$DEST/.Moonlight.app.old" ]; then
+  echo ">> restoring the app left aside by an interrupted run"
+  mv "$DEST/.Moonlight.app.old" "$TARGET" 2>/dev/null || sudo mv "$DEST/.Moonlight.app.old" "$TARGET"
+fi
 SUDO=""
 if [ ! -w "$DEST" ] || { [ -e "$TARGET" ] && [ ! -w "$TARGET" ]; }; then
   echo ">> $DEST is not writable; using sudo"
   SUDO="sudo"
 fi
+# Re-run safe: copy next to the target first, then swap, so an interruption never leaves
+# /Applications without a working Moonlight.app. Leftovers from an interrupted run are removed.
+STAGE="$DEST/.Moonlight.app.installing"
+OLD="$DEST/.Moonlight.app.old"
+$SUDO rm -rf "$STAGE" "$OLD"
 echo ">> installing to $TARGET"
-$SUDO rm -rf "$TARGET"
-$SUDO ditto "$APP" "$TARGET"
-$SUDO xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null || true
+$SUDO ditto "$APP" "$STAGE"
+$SUDO xattr -dr com.apple.quarantine "$STAGE" 2>/dev/null || true
+if [ -e "$TARGET" ]; then
+  $SUDO mv "$TARGET" "$OLD"
+fi
+if ! $SUDO mv "$STAGE" "$TARGET"; then
+  # Put the previous version back if the swap failed
+  [ -e "$OLD" ] && $SUDO mv "$OLD" "$TARGET"
+  die "failed to move the new app into place"
+fi
+$SUDO rm -rf "$OLD"
 
 VERSION="$(defaults read "$TARGET/Contents/Info" CFBundleShortVersionString 2>/dev/null || echo '?')"
 echo ">> installed Moonlight $VERSION"
