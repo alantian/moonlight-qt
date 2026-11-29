@@ -55,9 +55,10 @@ if (Test-Path $Destination) {
 }
 New-Item -ItemType Directory -Force $Destination | Out-Null
 
-# PyroWave: the library, its C API, the checked-in SPIR-V, the bitstream spec and
-# the upstream C API / interop tests. Development tools, evaluation data, the
-# Metal port and sample assets are dropped.
+# PyroWave: the library, its C API, the checked-in SPIR-V, the bitstream spec,
+# the upstream C API / interop tests and the native Metal port (macOS decoder;
+# its MSL is embedded in a committed header). Development tools, evaluation
+# data, the Metal port's Xcode project and sample assets are dropped.
 $pyroKeep = @(
     "CMakeLists.txt", "LICENSE", "README.md", "checkout_granite.sh", "slangmosh.sh",
     "link.T", "pyrowave-shared.def", "pyrowave.h", "pyrowave_c.cpp",
@@ -70,9 +71,10 @@ $pyroKeep = @(
 foreach ($item in $pyroKeep) {
     Copy-Item (Join-Path $pyroSrc $item) (Join-Path $Destination $item)
 }
-foreach ($dir in @("bitstream", "shaders", "pkg-config")) {
+foreach ($dir in @("bitstream", "shaders", "pkg-config", "metal")) {
     Copy-Item -Recurse (Join-Path $pyroSrc $dir) (Join-Path $Destination $dir)
 }
+Remove-Item -Recurse -Force (Join-Path $Destination "metal\pyrowave.xcodeproj")
 New-Item -ItemType Directory -Force (Join-Path $Destination "eval-results") | Out-Null
 Copy-Item (Join-Path $pyroSrc "eval-results\pyrowave_regression_results.h") (Join-Path $Destination "eval-results")
 
@@ -142,6 +144,11 @@ Local patch 0011-macos-portability.patch uses monotonic nanosleep waits on Darwi
 and permits MoltenVK's native subgroup width for the vendored SPIR-V 1.3
 programs. It does not request unsupported required-subgroup-size stages and
 retains the ordinary native-size contract by omitting the varying-size flag.
+
+metal/ is upstream's native Metal port at the same commit (same bitstream; it
+was last synchronized with the Vulkan decoder before this commit). macOS builds
+compile its decoder through pyrowave-metal.pro. Local patch
+0012-metal-decoder-reject-short-block.patch applies 0003's parser fix to it.
 "@ | Set-Content -Encoding utf8 (Join-Path (Split-Path $Destination) "VENDOR.txt")
 
 Write-Host "PyroWave vendored into $Destination"

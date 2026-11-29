@@ -1,0 +1,27 @@
+Reject blocks shorter than their header in the Metal BitstreamParser.
+
+The Metal port has the same parser loop as Decoder::push_packet (see
+0003-decoder-reject-short-block.patch): a duplicate block_index with
+payload_words == 0 returns early from decode_packet() and the parse cursor
+never advances, so hostile or corrupted network input spins the decoder
+forever. Decoding of valid streams is unchanged.
+
+--- a/metal/pyrowave_bitstream.cpp
++++ b/metal/pyrowave_bitstream.cpp
+@@ -202,6 +202,16 @@
+ 		}
+ 
+ 		size_t packet_size = header->payload_words * sizeof(uint32_t);
++
++		// A block is at least its own header. Without this check a duplicate
++		// block_index with payload_words == 0 passes decode_packet()'s duplicate
++		// early-out and the cursor never advances, spinning the decoder forever
++		// on network input (same fix as 0003 for the Vulkan decoder).
++		if (header->payload_words < sizeof(*header) / sizeof(uint32_t))
++		{
++			PYROWAVE_LOGE("payload_words (%u) is smaller than the block header.\n", unsigned(header->payload_words));
++			return false;
++		}
+ 
+ 		if (packet_size > size)
+ 		{
