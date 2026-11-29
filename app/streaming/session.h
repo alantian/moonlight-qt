@@ -15,6 +15,9 @@
 #include "hostruntimecontrol.h"
 #include "video/clientpacingwarning.h"
 #include "diagnostics/diagnosticcapture.h"
+#if defined(Q_OS_DARWIN) && defined(HAVE_FFMPEG)
+#include "video/ffmpeg-renderers/macdisplaytiming.h"
+#endif
 
 class SupportedVideoFormatList : public QList<int>
 {
@@ -251,9 +254,14 @@ private:
 
     bool pyroWaveDecodable(SDL_Window* testWindow);
 
-    bool populateDecoderProperties(SDL_Window* window);
+    bool populateDecoderProperties(SDL_Window* window, int frameRate, bool probeMacUltraLowLatency = false);
 
     void snapshotPresentationSettings(SDL_Window* window);
+
+#if defined(Q_OS_DARWIN) && defined(HAVE_FFMPEG)
+    void qualifyMacUltraLowLatencyVrr();
+    bool invalidateMacUltraLowLatencyVrrIfDisplayChanged();
+#endif
 
     IAudioRenderer* createAudioRenderer(const POPUS_MULTISTREAM_CONFIGURATION opusConfig);
 
@@ -263,9 +271,10 @@ private:
 
     int getAudioRendererCapabilities(int audioConfiguration);
 
-    void getWindowDimensions(int desiredWidth, int desiredHeight, bool onlyPixelPerfect,
-                             int& x, int& y,
-                             int& width, int& height);
+    int getWindowDimensions(int desiredWidth, int desiredHeight, bool onlyPixelPerfect,
+                            int& x, int& y,
+                            int& width, int& height);
+    SDL_Window* createStreamWindow(int x, int y, int width, int height, Uint32 flags);
 
     void toggleFullscreen();
 
@@ -371,6 +380,9 @@ private:
     StreamingPreferences* m_Preferences;
     ClientPacingWarning m_ClientPacingWarning;
     PresentationSettings m_PresentationSettings;
+#if defined(Q_OS_DARWIN) && defined(HAVE_FFMPEG)
+    MacDisplayTiming m_MacUltraLowLatencyTarget;
+#endif
     std::unique_ptr<DiagnosticCapture> m_DiagnosticCapture;
     bool m_IsFullScreen;
     bool m_HevcPacingAlternative = false;
