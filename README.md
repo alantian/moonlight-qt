@@ -37,6 +37,7 @@ curl -fsSL https://raw.githubusercontent.com/alantian/moonlight-qt/vibe/scripts/
 **Video & pacing**
 - VRR frame pacer (off by default) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
 - Video Super Resolution: NVIDIA RTX VSR / Intel VPE on Windows — from [qiin2333/moonlight-qt](https://github.com/qiin2333/moonlight-qt); sharper Lanczos upscaling on Linux (off by default)
+- Fix: Vulkan renderer no longer deadlocks on the first frame (black screen and unquittable app on macOS); this is an upstream bug, and the fix is kept ready for upstream on [`upstream-fix/plvk-colorspace-hint-deadlock`](https://github.com/alantian/moonlight-qt/compare/master...upstream-fix/plvk-colorspace-hint-deadlock)
 
 **Controllers**
 - DualSense waveform haptics and speaker audio — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt); audio device opened only while the host sends haptics
