@@ -177,7 +177,7 @@ void Session::clStageFailed(int stage, int errorCode)
             !LiIsHostPyroWaveCapable()) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                     "RTSP handshake failed while requesting PyroWave only, and the host did not "
-                    "confirm PyroWave (DESCRIBE markers). If it persists, choose another video codec for this host.");
+                    "confirm PyroWave (DESCRIBE markers). Choose another video codec for this host.");
     }
 
     // Perform the port test now, while we're on the async connection thread and not blocking the UI.
@@ -1431,9 +1431,13 @@ bool Session::initialize(QQuickWindow* qtWindow)
         // A host can advertise PyroWave in serverinfo yet leave it out of its
         // RTSP DESCRIBE response. Also offer the standard codec this launch
         // would use without PyroWave, so it falls back instead of failing.
+        // The launch HDR mode follows the offered formats, so an 8-bit PyroWave
+        // launch only takes an 8-bit fallback (HDR mode as for PyroWave alone).
         if (m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) {
+            const bool pyroWave10Bit = (m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_10BIT) != 0;
             for (const int format : m_SupportedVideoFormats) {
-                if (!(format & VIDEO_FORMAT_MASK_PYROWAVE)) {
+                if (!(format & VIDEO_FORMAT_MASK_PYROWAVE) &&
+                        (pyroWave10Bit || !(format & VIDEO_FORMAT_MASK_10BIT))) {
                     m_StreamConfig.supportedVideoFormats |= format;
                     break;
                 }
