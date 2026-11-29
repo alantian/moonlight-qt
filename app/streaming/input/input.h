@@ -5,6 +5,9 @@
 
 #include "SDL_compat.h"
 #include "dualsensetriggers.h"
+#include "rumbleshaper.h"
+
+#include <memory>
 
 
 
@@ -48,6 +51,9 @@ struct GamepadState {
 #define MAX_GAMEPADS 16
 
 #define MAX_FINGERS 2
+
+// Pushed by the Haptic rumble feel timer when a transient boost ends (handled by Session)
+#define SDL_CODE_GAMECONTROLLER_RUMBLE_BOOST_END 106
 
 #define GAMEPAD_HAPTIC_METHOD_NONE 0
 #define GAMEPAD_HAPTIC_METHOD_LEFTRIGHT 1
@@ -98,6 +104,8 @@ public:
     void rumble(uint16_t controllerNumber, uint16_t lowFreqMotor, uint16_t highFreqMotor);
 
     void rumbleTriggers(uint16_t controllerNumber, uint16_t leftTrigger, uint16_t rightTrigger);
+
+    void rumbleBoostEnd(uint16_t controllerNumber, uint16_t generation);
 
     void setMotionEventState(uint16_t controllerNumber, uint8_t motionType, uint16_t reportRateHz);
 
@@ -162,6 +170,18 @@ private:
 
     GamepadState* findOutputStateForPlayer(uint16_t controllerNumber);
 
+    void dispatchRumble(uint16_t controllerNumber, uint16_t lowFreqMotor, uint16_t highFreqMotor);
+
+    void dispatchRumbleTriggers(uint16_t controllerNumber, uint16_t leftTrigger, uint16_t rightTrigger);
+
+    void shapedRumble(uint16_t controllerNumber, bool motors, bool triggers);
+
+    void scheduleRumbleBoostEnd(uint16_t controllerNumber, int64_t nowMs);
+
+    static
+    Uint32
+    rumbleBoostEndTimerCallback(Uint32 interval, void* param);
+
     void sendControllerArrival(GamepadState* state);
 
     void sendGamepadState(GamepadState* state);
@@ -209,6 +229,14 @@ private:
 
     int m_GamepadMask;
     GamepadState m_GamepadState[MAX_GAMEPADS];
+
+    // Null unless the user changed Rumble feel or Controller rumble intensity (stock rumble)
+    std::unique_ptr<RumbleShaper> m_RumbleShaper;
+    // Haptic feel boost-end replay, per host controller number
+    SDL_TimerID m_RumbleBoostTimer[MAX_GAMEPADS];
+    uint16_t m_RumbleBoostGeneration[MAX_GAMEPADS];
+    bool m_RumbleBoostMotors[MAX_GAMEPADS];
+    bool m_RumbleBoostTriggers[MAX_GAMEPADS];
     QSet<uint32_t> m_KeysDown;
     bool m_FakeMouseCaptureActive;
     bool m_KeyboardCaptureActive;

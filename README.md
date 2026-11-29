@@ -45,6 +45,7 @@ curl -fsSL https://raw.githubusercontent.com/alantian/moonlight-qt/vibe/scripts/
 
 **Controllers**
 - DualSense waveform haptics and speaker audio — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt); audio device opened only while the host sends haptics
+- Controller rumble intensity (0–200 %) and a "Haptic" rumble feel (default: rumble exactly as the host sends it) — ported from [Delos](https://github.com/DELOS-STREAM/DELOS-android) via the Android fork
 
 **Audio**
 - macOS spatial audio for 5.1/7.1 streams on headphones and built-in speakers via a native CoreAudio renderer (Settings > Spatial audio, off by default) — from [andygrundman/moonlight-qt](https://github.com/andygrundman/moonlight-qt)

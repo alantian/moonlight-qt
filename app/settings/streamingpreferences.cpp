@@ -2,6 +2,7 @@
 #include "pyrowavebitrate.h"
 #include "utils.h"
 #include "streaming/vrrratepolicy.h"
+#include "streaming/input/rumbleshaper.h"
 #include "diagnostics/diagnosticcapture.h"
 
 #include <QSettings>
@@ -62,6 +63,8 @@
 #define SER_RICHPRESENCE "richpresence"
 #define SER_GAMEPADMOUSE "gamepadmouse"
 #define SER_DUALSENSEHAPTICS "dualsensehaptics"
+#define SER_RUMBLEFEEL "rumblefeel"
+#define SER_CONTROLLERRUMBLEINTENSITY "controllerrumbleintensity"
 #define SER_DEFAULTVER "defaultver"
 #define SER_PACKETSIZE "packetsize"
 #define SER_PYROWAVEPACE "pyrowavepacembps"
@@ -255,6 +258,12 @@ void StreamingPreferences::reload()
     muteOnFocusLoss = settings.value(SER_MUTEONFOCUSLOSS, false).toBool();
     backgroundGamepad = settings.value(SER_BACKGROUNDGAMEPAD, false).toBool();
     dualSenseHaptics = settings.value(SER_DUALSENSEHAPTICS, true).toBool();
+    rumbleFeel = settings.value(SER_RUMBLEFEEL, RumbleShaper::FEEL_ORIGINAL).toString();
+    if (rumbleFeel != QLatin1String(RumbleShaper::FEEL_HAPTIC)) {
+        rumbleFeel = RumbleShaper::FEEL_ORIGINAL;
+    }
+    controllerRumbleIntensity = RumbleShaper::clampIntensity(
+                settings.value(SER_CONTROLLERRUMBLEINTENSITY, RumbleShaper::INTENSITY_DEFAULT).toInt());
     reverseScrollDirection = settings.value(SER_REVERSESCROLL, false).toBool();
     swapFaceButtons = settings.value(SER_SWAPFACEBUTTONS, false).toBool();
     keepAwake = settings.value(SER_KEEPAWAKE, true).toBool();
@@ -505,6 +514,8 @@ void StreamingPreferences::save()
     settings.setValue(SER_MUTEONFOCUSLOSS, muteOnFocusLoss);
     settings.setValue(SER_BACKGROUNDGAMEPAD, backgroundGamepad);
     settings.setValue(SER_DUALSENSEHAPTICS, dualSenseHaptics);
+    settings.setValue(SER_RUMBLEFEEL, rumbleFeel);
+    settings.setValue(SER_CONTROLLERRUMBLEINTENSITY, controllerRumbleIntensity);
     settings.setValue(SER_REVERSESCROLL, reverseScrollDirection);
     settings.setValue(SER_SWAPFACEBUTTONS, swapFaceButtons);
     settings.setValue(SER_CAPTURESYSKEYS, captureSysKeysMode);

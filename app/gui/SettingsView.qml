@@ -2968,6 +2968,83 @@ Flickable {
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Plays the host's DualSense voice-coil haptics and controller speaker audio on a DualSense or DualSense Edge connected over USB or Bluetooth. Hosts without support fall back to normal rumble.")
                 }
+
+                // Rumble feel and controller rumble intensity: same setting names, values,
+                // defaults and wording as the Android client (after DELOS-STREAM/DELOS-android)
+                Label {
+                    width: parent.width
+                    id: rumbleFeelTitle
+                    text: qsTr("Rumble feel")
+                    font.pointSize: 12
+                    wrapMode: Text.Wrap
+                }
+
+                AutoResizingComboBox {
+                    // ignore setting the index at first, and actually set it when the component is loaded
+                    Component.onCompleted: {
+                        var saved = StreamingPreferences.rumbleFeel
+
+                        currentIndex = 0
+                        for (var i = 0; i < rumbleFeelListModel.count; i++) {
+                            if (rumbleFeelListModel.get(i).val === saved) {
+                                currentIndex = i
+                                break
+                            }
+                        }
+
+                        activated(currentIndex)
+                    }
+
+                    id: rumbleFeelComboBox
+                    textRole: "text"
+                    model: ListModel {
+                        id: rumbleFeelListModel
+                        // Values are the stored identities shared with Android/DELOS; never rename them
+                        ListElement {
+                            text: qsTr("Original")
+                            val: "ORIGINAL"
+                        }
+                        ListElement {
+                            text: qsTr("Haptic")
+                            val: "haptic"
+                        }
+                    }
+                    // ::onActivated must be used, as it only listens for when the index is changed by a human
+                    onActivated : {
+                        StreamingPreferences.rumbleFeel = rumbleFeelListModel.get(currentIndex).val
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("How game rumble feels on the controller. Original plays it as the host sends it. Haptic lifts quiet detail and preserves short transients for a crisp, DualSense-like feel.")
+                }
+
+                Label {
+                    width: parent.width
+                    id: controllerRumbleIntensityTitle
+                    text: qsTr("Controller rumble intensity: %1%").arg(controllerRumbleIntensitySlider.value)
+                    font.pointSize: 12
+                    wrapMode: Text.Wrap
+                }
+
+                Slider {
+                    id: controllerRumbleIntensitySlider
+                    width: Math.min(parent.width, 400)
+                    from: 0
+                    to: 200
+                    stepSize: 5
+                    snapMode: "SnapAlways"
+                    value: StreamingPreferences.controllerRumbleIntensity
+                    onMoved: {
+                        StreamingPreferences.controllerRumbleIntensity = value
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Scales controller and trigger rumble after Rumble feel. 100% is original strength; 0% turns it off. Does not change native DualSense haptics.")
+                }
             }
         }
 

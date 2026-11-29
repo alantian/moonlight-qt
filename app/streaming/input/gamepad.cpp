@@ -954,6 +954,90 @@ void SdlInputHandler::rumble(unsigned short controllerNumber, unsigned short low
         return;
     }
 
+    if (!m_RumbleShaper) {
+        // Stock rumble: the host's values go straight to the controller
+        dispatchRumble(controllerNumber, lowFreqMotor, highFreqMotor);
+        return;
+    }
+
+    m_RumbleShaper->setRaw(controllerNumber, RumbleShaper::CHANNEL_LOW, lowFreqMotor);
+    m_RumbleShaper->setRaw(controllerNumber, RumbleShaper::CHANNEL_HIGH, highFreqMotor);
+    shapedRumble(controllerNumber, true, false);
+}
+
+void SdlInputHandler::shapedRumble(uint16_t controllerNumber, bool motors, bool triggers)
+{
+    int64_t now = SDL_GetTicks();
+    if (motors) {
+        uint16_t feltLow = m_RumbleShaper->feel(controllerNumber, RumbleShaper::CHANNEL_LOW, now);
+        uint16_t feltHigh = m_RumbleShaper->feel(controllerNumber, RumbleShaper::CHANNEL_HIGH, now);
+        dispatchRumble(controllerNumber, m_RumbleShaper->scale(feltLow), m_RumbleShaper->scale(feltHigh));
+    }
+    if (triggers) {
+        uint16_t feltLeft = m_RumbleShaper->feel(controllerNumber, RumbleShaper::CHANNEL_LEFT_TRIGGER, now);
+        uint16_t feltRight = m_RumbleShaper->feel(controllerNumber, RumbleShaper::CHANNEL_RIGHT_TRIGGER, now);
+        dispatchRumbleTriggers(controllerNumber, m_RumbleShaper->scale(feltLeft), m_RumbleShaper->scale(feltRight));
+    }
+    scheduleRumbleBoostEnd(controllerNumber, now);
+}
+
+// The Haptic feel's transient boost ends without a host event, so replay the held values then.
+void SdlInputHandler::scheduleRumbleBoostEnd(uint16_t controllerNumber, int64_t nowMs)
+{
+    if (m_RumbleBoostTimer[controllerNumber] != 0) {
+        SDL_RemoveTimer(m_RumbleBoostTimer[controllerNumber]);
+        m_RumbleBoostTimer[controllerNumber] = 0;
+    }
+
+    // Invalidates a boost-end event that is already queued
+    uint16_t generation = ++m_RumbleBoostGeneration[controllerNumber];
+
+    int64_t delay = m_RumbleShaper->nextBoostEndMs(controllerNumber, nowMs);
+    if (delay < 0) {
+        return;
+    }
+
+    m_RumbleBoostMotors[controllerNumber] =
+            m_RumbleShaper->isBoosting(controllerNumber, RumbleShaper::CHANNEL_LOW, nowMs) ||
+            m_RumbleShaper->isBoosting(controllerNumber, RumbleShaper::CHANNEL_HIGH, nowMs);
+    m_RumbleBoostTriggers[controllerNumber] =
+            m_RumbleShaper->isBoosting(controllerNumber, RumbleShaper::CHANNEL_LEFT_TRIGGER, nowMs) ||
+            m_RumbleShaper->isBoosting(controllerNumber, RumbleShaper::CHANNEL_RIGHT_TRIGGER, nowMs);
+
+    // The timer runs on SDL's timer thread, so it only queues an event for the main thread
+    m_RumbleBoostTimer[controllerNumber] =
+            SDL_AddTimer((Uint32)delay, rumbleBoostEndTimerCallback,
+                         (void*)(uintptr_t)(((uint32_t)generation << 16) | controllerNumber));
+}
+
+Uint32 SdlInputHandler::rumbleBoostEndTimerCallback(Uint32, void* param)
+{
+    uint32_t packed = (uint32_t)(uintptr_t)param;
+
+    SDL_Event event = {};
+    event.type = SDL_USEREVENT;
+    event.user.code = SDL_CODE_GAMECONTROLLER_RUMBLE_BOOST_END;
+    event.user.data1 = (void*)(uintptr_t)(packed & 0xFFFF);
+    event.user.data2 = (void*)(uintptr_t)(packed >> 16);
+    SDL_PushEvent(&event);
+
+    // One-shot
+    return 0;
+}
+
+void SdlInputHandler::rumbleBoostEnd(uint16_t controllerNumber, uint16_t generation)
+{
+    if (!m_RumbleShaper || controllerNumber >= MAX_GAMEPADS ||
+            generation != m_RumbleBoostGeneration[controllerNumber]) {
+        return;
+    }
+
+    m_RumbleBoostTimer[controllerNumber] = 0;
+    shapedRumble(controllerNumber, m_RumbleBoostMotors[controllerNumber], m_RumbleBoostTriggers[controllerNumber]);
+}
+
+void SdlInputHandler::dispatchRumble(uint16_t controllerNumber, uint16_t lowFreqMotor, uint16_t highFreqMotor)
+{
     // Native waveform playback takes precedence over legacy rumble.
     if (DualSenseHaptics::playing(controllerNumber)) {
         return;
@@ -1019,6 +1103,18 @@ void SdlInputHandler::rumbleTriggers(uint16_t controllerNumber, uint16_t leftTri
         return;
     }
 
+    if (!m_RumbleShaper) {
+        dispatchRumbleTriggers(controllerNumber, leftTrigger, rightTrigger);
+        return;
+    }
+
+    m_RumbleShaper->setRaw(controllerNumber, RumbleShaper::CHANNEL_LEFT_TRIGGER, leftTrigger);
+    m_RumbleShaper->setRaw(controllerNumber, RumbleShaper::CHANNEL_RIGHT_TRIGGER, rightTrigger);
+    shapedRumble(controllerNumber, false, true);
+}
+
+void SdlInputHandler::dispatchRumbleTriggers(uint16_t controllerNumber, uint16_t leftTrigger, uint16_t rightTrigger)
+{
 #if SDL_VERSION_ATLEAST(2, 0, 14)
     GamepadState* state = findOutputStateForPlayer(controllerNumber);
     if (state != nullptr) {
