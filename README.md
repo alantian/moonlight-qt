@@ -33,6 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/alantian/moonlight-qt/vibe/scripts/
 **PyroWave codec**
 - PyroWave decoder/renderer and UDP link calibration on Windows (D3D11), Linux (Vulkan/libplacebo) and macOS (MoltenVK + Metal) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
 - Offered only when the host clearly advertises PyroWave (no clash with upstream's MPEG-2 values); follows host-side resolution caps
+- macOS: native Metal PyroWave decoding on Apple silicon with upstream's Metal port (same bitstream as Vibeshine; 4:4:4 and HDR; MoltenVK not loaded), MoltenVK on other Macs or with `PYROWAVE_MOLTENVK=1` — after [andygrundman/moonlight-qt](https://github.com/andygrundman/moonlight-qt/tree/andyg.macos-metal-frame-pacing-pyrowave2)
 
 **Video & pacing**
 - VRR frame pacer (off by default) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
@@ -41,6 +42,9 @@ curl -fsSL https://raw.githubusercontent.com/alantian/moonlight-qt/vibe/scripts/
 
 **Controllers**
 - DualSense waveform haptics and speaker audio — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt); audio device opened only while the host sends haptics
+
+**Audio**
+- macOS spatial audio for 5.1/7.1 streams on headphones and built-in speakers via a native CoreAudio renderer (Settings > Spatial audio, off by default) — from [andygrundman/moonlight-qt](https://github.com/andygrundman/moonlight-qt)
 
 **Connection**
 - Auto-reconnect after a dropped stream, with fresh input-encryption keys per attempt — from [qiin2333/moonlight-qt](https://github.com/qiin2333/moonlight-qt)

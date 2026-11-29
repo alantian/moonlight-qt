@@ -46,4 +46,10 @@
 #define pyrowave_get_api_version pyrowave_mtl_get_api_version
 #define pyrowave_result_to_string pyrowave_mtl_result_to_string
 
+// Entry points that only newer upstream revisions of the Metal port declare
+// (API 1.0), so the header also covers a later refresh of the vendored tree.
+#define pyrowave_device_report_performance_stats pyrowave_mtl_device_report_performance_stats
+#define pyrowave_encoder_encode_cpu pyrowave_mtl_encoder_encode_cpu
+#define pyrowave_encoder_encode_gpu pyrowave_mtl_encoder_encode_gpu
+
 #endif
