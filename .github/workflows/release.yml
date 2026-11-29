@@ -1,0 +1,63 @@
+# Publishes a GitHub Release with the CI-built binaries whenever the Build workflow succeeds
+# for a vibe tag (e.g. v6.2.0-vibe.1). Fork-only workflow (upstream publishes releases manually).
+name: Release
+on:
+  workflow_run:
+    workflows: [Build]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Build run id to publish
+        required: true
+      tag:
+        description: Tag name (e.g. v6.2.0-vibe.1)
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       contains(github.event.workflow_run.head_branch, '-vibe.'))
+    runs-on: ubuntu-latest
+    env:
+      RUN_ID: ${{ github.event.inputs.run_id || github.event.workflow_run.id }}
+      TAG: ${{ github.event.inputs.tag || github.event.workflow_run.head_branch }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ github.token }}
+          path: artifacts
+
+      - name: Collect release assets
+        shell: bash
+        run: |
+          mkdir -p dist
+          for d in artifacts/*/; do
+            name=$(basename "$d")
+            case "$name" in zDevDbgSyms*|lint-results*) continue ;; esac
+            files=("$d"*)
+            if [[ ${#files[@]} -eq 1 && -f "${files[0]}" ]]; then
+              cp "${files[0]}" dist/
+            else
+              (cd "$d" && zip -qr "$GITHUB_WORKSPACE/dist/$name.zip" .)
+            fi
+          done
+          ls -la dist
+
+      - name: Create GitHub Release
+        shell: bash
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && \
+            gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY" || \
+            gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "$TAG" \
+              --notes "Snapshot of the \`vibe\` fork built by CI (run $RUN_ID). See the README for what this fork adds over upstream. Builds pass CI on all platforms; report problems in this repository."
