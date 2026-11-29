@@ -20,7 +20,7 @@ enum OverlayType {
     OverlayMax
 };
 
-enum class StatusSource { Network, PacketLoss, ClientPacing, Mouse, HostLaunch, HostControl, Count };
+enum class StatusSource { Network, PacketLoss, ClientPacing, Mouse, HostLaunch, HostControl, StreamMenu, Count };
 
 class IOverlayRenderer
 {

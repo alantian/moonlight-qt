@@ -521,6 +521,13 @@ void OverlayManager::setStatusMessage(StatusSource source, const std::string& te
         const auto& hostControl = m_StatusMessages[static_cast<int>(StatusSource::HostControl)];
         if (!combined.empty() && !hostControl.empty()) combined += "\n\n";
         combined += hostControl;
+        // The in-stream menu replaces the other status text while it is open,
+        // keeping only the bitrate feedback below it
+        const auto& menu = m_StatusMessages[static_cast<int>(StatusSource::StreamMenu)];
+        if (!menu.empty()) {
+            combined = menu;
+            if (!hostControl.empty()) combined += "\n\n" + hostControl;
+        }
         auto& overlay = m_Overlays[OverlayStatusUpdate];
         if (combined == overlay.text && overlay.enabled == !combined.empty()) return;
         SDL_utf8strlcpy(overlay.text, combined.c_str(), sizeof(overlay.text));
