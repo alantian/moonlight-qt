@@ -255,7 +255,7 @@ struct Renderer {
             const bool compatible = pyrowave_create_device_by_compat(
                 0, 0, nullptr, nullptr,
                 reinterpret_cast<const pyrowave_luid*>(&description.AdapterLuid),
-                &decodeDevice) == PYROWAVE_SUCCESS;
+                VK_QUEUE_GLOBAL_PRIORITY_MEDIUM, &decodeDevice) == PYROWAVE_SUCCESS;
             // Adapter selection accepts a usable plane family. Each SDR/HDR
             // FormatTester then validates its actual format in Decoder::initialize.
             const bool interop = compatible &&
