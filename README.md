@@ -25,6 +25,7 @@ curl -fsSL https://raw.githubusercontent.com/alantian/moonlight-qt/vibe/scripts/
 - PlayStation controller hint (`psmap`) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
 - Sleep host from the PC tile menu (sleep request from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt))
 - Runtime bitrate change with Ctrl+Alt+Shift+Up/Down (above 500 Mbps on hosts that allow it)
+- Gamepad stream menu (Select+L1+R1+A, drawn in the status overlay): Increase / Decrease / Set Bitrate on Vibeshine hosts that advertise runtime bitrate, Disconnect and Quit App on every host — same items and gating as the Android and iOS stream menus
 - Host CPU/GPU/encoder metrics and frame-limiter info in the stats overlay
 - Remote Monitor / Remote Input tiles with clear labels, no quit prompt, extra-monitor support
 - Box-art cache keyed on the host's art version
