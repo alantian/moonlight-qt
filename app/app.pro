@@ -556,18 +556,20 @@ wayland {
 }
 
 # PyroWave decoding runs on Vulkan. Windows shares D3D11 surfaces; Linux
-# presents the decoded planes through libplacebo. Nonary's macOS path (MoltenVK
-# images exported to Metal, sources listed below) presents through its Metal
-# VRR presenter in vt_metal.mm. That presenter now comes with the VRR pacer
-# port, but this fork cannot build or test macOS, so macOS builds still leave
-# PyroWave off; enabling it is a matching macx block plus the SUBDIRS entry in
-# moonlight-qt.pro, as on Nonary/moonlight-qt.
+# presents the decoded planes through libplacebo. macOS exports MoltenVK images
+# as Metal textures so decoding and presentation share the same GPU planes
+# (the Metal presenter in vt_metal.mm; MoltenVK ships in the mac prebuilts).
+# Keep these conditions in sync with the SUBDIRS entries in moonlight-qt.pro.
 win32:!winrt:contains(QT_ARCH, x86_64):!disable-pyrowave {
     message(PyroWave decoder enabled)
     CONFIG += pyrowave
 }
 linux:contains(QT_ARCH, x86_64):!disable-pyrowave:contains(CONFIG, libplacebo) {
     message(PyroWave decoder enabled)
+    CONFIG += pyrowave
+}
+macx:!disable-prebuilts:!disable-pyrowave {
+    message(PyroWave decoder enabled via MoltenVK and Metal)
     CONFIG += pyrowave
 }
 pyrowave {
