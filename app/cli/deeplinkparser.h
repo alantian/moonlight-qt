@@ -11,12 +11,19 @@
 //     -> moonlight stream -- 192.168.1.5 Desktop
 //
 // Values must be percent-encoded. The host must be a host name, IP address or
-// UUID of an already paired host; links never pair or quit. Invalid links fall
-// back to a normal start. If the argument list does not contain a deeplink,
-// the original list is returned unchanged.
+// UUID of an already paired host; links never pair or quit. Invalid links are
+// reported as LinkInvalid and rewritten to a normal start (the caller shows an
+// error). If the argument list does not contain a deeplink, the original list
+// is returned unchanged.
 class DeepLinkParser
 {
 public:
+    enum LinkKind {
+        NoLink,         // no deeplink in the arguments
+        LinkStream,     // well-formed moonlight://stream link
+        LinkInvalid,    // malformed, unsupported action or invalid host/app
+    };
+
     // Returns the schemes this build registers as URL handlers.
     static QStringList supportedSchemes();
 
@@ -25,5 +32,5 @@ public:
 
     // Rewrites 'args' so that a leading deeplink argument becomes a normal CLI
     // invocation. The first element (program name) is always preserved.
-    static QStringList rewriteArguments(const QStringList& args);
+    static QStringList rewriteArguments(const QStringList& args, LinkKind* kind = nullptr);
 };

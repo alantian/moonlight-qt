@@ -124,6 +124,11 @@ public:
         return s_ActiveSession;
     }
 
+    // True while a stream is running in this process or in another Moonlight
+    // instance of the same user (each OS-launched moonlight:// link runs in a
+    // new process, so the check has to see other instances too).
+    static bool isStreamActiveInAnyInstance();
+
     // Pull renderers receive decode units without drSubmitDecodeUnit(), so
     // they report the first one here. Auto-reconnect depends on it.
     static void markVideoReceived()

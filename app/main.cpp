@@ -975,8 +975,9 @@ int main(int argc, char *argv[])
     // Translate a "moonlight://stream" deeplink (passed by the OS as a
     // launch argument) into the equivalent CLI invocation. If no deeplink is
     // present, this returns the original arguments unchanged.
-    const QStringList cmdArgs = DeepLinkParser::rewriteArguments(launchArgs);
-    const bool fromDeepLink = (cmdArgs != launchArgs);
+    DeepLinkParser::LinkKind deepLinkKind;
+    const QStringList cmdArgs = DeepLinkParser::rewriteArguments(launchArgs, &deepLinkKind);
+    const bool fromDeepLink = (deepLinkKind == DeepLinkParser::LinkStream);
 
 #ifdef Q_OS_DARWIN
     // macOS defaults "Keyboard navigation" to text fields and lists only, which
@@ -1255,6 +1256,15 @@ int main(int argc, char *argv[])
 
     switch (commandLineParserResult) {
     case GlobalCommandLineParser::NormalStartRequested:
+        if (deepLinkKind == DeepLinkParser::LinkInvalid) {
+            // Tell the user why the link did nothing (then quit, like any
+            // other failed link), rather than silently opening the PC list.
+            initialView = "qrc:/gui/CliStartStreamSegue.qml";
+            auto launcher = new CliStartStream::Launcher(QString(), QString(), StreamingPreferences::get(), &app);
+            launcher->setDeepLink(false);
+            engine.rootContext()->setContextProperty("launcher", launcher);
+            break;
+        }
         initialView = "qrc:/gui/PcView.qml";
         break;
     case GlobalCommandLineParser::StreamRequested:
@@ -1269,16 +1279,11 @@ int main(int argc, char *argv[])
             engine.rootContext()->setContextProperty("launcher", launcher);
 
             // Any web page can open a moonlight:// link, so a stream started
-            // from one must be confirmed by the user first. The values are
-            // HTML-escaped because the dialog label auto-detects rich text.
-            QString deepLinkConfirmText;
+            // from one is resolved locally (paired hosts only) and must be
+            // confirmed by the user first (see CliStartStreamSegue.qml).
             if (fromDeepLink) {
-                launcher->setRequirePairedHost(true);
-                deepLinkConfirmText =
-                    QCoreApplication::translate("main", "A link wants to start streaming \"%1\" from host \"%2\". Start streaming?")
-                        .arg(appName.toHtmlEscaped(), host.toHtmlEscaped());
+                launcher->setDeepLink(true);
             }
-            engine.rootContext()->setContextProperty("deepLinkConfirmText", deepLinkConfirmText);
             break;
         }
     case GlobalCommandLineParser::QuitRequested:
@@ -1312,7 +1317,8 @@ int main(int argc, char *argv[])
 
     if (hasGUI) {
         engine.rootContext()->setContextProperty("initialView", initialView);
-        engine.rootContext()->setContextProperty("isGuiLaunch", commandLineParserResult == GlobalCommandLineParser::NormalStartRequested);
+        engine.rootContext()->setContextProperty("isGuiLaunch", commandLineParserResult == GlobalCommandLineParser::NormalStartRequested &&
+                                                                deepLinkKind != DeepLinkParser::LinkInvalid);
 
         // Load the main.qml file
         engine.load(QUrl(QStringLiteral("qrc:/gui/main.qml")));

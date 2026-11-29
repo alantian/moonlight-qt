@@ -52,6 +52,9 @@
 
 #include <chrono>
 #include <QtEndian>
+#include <QLockFile>
+#include <QStandardPaths>
+#include <memory>
 #include <QCoreApplication>
 #include <QThreadPool>
 #include <QVector>
@@ -91,6 +94,69 @@ CONNECTION_LISTENER_CALLBACKS Session::k_ConnCallbacks = {
 
 Session* Session::s_ActiveSession;
 QSemaphore Session::s_ActiveSessionSemaphore(1);
+
+namespace {
+
+// Held while a session is active so other instances (moonlight:// links) can
+// tell that a stream is running. A lock left behind by a crashed instance is
+// removed by the probe: removeStaleLockFile() only succeeds when no live process
+// holds it (flock/fcntl on Unix, no FILE_SHARE_DELETE on Windows), which also
+// covers a changed hostname or a recycled PID where QLockFile's own check doesn't.
+std::unique_ptr<QLockFile> s_StreamActiveLock;
+
+QString streamActiveLockPath()
+{
+    QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    if (dir.isEmpty()) {
+        return QString();
+    }
+    QDir().mkpath(dir);
+    return QDir(dir).filePath(QStringLiteral("stream-active.lock"));
+}
+
+void acquireStreamActiveLock()
+{
+    const QString path = streamActiveLockPath();
+    if (path.isEmpty()) {
+        return;
+    }
+    auto lock = std::make_unique<QLockFile>(path);
+    lock->setStaleLockTime(0);
+    // Another instance may already be streaming (e.g. to another host):
+    // then it holds the lock and we simply don't.
+    if (lock->tryLock(0)) {
+        s_StreamActiveLock = std::move(lock);
+    }
+}
+
+void releaseStreamActiveLock()
+{
+    s_StreamActiveLock.reset();
+}
+
+}
+
+bool Session::isStreamActiveInAnyInstance()
+{
+    if (s_ActiveSession != nullptr || s_StreamActiveLock != nullptr) {
+        return true;
+    }
+
+    const QString path = streamActiveLockPath();
+    if (path.isEmpty()) {
+        return false;
+    }
+    QLockFile probe(path);
+    probe.setStaleLockTime(0);
+    if (probe.tryLock(0)) {
+        probe.unlock();
+        return false;
+    }
+    if (probe.error() != QLockFile::LockFailedError) {
+        return false;
+    }
+    return !probe.removeStaleLockFile();
+}
 
 void Session::clStageStarting(int stage)
 {
@@ -1739,6 +1805,7 @@ private:
     virtual ~DeferredSessionCleanupTask() override
     {
         // Allow another session to start now that we're cleaned up
+        releaseStreamActiveLock();
         Session::s_ActiveSession = nullptr;
         Session::s_ActiveSessionSemaphore.release();
 
@@ -2657,6 +2724,7 @@ void Session::start()
 
     // We're now active
     s_ActiveSession = this;
+    acquireStreamActiveLock();
 
     if (m_Preferences->traceVrrFrames) {
         Utils::flushLogs();

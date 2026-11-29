@@ -62,27 +62,23 @@ public:
             if (m_State == StateInit) {
                 m_ComputerManager = event.computerManager;
 
-                if (m_RequirePairedHost) {
-                    // A paired host has the server certificate pinned during
-                    // pairing. Resolve it locally before any network activity
-                    // and seek it by UUID so ComputerSeeker never adds (and
-                    // contacts) an arbitrary host from the link.
-                    NvComputer* known = ComputerSeeker::findKnownComputer(m_ComputerManager, m_ComputerName);
-                    bool paired = false;
-                    QString uuid;
-                    if (known != nullptr) {
-                        QReadLocker lock(&known->lock);
-                        paired = !known->serverCert.isNull() && !known->uuid.isEmpty();
-                        uuid = known->uuid;
-                    }
-                    if (!paired) {
+                if (m_IsDeepLink) {
+                    // A stream may have started while the confirmation was open
+                    if (Session::isStreamActiveInAnyInstance()) {
                         m_State = StateFailure;
-                        emit q->failed(QObject::tr("Computer %1 has not been paired. "
-                                                   "Please open Moonlight to pair before streaming.")
-                                       .arg(m_ComputerName));
+                        emit q->failed(streamActiveMessage());
                         break;
                     }
-                    m_ComputerName = uuid;
+
+                    // Only reachable after prepareDeepLink() resolved a paired host.
+                    // Seek it by UUID so ComputerSeeker never adds (and contacts) an
+                    // arbitrary host from the link.
+                    if (m_DeepLinkUuid.isEmpty()) {
+                        m_State = StateFailure;
+                        emit q->failed(invalidLinkMessage());
+                        break;
+                    }
+                    m_ComputerName = m_DeepLinkUuid;
                 }
 
                 m_State = StateSeekComputer;
@@ -130,7 +126,7 @@ public:
                     // Monitor screen) join beside the running game; never quit it.
                     // Host actions (Disconnect/Terminate) don't get that bypass.
                     if (isNotStreaming() || isStreamingApp(app) ||
-                            (app.isHostControl() && !app.isHostAction())) {
+                            (!m_IsDeepLink && app.isHostControl() && !app.isHostAction())) {
                         m_State = StateStartSession;
                         session = new Session(m_Computer, app, m_Preferences);
                         emit q->sessionCreated(app.name, session);
@@ -160,7 +156,8 @@ public:
         case Event::Timedout:
             if (m_State == StateSeekComputer) {
                 m_State = StateFailure;
-                emit q->failed(QObject::tr("Failed to connect to %1").arg(m_ComputerName));
+                emit q->failed(QObject::tr("Failed to connect to %1").arg(
+                                   m_IsDeepLink ? m_DeepLinkHostName : m_ComputerName));
             }
             if (m_State == StateSeekApp) {
                 m_State = StateFailure;
@@ -172,12 +169,95 @@ public:
 
     int getAppIndex() const
     {
-        for (int i = 0; i < m_Computer->appList.length(); i++) {
-            if (m_Computer->appList[i].name.toLower() == m_AppName.toLower()) {
+        return findApp(m_Computer->appList, m_AppName, m_IsDeepLink);
+    }
+
+    // Case-insensitive name match. Vibeshine host controls (Terminate,
+    // Disconnect, Remote Input, ...) are never targets of a link.
+    static int findApp(const QVector<NvApp>& appList, const QString& name, bool skipHostControls)
+    {
+        const QString value = name.toLower();
+        for (int i = 0; i < appList.length(); i++) {
+            if (skipHostControls && appList[i].isHostControl()) {
+                continue;
+            }
+            if (appList[i].name.toLower() == value) {
                 return i;
             }
         }
         return -1;
+    }
+
+    static QString invalidLinkMessage()
+    {
+        return QObject::tr("Invalid moonlight:// link. Only moonlight://stream?host=…&app=… links are supported.");
+    }
+
+    static QString streamActiveMessage()
+    {
+        return QObject::tr("A stream is already running. End it before opening a moonlight:// link.");
+    }
+
+    QString prepareDeepLink(ComputerManager *manager)
+    {
+        Q_Q(Launcher);
+
+        if (m_State != StateInit) {
+            return QString();
+        }
+
+        if (!m_DeepLinkValid) {
+            m_State = StateFailure;
+            emit q->failed(invalidLinkMessage());
+            return QString();
+        }
+
+        if (Session::isStreamActiveInAnyInstance()) {
+            m_State = StateFailure;
+            emit q->failed(streamActiveMessage());
+            return QString();
+        }
+
+        // Resolve the host locally, without any network activity. Deeplink
+        // dialogs show plain text, so names from the link or host can't inject markup.
+        const QVector<NvComputer*> candidates = ComputerSeeker::findPairedComputers(manager, m_ComputerName);
+        if (candidates.isEmpty()) {
+            m_State = StateFailure;
+            emit q->failed(QObject::tr("Computer %1 has not been paired. "
+                                       "Please open Moonlight to pair before streaming.")
+                           .arg(m_ComputerName));
+            return QString();
+        }
+        if (candidates.size() > 1) {
+            m_State = StateFailure;
+            emit q->failed(QObject::tr("More than one paired computer matches %1. "
+                                       "Use the computer's UUID in the link instead.")
+                           .arg(m_ComputerName));
+            return QString();
+        }
+
+        NvComputer* computer = candidates.first();
+        QString appName;
+        {
+            QReadLocker lock(&computer->lock);
+            m_DeepLinkUuid = computer->uuid;
+            m_DeepLinkHostName = computer->name;
+            // A real app from the host's saved app list
+            int index = findApp(computer->appList, m_AppName, true);
+            if (index >= 0) {
+                appName = computer->appList[index].name;
+            }
+        }
+        if (appName.isEmpty()) {
+            m_DeepLinkUuid.clear();
+            m_State = StateFailure;
+            emit q->failed(QObject::tr("Failed to find application %1").arg(m_AppName));
+            return QString();
+        }
+        m_AppName = appName;
+
+        return QObject::tr("A link wants to start streaming \"%1\" from host \"%2\". Start streaming?")
+                .arg(appName, m_DeepLinkHostName);
     }
 
     bool isNotStreaming() const
@@ -209,7 +289,10 @@ public:
     NvComputer *m_Computer;
     State m_State;
     QTimer *m_TimeoutTimer;
-    bool m_RequirePairedHost = false;
+    bool m_IsDeepLink = false;
+    bool m_DeepLinkValid = false;
+    QString m_DeepLinkUuid;
+    QString m_DeepLinkHostName;
 };
 
 Launcher::Launcher(QString computer, QString app,
@@ -240,10 +323,23 @@ void Launcher::execute(ComputerManager *manager)
     d->handleEvent(event);
 }
 
-void Launcher::setRequirePairedHost(bool require)
+void Launcher::setDeepLink(bool valid)
 {
     Q_D(Launcher);
-    d->m_RequirePairedHost = require;
+    d->m_IsDeepLink = true;
+    d->m_DeepLinkValid = valid;
+}
+
+bool Launcher::isDeepLink() const
+{
+    Q_D(const Launcher);
+    return d->m_IsDeepLink;
+}
+
+QString Launcher::prepareDeepLink(ComputerManager *manager)
+{
+    Q_D(Launcher);
+    return d->prepareDeepLink(manager);
 }
 
 void Launcher::quitRunningApp()
