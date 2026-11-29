@@ -8,6 +8,8 @@
 #include <AudioUnit/AudioUnit.h>
 #include <AudioToolbox/AudioToolbox.h>
 
+#include <atomic>
+
 class CoreAudioRenderer : public IAudioRenderer
 {
 public:
@@ -62,7 +64,7 @@ private:
     double m_OutputSoftwareLatencyMax {};
 
     // internal device state
-    bool m_needsReinit {};
+    std::atomic<bool> m_needsReinit {false};
     bool m_Spatial {};
     uint32_t m_SpatialOutputType {};
     uint64_t m_LastDebugOutputTime {};

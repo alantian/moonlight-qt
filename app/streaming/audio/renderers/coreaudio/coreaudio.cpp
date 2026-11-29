@@ -520,7 +520,7 @@ OSStatus onAudioNeedsReinit(AudioObjectID /*inObjectID*/,
 {
     CoreAudioRenderer *me = (CoreAudioRenderer *)inClientData;
     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "CoreAudioRenderer output device had a change, will reinit");
-    me->m_needsReinit = true;
+    me->m_needsReinit.store(true);
     return noErr;
 }
 
@@ -622,7 +622,7 @@ void* CoreAudioRenderer::getAudioBuffer(int* size)
 bool CoreAudioRenderer::submitAudio(int bytesWritten)
 {
     // We'll be fully recreated after any changes to the audio device, default output, etc.
-    if (m_needsReinit) {
+    if (m_needsReinit.load()) {
         return false;
     }
 
