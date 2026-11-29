@@ -12,6 +12,7 @@
 #include "ffmpeg-renderers/pacer/pacer.h"
 #include "pyrowaveframing.h"
 #include "pyrowavepacketlosswarning.h"
+#include "pyrowaveholdlastframe.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -186,6 +187,9 @@ private:
     size_t m_PyroWaveCriticalPackets = 0;
     uint32_t m_PyroWaveRejectedFrames = 0;
     uint32_t m_PyroWavePartialFrames = 0;
+    // "Hold Last Good PyroWave Frame" (off by default): frames with lost
+    // packets are dropped while the last complete one is recent enough
+    PyroWaveHoldLastFrame m_PyroWaveHold;
     // The streamed size was reported to the session (first decoded frame)
     bool m_PyroWaveSizeReported = false;
     uint64_t m_PyroWaveLastErrorLogUs = 0;

@@ -173,6 +173,9 @@ public:
     Q_PROPERTY(int bitrateKbps MEMBER bitrateKbps NOTIFY bitrateChanged)
     // Calibrated PyroWave frame pace (0 = let the host choose); see PyroWaveLink::searchPace.
     Q_PROPERTY(int pyroWavePaceMbps MEMBER pyroWavePaceMbps NOTIFY bitrateChanged)
+    // Hold the last complete PyroWave frame (up to 100 ms) instead of showing damaged
+    // ones; same key, label and default (off) on every client (pyrowaveholdlastframe.h).
+    Q_PROPERTY(bool pyroWaveHoldLastFrame MEMBER pyroWaveHoldLastFrame NOTIFY pyroWaveHoldLastFrameChanged)
     Q_PROPERTY(bool unlockBitrate MEMBER unlockBitrate NOTIFY unlockBitrateChanged)
     Q_PROPERTY(bool autoAdjustBitrate MEMBER autoAdjustBitrate NOTIFY autoAdjustBitrateChanged)
     Q_PROPERTY(bool enableVsync MEMBER enableVsync NOTIFY enableVsyncChanged)
@@ -299,6 +302,7 @@ public:
     bool autoReconnect;
     int packetSize;
     int pyroWavePaceMbps;
+    bool pyroWaveHoldLastFrame;
     AudioConfig audioConfig;
     SpatialAudioConfig spatialAudioConfig;
     VideoCodecConfig videoCodecConfig;
@@ -354,6 +358,7 @@ signals:
     void videoSuperResolutionChanged();
     void connectionWarningsChanged();
     void hideVrrBufferWarningsChanged();
+    void pyroWaveHoldLastFrameChanged();
     void configurationWarningsChanged();
     void richPresenceChanged();
     void gamepadMouseChanged();
