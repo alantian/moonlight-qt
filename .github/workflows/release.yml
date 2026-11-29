@@ -44,6 +44,14 @@ jobs:
           for d in artifacts/*/; do
             name=$(basename "$d")
             case "$name" in zDevDbgSyms*|lint-results*) continue ;; esac
+            # APKs are attached individually (installable straight from a phone), named by tag + flavor
+            if find "$d" -name '*.apk' | grep -q .; then
+              find "$d" -name '*.apk' | while read -r apk; do
+                flavor=$(basename "$apk" .apk | sed -e 's/^app-//')
+                cp "$apk" "dist/moonlight-$TAG-$flavor.apk"
+              done
+              continue
+            fi
             files=("$d"*)
             if [[ ${#files[@]} -eq 1 && -f "${files[0]}" ]]; then
               cp "${files[0]}" dist/
