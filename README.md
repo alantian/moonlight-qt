@@ -34,7 +34,7 @@ curl -fsSL https://raw.githubusercontent.com/alantian/moonlight-qt/vibe/scripts/
 - PyroWave decoder/renderer and UDP link calibration on Windows (D3D11), Linux (Vulkan/libplacebo) and macOS (MoltenVK + Metal) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
 - Offered only when the host clearly advertises PyroWave (no clash with upstream's MPEG-2 values); follows host-side resolution caps
 - macOS: native Metal PyroWave decoding on Apple silicon with upstream's Metal port (same bitstream as Vibeshine; 4:4:4 and HDR; MoltenVK not loaded), MoltenVK on other Macs or with `PYROWAVE_MOLTENVK=1` — after [andygrundman/moonlight-qt](https://github.com/andygrundman/moonlight-qt/tree/andyg.macos-metal-frame-pacing-pyrowave2)
-- Codec (pyrowave 186f0393 + our patch set), framing, LZ4 group expander and bitrate/link policy come from the shared [alantian/moonlight-pyrowave](https://github.com/alantian/moonlight-pyrowave) submodule (`moonlight-pyrowave/`), common to the alantian Moonlight clients
+- Codec (upstream pyrowave a32b05e, bitstream v1, + our patch set; decodes the 186f0393 streams Vibeshine sends bit-exactly like the 186f0393 reference decoder on the same GPU, checked by a frozen corpus and verified on MoltenVK), framing, LZ4 group expander and bitrate/link policy come from the shared [alantian/moonlight-pyrowave](https://github.com/alantian/moonlight-pyrowave) submodule (`moonlight-pyrowave/`), common to the alantian Moonlight clients
 - Calibration lists only idle hosts that support the UDP bandwidth test, explains hosts that don't, and applying a result keeps the calibrated bitrate — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
 
 **Video & pacing**
