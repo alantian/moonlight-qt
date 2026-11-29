@@ -16,14 +16,16 @@ and `vibeshine/docs/pyrowave-protocol.md`). Change both together.
 Both ends vendor upstream PyroWave: the `moonlight-pyrowave` submodule (moonlight-qt;
 `codec/fetch.sh`, see `moonlight-pyrowave/codec/VENDOR.txt`) and `third-party/pyrowave`
 (vibeshine). The PyroWave bitstream has no version field, so the host advertises its vendored
-commit (below) and the client warns on a mismatch. Upstream froze the bitstream as "v1" on
-2026-10-03 (186f0393 already emits it); the client codec may be newer within v1 (today
-a32b05e), gated by the frozen 186f0393 corpus in `moonlight-pyrowave/tests/corpus`, and keeps
-accepting the host's id.
+commit (below) and the client accepts any id of the v1 family. Upstream froze the bitstream as
+"v1" on 2026-10-03 (186f0393 already emits it); the client codec may be newer within v1 (today
+a32b05e), gated by the frozen 186f0393 corpus in `moonlight-pyrowave/tests/corpus`, and the host
+may move its pin within v1 too.
 
 | Name | Value |
 |---|---|
-| `PYROWAVE_BITSTREAM_ID` | `186f0393` (first 8 hex digits of the host's vendored pyrowave commit; the id the client accepts) |
+| `PYROWAVE_BITSTREAM_ID` | `186f0393` (first 8 hex digits of Vibeshine's vendored pyrowave commit; reference id for logs) |
+| `PYROWAVE_BITSTREAM_FAMILY` | `v1` |
+| `LiIsPyroWaveBitstreamCompatible(id)` | moonlight-common-c allowlist of host ids: 186f0393 and every later upstream master commit through a32b05e0 (8 hex digits, case-insensitive). An unknown id only warns for Vibeshine-style offers; a launch-scoped (Amaterasu) offer with one falls back to H.26x/AV1. |
 
 Local patches retain the native bitstream layout. The deterministic-padding encoder patch
 initializes unused sign bits and word-alignment bytes so identical coefficients
