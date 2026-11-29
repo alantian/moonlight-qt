@@ -2,6 +2,7 @@
 #define AVMediaType AVMediaType_FFmpeg
 #include "pyrowavemetalcalibrator.h"
 #include "pyrowavemetal.h"
+#include "pyrowavemetaldecoder.h"
 #include "streaming/video/ffmpeg-renderers/renderer.h"
 #include "path.h"
 #undef AVMediaType
@@ -63,6 +64,7 @@ struct PyroWaveMetalCalibratorRenderer::State : IFFmpegRenderer {
     id<MTLBuffer> params = nil;
     id<MTLBuffer> readback = nil;
     std::unique_ptr<PyroWaveMetalPool> pool;
+    bool native = false;
     int displayWidth = 0;
     int displayHeight = 0;
     int width = 0;
@@ -122,6 +124,7 @@ bool PyroWaveMetalCalibratorRenderer::create(int displayWidth, int displayHeight
     state->displayHeight = displayHeight;
     state->device = MTLCreateSystemDefaultDevice();
     if (!state->device) return false;
+    state->native = PyroWaveMetalDecoder::shouldUse((void*)state->device);
     state->queue = [state->device newCommandQueue];
     const auto source = Path::readDataFile(QStringLiteral("vt_renderer.metal"));
     if (!state->queue || source.isEmpty()) return false;
@@ -140,9 +143,13 @@ bool PyroWaveMetalCalibratorRenderer::prepare(int width, int height, bool chroma
     if (!m_State || m_State->failed || width <= 0 || height <= 0) return false;
     auto& state = *m_State;
     // Decoder output-view caches assume immutable images. Every format gets a
-    // fresh shared device/pool before its decoder is initialized.
-    state.pool = std::make_unique<PyroWaveMetalPool>();
-    if (!state.pool->initialize((void*)state.device)) return false;
+    // fresh shared device/pool before its decoder is initialized. The native
+    // decoder allocates its own planes.
+    state.pool.reset();
+    if (!state.native) {
+        state.pool = std::make_unique<PyroWaveMetalPool>();
+        if (!state.pool->initialize((void*)state.device)) return false;
+    }
     const unsigned index = hdr ? 1 : 0;
     const NSUInteger targetWidth = state.displayWidth > 0 ? state.displayWidth : width;
     const NSUInteger targetHeight = state.displayHeight > 0 ? state.displayHeight : height;
@@ -197,17 +204,31 @@ bool PyroWaveMetalCalibratorRenderer::present(AVFrame* frame, bool hdr)
 { @autoreleasepool {
     if (!m_State || m_State->failed || !frame) return false;
     auto& state = *m_State;
-    if (!state.pool || !state.pool->ownsFrame(frame) || hdr != state.hdr ||
+    const bool native = state.native && PyroWaveMetalDecoder::isMetalFrame(frame);
+    if ((!native && (!state.pool || !state.pool->ownsFrame(frame))) || hdr != state.hdr ||
         frame->width != state.width || frame->height != state.height) return false;
     const auto deadline = std::chrono::steady_clock::now() + kCompletionLimit;
-    const auto decodeResult = state.pool->waitForFrame(frame,
-            std::chrono::duration_cast<std::chrono::nanoseconds>(kCompletionLimit).count());
-    if (decodeResult != VK_SUCCESS) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                     "PyroWave Metal calibration decode did not complete within 50 ms (Vulkan result %d)",
-                     int(decodeResult));
-        state.failed = true;
-        return false;
+    const auto limitNs = std::chrono::duration_cast<std::chrono::nanoseconds>(kCompletionLimit).count();
+    if (native) {
+        const auto decodeResult = PyroWaveMetalDecoder::waitForFrame(frame, uint64_t(limitNs));
+        if (decodeResult != PyroWaveMetalDecoder::WaitResult::Complete) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "PyroWave Metal calibration decode %s",
+                         decodeResult == PyroWaveMetalDecoder::WaitResult::Timeout ?
+                             "did not complete within 50 ms" : "failed on the GPU");
+            state.failed = true;
+            return false;
+        }
+    }
+    else {
+        const auto decodeResult = state.pool->waitForFrame(frame, limitNs);
+        if (decodeResult != VK_SUCCESS) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "PyroWave Metal calibration decode did not complete within 50 ms (Vulkan result %d)",
+                         int(decodeResult));
+            state.failed = true;
+            return false;
+        }
     }
     // PyroWave's bitstream carries no color metadata. Match the negotiated
     // stream's limited range, Rec.601 SDR and BT.2020/PQ HDR tags.
@@ -217,7 +238,8 @@ bool PyroWaveMetalCalibratorRenderer::present(AVFrame* frame, bool hdr)
     frame->colorspace = hdr ? AVCOL_SPC_BT2020_NCL : AVCOL_SPC_SMPTE170M;
     if (!state.updateParams(frame)) return false;
     void* textures[3] = {};
-    if (!state.pool->mapFrame(frame, textures)) return false;
+    if (native ? !PyroWaveMetalDecoder::frameTextures(frame, textures) :
+                 !state.pool->mapFrame(frame, textures)) return false;
     auto completion = std::make_shared<Completion>();
     completion->frame = av_frame_clone(frame);
     if (!completion->frame) return false;
@@ -272,6 +294,11 @@ bool PyroWaveMetalCalibratorRenderer::present(AVFrame* frame, bool hdr)
 PyroWaveMetalPool* PyroWaveMetalCalibratorRenderer::pool() const
 {
     return m_State ? m_State->pool.get() : nullptr;
+}
+
+void* PyroWaveMetalCalibratorRenderer::nativeQueue() const
+{
+    return m_State && m_State->native ? (void*)m_State->queue : nullptr;
 }
 
 bool PyroWaveMetalCalibratorRenderer::readLastPixel(uint32_t& pixel) const

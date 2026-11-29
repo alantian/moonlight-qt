@@ -8,6 +8,7 @@
 #include "presentationclock.h"
 #ifdef HAVE_PYROWAVE
 #include "streaming/video/pyrowave/pyrowavemetal.h"
+#include "streaming/video/pyrowave/pyrowavemetaldecoder.h"
 #endif
 #undef AVMediaType
 
@@ -573,9 +574,12 @@ public:
         }
         else {
 #ifdef HAVE_PYROWAVE
+            // Natively decoded frames were committed on m_CommandQueue before
+            // this command buffer, which Metal therefore orders after them.
             void* sharedTextures[MAX_VIDEO_PLANES]{};
-            const bool sharedPyroWave = m_PyroWavePool && m_PyroWavePool->ownsFrame(frame);
-            if (sharedPyroWave && !m_PyroWavePool->mapFrame(frame, sharedTextures)) {
+            const bool nativePyroWave = PyroWaveMetalDecoder::frameTextures(frame, sharedTextures);
+            const bool sharedPyroWave = nativePyroWave || (m_PyroWavePool && m_PyroWavePool->ownsFrame(frame));
+            if (sharedPyroWave && !nativePyroWave && !m_PyroWavePool->mapFrame(frame, sharedTextures)) {
                 [renderEncoder endEncoding];
                 return nullptr;
             }
@@ -707,6 +711,30 @@ public:
     }
 
 #ifdef HAVE_PYROWAVE
+    void* getPyroWaveMetalCommandQueue() override
+    {
+        if (m_CommandQueue == nullptr) {
+            return nullptr;
+        }
+        if (!m_PyroWaveNativeChecked) {
+            m_PyroWaveNativeChecked = true;
+            // PYROWAVE_MOLTENVK=1 keeps the MoltenVK decoder for comparison
+            if (PyroWaveMetalDecoder::moltenVkRequested()) {
+                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                            "PyroWave: PYROWAVE_MOLTENVK=1, decoding through MoltenVK");
+            }
+            else if (PyroWaveMetalDecoder::isDeviceSupported((void*)m_CommandQueue.device)) {
+                m_PyroWaveNative = true;
+            }
+            else {
+                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                            "PyroWave: %s cannot run the native Metal decoder; decoding through MoltenVK",
+                            m_CommandQueue.device.name.UTF8String);
+            }
+        }
+        return m_PyroWaveNative ? (void*)m_CommandQueue : nullptr;
+    }
+
     IPyroWaveVulkanPool* getPyroWaveVulkanPool() override
     {
         if (!m_PyroWavePool) {
@@ -721,6 +749,27 @@ public:
 
     uint64_t waitForDecode(AVFrame* frame) override
     {
+        if (PyroWaveMetalDecoder::isMetalFrame(frame)) {
+            // Presents are ordered after the decode on the GPU; waiting here
+            // reports the decode's readiness and catches a failed decode.
+            if (PyroWaveMetalDecoder::waitForFrame(frame, 0) == PyroWaveMetalDecoder::WaitResult::Complete) {
+                return 0; // Already complete; do not manufacture a completion time.
+            }
+            const auto beforeUs = LiGetMicroseconds();
+            const auto result = PyroWaveMetalDecoder::waitForFrame(frame, 50000000);
+            if (result != PyroWaveMetalDecoder::WaitResult::Complete) {
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                             "Metal PyroWave decode %s",
+                             result == PyroWaveMetalDecoder::WaitResult::Timeout ?
+                                 "did not complete within 50 ms" : "failed on the GPU");
+                SDL_Event event{};
+                event.type = SDL_RENDER_DEVICE_RESET;
+                SDL_PushEvent(&event);
+                m_RendererFailed = true;
+                return 0;
+            }
+            return LiGetMicroseconds() - beforeUs;
+        }
         if (!m_PyroWavePool || !m_PyroWavePool->ownsFrame(frame)) {
             return 0;
         }
@@ -1413,6 +1462,8 @@ private:
     id<MTLTexture> m_SwMappingTextures[MAX_VIDEO_PLANES];
 #ifdef HAVE_PYROWAVE
     std::unique_ptr<PyroWaveMetalPool> m_PyroWavePool;
+    bool m_PyroWaveNativeChecked = false;
+    bool m_PyroWaveNative = false;
 #endif
     SDL_MetalView m_MetalView;
     int m_LastFrameWidth;

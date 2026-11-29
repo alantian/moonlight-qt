@@ -13,7 +13,9 @@ win32:!winrt {
 }
 
 # PyroWave codec library (see pyrowave/VENDOR.txt). Must match the condition
-# in app/app.pro. Linux uses libplacebo; macOS shares MoltenVK outputs with Metal.
+# in app/app.pro. Linux uses libplacebo. macOS decodes with upstream's native
+# Metal port (pyrowave/metal) and keeps the Vulkan library for MoltenVK on GPUs
+# the Metal port does not support.
 win32:!winrt:contains(QT_ARCH, x86_64):!disable-pyrowave {
     SUBDIRS += pyrowave
     app.depends += pyrowave
@@ -23,8 +25,9 @@ linux:contains(QT_ARCH, x86_64):!disable-pyrowave:!disable-libplacebo:packagesEx
     app.depends += pyrowave
 }
 macx:!disable-prebuilts:!disable-pyrowave {
-    SUBDIRS += pyrowave
-    app.depends += pyrowave
+    SUBDIRS += pyrowave pyrowave_metal
+    pyrowave_metal.file = pyrowave/metal/pyrowave-metal.pro
+    app.depends += pyrowave pyrowave_metal
 }
 
 # Support debug and release builds from command line for CI

@@ -11,10 +11,13 @@ extern "C" {
 #include <libavutil/frame.h>
 }
 
-// Decodes PyroWave frames on Vulkan. Windows shares GPU surfaces with the
-// renderer. Linux and macOS decode on the VkDevice supplied by the renderer's
-// IPyroWaveVulkanPool into planes it lends. macOS exports those MoltenVK images
-// to the native Metal presenter. Diagnostics can instead read planes to the CPU.
+// Decodes PyroWave frames on Vulkan, or natively on Metal on macOS. Windows
+// shares GPU surfaces with the renderer. Linux (and macOS GPUs the native Metal
+// decoder does not support) decode on the VkDevice supplied by the renderer's
+// IPyroWaveVulkanPool into planes it lends; macOS exports those MoltenVK images
+// to the Metal presenter. Apple-family Mac GPUs decode with upstream's Metal
+// port on the presenter's command queue (PyroWaveMetalDecoder) instead.
+// Diagnostics can instead read planes to the CPU.
 // Not thread safe: decode() must be called from one thread. Frames it produces
 // may be freed from any thread.
 class PyroWaveDecoder
@@ -33,6 +36,11 @@ public:
         // Production Metal playback requires GPU sharing. Readback remains
         // available to standalone diagnostics which do not own a presenter.
         bool requireSharedOutput = false;
+#endif
+#ifdef __APPLE__
+        // id<MTLCommandQueue> to decode natively on with Metal; takes
+        // precedence over vulkanPool. Frames are PyroWaveMetalDecoder frames.
+        void* metalCommandQueue = nullptr;
 #endif
     };
 

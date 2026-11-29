@@ -17,6 +17,10 @@ param(
     [string]$PatchDir = (Join-Path $PSScriptRoot "patches"),
     [string]$WorkDir = (Join-Path ([System.IO.Path]::GetTempPath()) "pyrowave-vendor"),
     [string]$PyroWaveCommit = "186f0393b77f7755953b5ecde994bb1cec2e4155",
+    # The native Metal decoder (metal/, macOS) comes from a newer commit: the
+    # bitstream is frozen as v1 and this revision decodes PyroWaveCommit's
+    # streams identically (verified empirically, see VENDOR.txt).
+    [string]$PyroWaveMetalCommit = "a32b05e03d70826b19d4d11ff74fe166ed74371b",
     [string]$GraniteCommit = "b6cffd5ce81f540f0855e6778428483e14763d9b"
 )
 
@@ -38,9 +42,11 @@ function Get-Checkout([string]$Url, [string]$Commit, [string]$Path) {
 New-Item -ItemType Directory -Force $WorkDir | Out-Null
 $pyroSrc = Join-Path $WorkDir "pyrowave"
 $graniteSrc = Join-Path $WorkDir "Granite"
+$pyroMetalSrc = Join-Path $WorkDir "pyrowave-metal"
 
 Get-Checkout "https://github.com/Themaister/pyrowave" $PyroWaveCommit $pyroSrc
 Get-Checkout "https://github.com/Themaister/Granite" $GraniteCommit $graniteSrc
+Get-Checkout "https://github.com/Themaister/pyrowave" $PyroWaveMetalCommit $pyroMetalSrc
 foreach ($module in @("third_party/volk", "third_party/khronos/vulkan-headers")) {
     Invoke-Git -C $graniteSrc submodule sync $module
     Invoke-Git -C $graniteSrc submodule update --init --depth 1 $module
@@ -55,9 +61,11 @@ if (Test-Path $Destination) {
 }
 New-Item -ItemType Directory -Force $Destination | Out-Null
 
-# PyroWave: the library, its C API, the checked-in SPIR-V, the bitstream spec and
-# the upstream C API / interop tests. Development tools, evaluation data, the
-# Metal port and sample assets are dropped.
+# PyroWave: the library, its C API, the checked-in SPIR-V, the bitstream spec,
+# the upstream C API / interop tests and the native Metal port from
+# PyroWaveMetalCommit (macOS decoder; its MSL is embedded in a committed
+# header). Development tools, evaluation
+# data, the Metal port's Xcode project and sample assets are dropped.
 $pyroKeep = @(
     "CMakeLists.txt", "LICENSE", "README.md", "checkout_granite.sh", "slangmosh.sh",
     "link.T", "pyrowave-shared.def", "pyrowave.h", "pyrowave_c.cpp",
@@ -73,6 +81,8 @@ foreach ($item in $pyroKeep) {
 foreach ($dir in @("bitstream", "shaders", "pkg-config")) {
     Copy-Item -Recurse (Join-Path $pyroSrc $dir) (Join-Path $Destination $dir)
 }
+Copy-Item -Recurse (Join-Path $pyroMetalSrc "metal") (Join-Path $Destination "metal")
+Remove-Item -Recurse -Force (Join-Path $Destination "metal\pyrowave.xcodeproj")
 New-Item -ItemType Directory -Force (Join-Path $Destination "eval-results") | Out-Null
 Copy-Item (Join-Path $pyroSrc "eval-results\pyrowave_regression_results.h") (Join-Path $Destination "eval-results")
 
@@ -142,6 +152,15 @@ Local patch 0011-macos-portability.patch uses monotonic nanosleep waits on Darwi
 and permits MoltenVK's native subgroup width for the vendored SPIR-V 1.3
 programs. It does not request unsupported required-subgroup-size stages and
 retains the ordinary native-size contract by omitting the varying-size flag.
+
+metal/:          $PyroWaveMetalCommit (upstream's native Metal port)
+metal/ comes from a newer upstream commit than the rest. The bitstream was
+frozen as v1 on 2026-10-03 without changing the format; this revision's Metal
+decoder decodes $PyroWaveCommit streams identically to the Vulkan decoder
+(encode with the vendored Vulkan library, decode with both; full, partial
+and 8/16-bit, 4:2:0 and 4:4:4). macOS builds compile its decoder through
+metal/pyrowave-metal.pro. Local patch 0012-metal-decoder-reject-short-block.patch
+applies 0003's parser fix to it (upstream still lacks it).
 "@ | Set-Content -Encoding utf8 (Join-Path (Split-Path $Destination) "VENDOR.txt")
 
 Write-Host "PyroWave vendored into $Destination"

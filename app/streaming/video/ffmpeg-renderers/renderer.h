@@ -313,6 +313,14 @@ public:
         return nullptr;
     }
 
+    // macOS Metal renderers whose GPU runs the native Metal PyroWave decoder
+    // return the id<MTLCommandQueue> it should decode on (their presentation
+    // queue, which orders presents after decodes); nullptr selects the
+    // Vulkan pool instead.
+    virtual void* getPyroWaveMetalCommandQueue() {
+        return nullptr;
+    }
+
     virtual bool isDirectRenderingSupported() {
         // The renderer can render directly to the display
         return true;
