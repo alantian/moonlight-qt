@@ -840,6 +840,31 @@ Flickable {
                         from : pyroWave ? 5000 : 500
                         to: pyroWave ? 3000000 : (StreamingPreferences.unlockBitrate ? 500000 : 150000)
 
+                        // Coarse editing (Nonary 5f403602): ←/→ keep the fine
+                        // step; PgUp/PgDn or LB/RB jump 10 Mbps, Ctrl+PgUp/PgDn
+                        // or LT/RT jump 100 Mbps.
+                        readonly property int shoulderJumpKbps: 10000
+                        readonly property int triggerJumpKbps: 100000
+                        function jump(amount) {
+                            var target = Math.max(from, Math.min(to, value + amount))
+                            if (target === value) return
+                            value = target
+                            StreamingPreferences.bitrateKbps = target
+                            StreamingPreferences.autoAdjustBitrate = false
+                        }
+                        Keys.onPressed: function(event) {
+                            if (event.key !== Qt.Key_PageUp && event.key !== Qt.Key_PageDown) return
+                            var amount = (event.modifiers & Qt.ControlModifier) ? triggerJumpKbps : shoulderJumpKbps
+                            jump(event.key === Qt.Key_PageUp ? amount : -amount)
+                            event.accepted = true
+                        }
+                        Connections {
+                            target: SdlGamepadKeyNavigation
+                            enabled: slider.activeFocus
+                            function onTriggerPressed(direction) { slider.jump(direction * slider.triggerJumpKbps) }
+                            function onShoulderPressed(direction) { slider.jump(direction * slider.shoulderJumpKbps) }
+                        }
+
                         snapMode: "SnapOnRelease"
                         width: Math.min(bitrateDesc.implicitWidth, parent.width - (resetBitrateButton.visible ? resetBitrateButton.width + parent.spacing : 0))
 
@@ -871,6 +896,15 @@ Flickable {
                             slider.value = defaultBitrate
                         }
                     }
+                }
+
+                Label {
+                    width: parent.width
+                    visible: slider.activeFocus
+                    font.pointSize: 9
+                    wrapMode: Text.Wrap
+                    text: qsTr("←/→ %1 Mbps · PgUp/PgDn or LB/RB %2 Mbps · Ctrl+PgUp/PgDn or LT/RT %3 Mbps")
+                        .arg(slider.stepSize / 1000).arg(slider.shoulderJumpKbps / 1000).arg(slider.triggerJumpKbps / 1000)
                 }
 
                 PyroWavePacketSpeedSettings {

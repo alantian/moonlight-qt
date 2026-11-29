@@ -31,6 +31,8 @@ public:
 
 signals:
     void triggerPressed(int direction);
+    // LB/RB are not mapped to keys; QML editors may use them for coarse steps.
+    void shoulderPressed(int direction);
 
 private:
     void sendKey(QEvent::Type type, Qt::Key key, Qt::KeyboardModifiers modifiers = Qt::NoModifier);

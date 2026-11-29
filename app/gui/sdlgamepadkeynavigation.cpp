@@ -201,6 +201,12 @@ void SdlGamepadKeyNavigation::onPollingTimerFired()
             case SDL_CONTROLLER_BUTTON_B:
                 sendControllerKey(Qt::Key_Escape);
                 break;
+            case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
+            case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
+                if (type == QEvent::KeyPress) {
+                    emit shoulderPressed(event.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSHOULDER ? -1 : 1);
+                }
+                break;
             case SDL_CONTROLLER_BUTTON_X:
                 sendControllerKey(Qt::Key_Menu);
                 break;
