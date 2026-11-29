@@ -2219,7 +2219,7 @@ Flickable {
                     model: ListModel {
                         id: virtualDisplayScaleListModel
                         ListElement {
-                            text: "100% " + qsTr("(Default)")
+                            text: qsTr("100% (Default)")
                             val: 100
                         }
                         ListElement {
