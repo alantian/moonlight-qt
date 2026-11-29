@@ -64,6 +64,7 @@ private:
 
     bool createSwapchain(int depth);
     bool createOverlay(pl_overlay* overlay, SDL_Surface* surface);
+    bool submitPendingSwapchainFrame();
     bool mapAvFrameToPlacebo(const AVFrame *frame, pl_frame* mappedFrame);
     void unmapAvFrameFromPlacebo(const AVFrame *frame, pl_frame* mappedFrame);
     bool populateQueues(int videoFormat);
@@ -105,6 +106,13 @@ private:
     pl_renderer m_Renderer = nullptr;
     pl_tex m_Textures[PL_MAX_PLANES] = {};
     pl_color_space m_LastColorspace = {};
+
+    // Colorspace hint deferred until the pending swapchain frame is submitted.
+    // pl_swapchain_start_frame() holds the swapchain lock until
+    // pl_swapchain_submit_frame(), and pl_swapchain_colorspace_hint() takes the
+    // same (non-recursive) lock, so hinting while a frame is pending deadlocks.
+    pl_color_space m_PendingColorspaceHint = {};
+    bool m_HasPendingColorspaceHint = false;
 
 #ifdef PLVK_USE_EARLY_RENDER_TO_WAIT
     pl_overlay m_EmptyOverlay = {};

@@ -1001,9 +1001,28 @@ void PlVkRenderer::cleanupRenderContext()
     // We have to submit a pending swapchain frame before shutting down
     // in order to release a mutex that pl_swapchain_start_frame() acquires.
     if (m_HasPendingSwapchainFrame) {
-        pl_swapchain_submit_frame(m_Swapchain);
-        m_HasPendingSwapchainFrame = false;
+        submitPendingSwapchainFrame();
     }
+}
+
+bool PlVkRenderer::submitPendingSwapchainFrame()
+{
+    SDL_assert(m_HasPendingSwapchainFrame);
+    m_HasPendingSwapchainFrame = false;
+
+    bool ret = pl_swapchain_submit_frame(m_Swapchain);
+
+    // pl_swapchain_start_frame() holds the swapchain lock until the frame is
+    // submitted, and pl_swapchain_colorspace_hint() takes that same lock.
+    // Hinting while a frame is pending deadlocks the render thread (seen as a
+    // black screen on the first HDR frame on macOS), so any colorspace change
+    // found while rendering is applied here, once the lock has been released.
+    if (m_HasPendingColorspaceHint) {
+        m_HasPendingColorspaceHint = false;
+        pl_swapchain_colorspace_hint(m_Swapchain, &m_PendingColorspaceHint);
+    }
+
+    return ret;
 }
 
 void PlVkRenderer::renderFrame(AVFrame *frame)
@@ -1018,8 +1037,7 @@ void PlVkRenderer::renderFrame(AVFrame *frame)
 
     if (!mapAvFrameToPlacebo(frame, &mappedFrame)) {
         // Submit the pending swapchain frame so swapchain state stays consistent
-        m_HasPendingSwapchainFrame = false;
-        if (!pl_swapchain_submit_frame(m_Swapchain)) {
+        if (!submitPendingSwapchainFrame()) {
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                          "pl_swapchain_submit_frame() failed");
             SDL_Event event;
@@ -1034,18 +1052,22 @@ void PlVkRenderer::renderFrame(AVFrame *frame)
         m_LastColorspace = mappedFrame.color;
         SDL_assert(pl_color_space_equal(&mappedFrame.color, &m_LastColorspace));
 
+        // A swapchain frame is pending here, so the hint is applied by
+        // submitPendingSwapchainFrame(). This frame still renders correctly
+        // because rendering targets m_SwapchainFrame.color_space.
 #ifdef Q_OS_DARWIN
         // There is a gamma mismatch on macOS between what libplacebo thinks BT.709
         // should use and what the Metal layer actually displays. Use sRGB for the
         // swapchain when the incoming frames are BT.709 as a workaround.
         if (pl_color_space_equal(&mappedFrame.color, &pl_color_space_bt709)) {
-            pl_swapchain_colorspace_hint(m_Swapchain, &pl_color_space_srgb);
+            m_PendingColorspaceHint = pl_color_space_srgb;
         }
         else
 #endif
         {
-            pl_swapchain_colorspace_hint(m_Swapchain, &mappedFrame.color);
+            m_PendingColorspaceHint = mappedFrame.color;
         }
+        m_HasPendingColorspaceHint = true;
     }
 
     // Reserve enough space to avoid allocating under the overlay lock
@@ -1142,8 +1164,7 @@ void PlVkRenderer::renderFrame(AVFrame *frame)
     }
 
     // Submit the frame for display and swap buffers
-    m_HasPendingSwapchainFrame = false;
-    if (!pl_swapchain_submit_frame(m_Swapchain)) {
+    if (!submitPendingSwapchainFrame()) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "pl_swapchain_submit_frame() failed");
 
