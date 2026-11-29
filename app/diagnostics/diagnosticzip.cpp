@@ -113,6 +113,13 @@ bool writeZipFromMemory(const QString& destination,
         error = archive.errorString();
         return false;
     }
+    // QSaveFile creates its temporary file 0666 & ~umask. The bundle holds
+    // logs that are owner-only on disk, so restrict it before writing data.
+    if (!archive.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+        archive.cancelWriting();
+        error = QCoreApplication::translate("DiagnosticCapture", "Export failed: unable to restrict the ZIP file permissions.");
+        return false;
+    }
     QDataStream out(&archive);
     out.setByteOrder(QDataStream::LittleEndian);
     struct Entry { QByteArray name; quint32 size, crc, offset; };

@@ -102,6 +102,9 @@ static QRegularExpression k_RikeyIdRegex("&rikeyid=[\\d-]+");
 // Pairing requests carry the PIN-derived salt/challenges and certificates.
 // Together they allow brute-forcing the 4-digit PIN, so never log them.
 static QRegularExpression k_PairingParamRegex("\\b(salt|clientcert|clientchallenge|serverchallengeresp|clientpairingsecret)=[0-9A-Fa-f]+");
+// The real client unique id (Sunshine mode) and one-time request tokens
+// (power actions, PyroWave probe) may appear in logged request URLs.
+static QRegularExpression k_IdTokenParamRegex("\\b(uniqueid|token)=[^&\\s\"']+");
 #ifdef LOG_TO_FILE
 // Max log file size of 10 MB (32 MB in debug mode)
 static uint64_t s_MaxLogSizeBytes = 10 * 1024 * 1024;
@@ -179,6 +182,7 @@ void logToLoggerStream(QString& message)
     message.replace(k_RikeyRegex, "&rikey=REDACTED");
     message.replace(k_RikeyIdRegex, "&rikeyid=REDACTED");
     message.replace(k_PairingParamRegex, "\\1=REDACTED");
+    message.replace(k_IdTokenParamRegex, "\\1=REDACTED");
 
     bool normalOutput = true;
 #ifdef LOG_TO_FILE

@@ -214,7 +214,7 @@ QString DebugLogs::systemInfo()
 
     s << "\nGPU/adapter names: with debug logging on, see the qt.rhi.* and qt.scenegraph.* lines in the logs, "
          "and the decoder/renderer lines logged when a stream starts.\n";
-    s << "\nNotes: logs are redacted for export (host IP addresses replaced with <ip#N>, pairing and session keys removed).\n";
+    s << "\nNotes: logs are redacted for export (host IP addresses replaced with <ip#N>, pairing data, session keys, client unique id and tokens removed).\n";
     return info;
 }
 
@@ -224,7 +224,7 @@ QByteArray DebugLogs::redact(const QByteArray& input)
 
     // Pairing material, session keys and certificates in request URLs/XML.
     static const QRegularExpression params(
-        QStringLiteral("\\b(salt|clientcert|clientchallenge|serverchallengeresp|clientpairingsecret|rikey|rikeyid|pin)=[^&\\s\"']+"),
+        QStringLiteral("\\b(salt|clientcert|clientchallenge|serverchallengeresp|clientpairingsecret|rikey|rikeyid|pin|uniqueid|token)=[^&\\s\"']+"),
         QRegularExpression::CaseInsensitiveOption);
     text.replace(params, QStringLiteral("\\1=REDACTED"));
     static const QRegularExpression xmlSecrets(
@@ -307,7 +307,8 @@ void DebugLogs::exportLogs()
 
     QString destinationDir = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
     if (destinationDir.isEmpty() || !QDir(destinationDir).exists()) {
-        destinationDir = Path::getLogDir();
+        // Not the log folder: that is the shared /tmp on Linux and macOS.
+        destinationDir = QDir::homePath();
     }
     const QString destination = QDir(destinationDir).filePath(
         QStringLiteral("Moonlight-logs-%1.zip").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"))));
