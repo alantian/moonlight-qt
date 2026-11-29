@@ -1,11 +1,15 @@
 // Gamepad-reachable in-stream menu, drawn as text in the status overlay so
 // every renderer (D3D11, Metal/VT, EGL, VAAPI, VDPAU, SDL, Steam Link) shows
-// it without changes. Opened with Select+L1+R1+A.
+// it without changes. Select+L1+R1+A opens it and closes it again.
 //
-// Same items, order and gating as the Android (Back) and iOS (edge swipe /
-// tvOS Play/Pause) stream menus: the runtime bitrate items only appear when
-// the host advertises "runtime_bitrate" in /api/abr/capabilities (Vibeshine);
-// stock Sunshine/GFE hosts only get the stock actions.
+// The bitrate items follow the Android (Back) and iOS (edge swipe / tvOS
+// Play/Pause) stream menus: same items, order and gating, only shown when the
+// host advertises "runtime_bitrate" in /api/abr/capabilities (Vibeshine).
+// Deliberate divergences: Android/iOS only show their menu on such hosts
+// because it replaces a stock button; Qt opens it with a new explicit chord,
+// so it is available on stock Sunshine/GFE hosts too, with only the stock
+// actions and no protocol traffic beyond what those actions already do.
+// It also offers Qt's Quit App and Exit (Ctrl+Alt+Shift+E).
 
 #include "input.h"
 
@@ -18,7 +22,7 @@
 static const int k_BitratePresetsMbps[] = { 5, 10, 20, 30, 50, 80, 100, 150, 200, 300, 500, 800, 1000 };
 
 // Long pages (the presets) are shown as a window around the selection
-#define STREAM_MENU_MAX_VISIBLE_ENTRIES 8
+#define STREAM_MENU_MAX_VISIBLE_ENTRIES 6
 
 static QString formatMbps(int kbps)
 {
@@ -55,7 +59,11 @@ QVector<SdlInputHandler::StreamMenuEntry> SdlInputHandler::streamMenuEntries()
         entries.append({ StreamMenuItem::SetBitrate, 0, QObject::tr("Set Bitrate...") });
     }
     entries.append({ StreamMenuItem::Disconnect, 0, QObject::tr("Disconnect") });
-    entries.append({ StreamMenuItem::QuitAppAndExit, 0, QObject::tr("Quit App and Exit Moonlight") });
+    // A remote-session join never quits the host app (it belongs to another client)
+    entries.append({ StreamMenuItem::QuitAppAndExit, 0,
+                     Session::get()->isHostControlSession() ?
+                         QObject::tr("Disconnect and Exit Moonlight") :
+                         QObject::tr("Quit App and Exit Moonlight") });
     entries.append({ StreamMenuItem::Cancel, 0, QObject::tr("Cancel") });
     return entries;
 }
@@ -66,10 +74,19 @@ void SdlInputHandler::openStreamMenu()
 
     m_StreamMenuOpen = true;
     m_StreamMenuPresetPage = false;
-
-    QVector<StreamMenuEntry> entries = streamMenuEntries();
-    m_StreamMenuSelectedItem = entries.first().item;
+    // Start on Cancel, so a repeated combo or a double-tap of A never disconnects
+    m_StreamMenuSelectedItem = StreamMenuItem::Cancel;
     m_StreamMenuSelectedKbps = 0;
+    m_StreamMenuSelectionTouched = false;
+
+    // Nothing reaches the host while the menu is open: release everything held
+    // on every pad (not resynced on close; the next pad event does that)
+    for (int i = 0; i < MAX_GAMEPADS; i++) {
+        if (m_GamepadState[i].controller != nullptr) {
+            LiSendMultiControllerEvent(m_GamepadState[i].index, m_GamepadMask,
+                                       0, 0, 0, 0, 0, 0, 0);
+        }
+    }
 
     // Learn whether the host supports runtime bitrate (one background request,
     // only the first time). The menu redraws with the bitrate items once known.
@@ -103,6 +120,12 @@ void SdlInputHandler::renderStreamMenu()
     if (entries.isEmpty()) {
         closeStreamMenu();
         return;
+    }
+
+    // An untouched default moves to Increase Bitrate once the host supports it
+    if (!m_StreamMenuSelectionTouched && !m_StreamMenuPresetPage &&
+            entries.first().item == StreamMenuItem::BitrateUp) {
+        m_StreamMenuSelectedItem = StreamMenuItem::BitrateUp;
     }
 
     // Keep the selection on the same entry when items appear or disappear
@@ -180,11 +203,20 @@ void SdlInputHandler::activateStreamMenuEntry(const StreamMenuEntry& entry)
         break;
 
     case StreamMenuItem::SetBitrate:
+    {
         m_StreamMenuPresetPage = true;
+        // Preselect the nearest preset at or below the current bitrate
+        int current = control != nullptr ? control->currentBitrateKbps() : 0;
         m_StreamMenuSelectedItem = StreamMenuItem::BitratePreset;
-        m_StreamMenuSelectedKbps = control != nullptr ? control->currentBitrateKbps() : 0;
+        m_StreamMenuSelectedKbps = k_BitratePresetsMbps[0] * 1000;
+        for (int mbps : k_BitratePresetsMbps) {
+            if (mbps * 1000 <= current) {
+                m_StreamMenuSelectedKbps = mbps * 1000;
+            }
+        }
         renderStreamMenu();
         break;
+    }
 
     case StreamMenuItem::BitratePreset:
         closeStreamMenu();
@@ -227,6 +259,13 @@ bool SdlInputHandler::handleStreamMenuButton(GamepadState* state, SDL_Controller
         return true;
     }
 
+    // The menu combo closes it again
+    if (state->buttons == (BACK_FLAG | LB_FLAG | RB_FLAG | A_FLAG)) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Closing the in-stream menu (combo)");
+        closeStreamMenu();
+        return true;
+    }
+
     // The stock quit combo keeps working while the menu is open
     if (state->buttons == (PLAY_FLAG | BACK_FLAG | LB_FLAG | RB_FLAG) && qgetenv("NO_GAMEPAD_QUIT") != "1") {
         closeStreamMenu();
@@ -253,6 +292,7 @@ bool SdlInputHandler::handleStreamMenuButton(GamepadState* state, SDL_Controller
     }
         m_StreamMenuSelectedItem = entries[selected].item;
         m_StreamMenuSelectedKbps = entries[selected].kbps;
+        m_StreamMenuSelectionTouched = true;
         renderStreamMenu();
         break;
 

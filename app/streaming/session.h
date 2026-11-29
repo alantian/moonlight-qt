@@ -153,6 +153,12 @@ public:
 
     void flushWindowEvents();
 
+    // Vibeshine remote-session join (the host app belongs to another client)
+    bool isHostControlSession() const
+    {
+        return m_App.isHostControl();
+    }
+
     // Vibeshine in-stream host controls (null outside of the streaming loop)
     HostRuntimeControl* getHostRuntimeControl()
     {

@@ -232,6 +232,8 @@ private:
     bool m_StreamMenuPresetPage = false;
     StreamMenuItem m_StreamMenuSelectedItem = StreamMenuItem::Disconnect;
     int m_StreamMenuSelectedKbps = 0;
+    // The user moved the selection since the menu opened
+    bool m_StreamMenuSelectionTouched = false;
 
     static
     Uint32 longPressTimerCallback(Uint32 interval, void* param);
