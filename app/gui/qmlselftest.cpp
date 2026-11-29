@@ -43,7 +43,9 @@ bool isBenign(const QQmlError& warning)
     const QString d = warning.description();
     return d.contains(QStringLiteral("Only binding to one of multiple key bindings")) ||
            d.contains(QStringLiteral("Binding loop detected for property")) ||
-           d.contains(QStringLiteral("ToolTip must be attached to an Item"));
+           // The window-level ToolTip warning: Qt 6.2 and Qt 6.11+ word it differently.
+           d.contains(QStringLiteral("ToolTip must be attached to an Item")) ||
+           d.contains(QStringLiteral("ToolTip attached property must be attached to an object deriving from Item"));
 }
 
 QList<QQmlError> relevantWarnings(const QList<QQmlError>& warnings, bool ignoreWindowId)
