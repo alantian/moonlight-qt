@@ -463,6 +463,7 @@ Flickable {
                         function updateBitrateForSelection() {
                             // Only modify the bitrate if the values actually changed
                             var selectedFps = parseInt(model.get(fpsComboBox.currentIndex).video_fps)
+                            StreamingPreferences.customFps = model.get(fpsComboBox.currentIndex).is_custom
                             if (StreamingPreferences.fps !== selectedFps) {
                                 StreamingPreferences.fps = selectedFps
 
@@ -2025,9 +2026,9 @@ Flickable {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 10000
                     ToolTip.visible: hovered
-                    ToolTip.text: qsTr("On supported systems, saves about 2 frames of presentation latency on average compared with standard VRR.") + "\n\n" +
-                                  qsTr("Uses low-latency presentation on supported Windows 11 systems, SteamOS 3.10 or later in Gaming Mode, and Wayland desktops whose Vulkan driver supports it. Your VRR timing profile still controls Moonlight's adaptive buffer.") + "\n\n" +
-                                  qsTr("Caps a 120 Hz display at 116 FPS when supported. If low-latency presentation is unavailable, standard VRR and the configured buffer are used, with no frame rate cap.")
+                    ToolTip.text: qsTr("Ultra Low Latency uses scheduled presentation on supported systems. Latency savings depend on the display, frame rate, and adaptive buffer.") + "\n\n" +
+                                  qsTr("Uses low-latency presentation on supported Windows 11 systems, SteamOS 3.10 or later, and Linux Wayland displays that support scheduled Vulkan presentation. SteamOS Desktop Mode also requires compositor commit timing. Your VRR timing profile still controls Moonlight's adaptive buffer.") + "\n\n" +
+                                  qsTr("Recommends 116 FPS on a 120 Hz display while preserving custom frame rates. If low-latency presentation is unavailable, standard VRR and the configured buffer are used.")
                 }
 
                 VrrTimingSettings {
