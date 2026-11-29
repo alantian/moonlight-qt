@@ -48,7 +48,7 @@ curl -fsSL https://raw.githubusercontent.com/alantian/moonlight-qt/vibe/scripts/
 - Fix: Vulkan renderer no longer deadlocks on the first frame (black screen and unquittable app on macOS); this is an upstream bug, and the fix is kept ready for upstream on [`upstream-fix/plvk-colorspace-hint-deadlock`](https://github.com/alantian/moonlight-qt/compare/master...upstream-fix/plvk-colorspace-hint-deadlock)
 
 **Controllers**
-- DualSense waveform haptics and speaker audio — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt); audio device opened only while the host sends haptics
+- DualSense waveform haptics and speaker audio — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt); audio device opened only while the host sends haptics. Windows, Linux and macOS (USB via CoreAudio, Bluetooth via IOHID; macOS untested on hardware yet)
 - Controller rumble intensity (0–200 %) and a "Haptic" rumble feel (default: rumble exactly as the host sends it) — ported from [Delos](https://github.com/DELOS-STREAM/DELOS-android) via the Android fork
 
 **Audio**
