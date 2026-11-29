@@ -25,7 +25,7 @@ Sunshine and GFE (every addition is feature-detected and falls back to upstream 
 - Clear message when the host refuses a stream for exceeding its pacing limit
 
 **PyroWave codec**
-- PyroWave decoder/renderer and UDP link calibration — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
+- PyroWave decoder/renderer and UDP link calibration on Windows (D3D11), Linux (Vulkan/libplacebo) and macOS (MoltenVK + Metal) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
 - Offered only when the host clearly advertises PyroWave (no clash with upstream's MPEG-2 values); follows host-side resolution caps
 
 **Video & pacing**
