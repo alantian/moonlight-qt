@@ -31,6 +31,7 @@ curl -fsSL https://raw.githubusercontent.com/alantian/moonlight-qt/vibe/scripts/
 - Clear message when the host refuses a stream for exceeding its pacing limit
 
 **PyroWave codec**
+- **[PyroWave user guide](https://github.com/alantian/moonlight-pyrowave/blob/vibe/docs/USER-GUIDE.md)**: settings, link calibration, overlay and troubleshooting, shared by the PC, Android and iOS/tvOS forks
 - PyroWave decoder/renderer and UDP link calibration on Windows (D3D11), Linux (Vulkan/libplacebo) and macOS (MoltenVK + Metal) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
 - Offered only when the host clearly advertises PyroWave (no clash with upstream's MPEG-2 values); follows host-side resolution caps
 - "Hold Last Good PyroWave Frame" (off by default): on packet loss, keeps the last complete frame up to 100 ms instead of showing a damaged one, then decodes partial frames again — idea from [aixile/moonlight-ios](https://github.com/aixile/moonlight-ios); same setting on Android and iOS
