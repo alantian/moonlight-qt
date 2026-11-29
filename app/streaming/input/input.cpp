@@ -39,6 +39,19 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
 {
     DualSenseHaptics::resetSpeakerGenerationFloor();
 
+    // Rumble feel / Controller rumble intensity: no shaper at the defaults (stock rumble)
+    if (!RumbleShaper::isIdentity(prefs.rumbleFeel, prefs.controllerRumbleIntensity)) {
+        m_RumbleShaper.reset(new RumbleShaper(prefs.rumbleFeel, prefs.controllerRumbleIntensity));
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Rumble feel: %s, controller rumble intensity: %d%%",
+                    qPrintable(prefs.rumbleFeel),
+                    RumbleShaper::clampIntensity(prefs.controllerRumbleIntensity));
+    }
+    SDL_zero(m_RumbleBoostTimer);
+    SDL_zero(m_RumbleBoostGeneration);
+    SDL_zero(m_RumbleBoostMotors);
+    SDL_zero(m_RumbleBoostTriggers);
+
     // System keys are always captured when running without a DE
     if (!WMUtils::isRunningDesktopEnvironment()) {
         m_CaptureSystemKeysMode = StreamingPreferences::CSK_ALWAYS;
@@ -253,6 +266,12 @@ SdlInputHandler::~SdlInputHandler()
         if (m_GamepadState[i].controller != nullptr) {
             if (m_GamepadState[i].hapticsAttached) DualSenseHaptics::detach(m_GamepadState[i].index);
             SDL_GameControllerClose(m_GamepadState[i].controller);
+        }
+    }
+
+    for (int i = 0; i < MAX_GAMEPADS; i++) {
+        if (m_RumbleBoostTimer[i] != 0) {
+            SDL_RemoveTimer(m_RumbleBoostTimer[i]);
         }
     }
 

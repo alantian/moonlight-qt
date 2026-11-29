@@ -206,6 +206,7 @@ SOURCES += \
     streaming/input/keyboard.cpp \
     streaming/input/mouse.cpp \
     streaming/input/reltouch.cpp \
+    streaming/input/rumbleshaper.cpp \
     streaming/session.cpp \
     streaming/hostruntimecontrol.cpp \
     streaming/gpuperformancehold.cpp \
@@ -260,6 +261,7 @@ HEADERS += \
     settings/streamingpreferences.h \
     streaming/input/dualsensehaptics.h \
     streaming/input/input.h \
+    streaming/input/rumbleshaper.h \
     streaming/session.h \
     streaming/videocallbacks.h \
     streaming/hostruntimecontrol.h \

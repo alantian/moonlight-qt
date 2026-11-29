@@ -220,6 +220,8 @@ public:
     Q_PROPERTY(bool muteOnFocusLoss MEMBER muteOnFocusLoss NOTIFY muteOnFocusLossChanged)
     Q_PROPERTY(bool backgroundGamepad MEMBER backgroundGamepad NOTIFY backgroundGamepadChanged)
     Q_PROPERTY(bool dualSenseHaptics MEMBER dualSenseHaptics NOTIFY dualSenseHapticsChanged)
+    Q_PROPERTY(QString rumbleFeel MEMBER rumbleFeel NOTIFY rumbleFeelChanged)
+    Q_PROPERTY(int controllerRumbleIntensity MEMBER controllerRumbleIntensity NOTIFY controllerRumbleIntensityChanged)
     Q_PROPERTY(bool reverseScrollDirection MEMBER reverseScrollDirection NOTIFY reverseScrollDirectionChanged)
     Q_PROPERTY(bool swapFaceButtons MEMBER swapFaceButtons NOTIFY swapFaceButtonsChanged)
     Q_PROPERTY(bool keepAwake MEMBER keepAwake NOTIFY keepAwakeChanged)
@@ -293,6 +295,10 @@ public:
     // Only controls whether this client offers the capabilities; hosts that
     // don't know them ignore the flags.
     bool dualSenseHaptics;
+    // Rumble feel (RumbleShaper::FEEL_ORIGINAL = stock, or FEEL_HAPTIC) and controller
+    // rumble intensity (percent, 0-200; 100 = stock). Same names and values as Android.
+    QString rumbleFeel;
+    int controllerRumbleIntensity;
     bool reverseScrollDirection;
     bool swapFaceButtons;
     bool keepAwake;
@@ -364,6 +370,8 @@ signals:
     void muteOnFocusLossChanged();
     void backgroundGamepadChanged();
     void dualSenseHapticsChanged();
+    void rumbleFeelChanged();
+    void controllerRumbleIntensityChanged();
     void reverseScrollDirectionChanged();
     void swapFaceButtonsChanged();
     void captureSysKeysModeChanged();

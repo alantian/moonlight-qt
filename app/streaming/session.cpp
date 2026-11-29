@@ -3030,6 +3030,10 @@ void Session::exec()
                                                (uint16_t)((uintptr_t)event.user.data2 >> 16),
                                                (uint16_t)((uintptr_t)event.user.data2 & 0xFFFF));
                 break;
+            case SDL_CODE_GAMECONTROLLER_RUMBLE_BOOST_END:
+                m_InputHandler->rumbleBoostEnd((uint16_t)(uintptr_t)event.user.data1,
+                                               (uint16_t)(uintptr_t)event.user.data2);
+                break;
             case SDL_CODE_GAMECONTROLLER_SET_MOTION_EVENT_STATE:
                 m_InputHandler->setMotionEventState((uint16_t)(uintptr_t)event.user.data1,
                                                     (uint8_t)((uintptr_t)event.user.data2 >> 16),
