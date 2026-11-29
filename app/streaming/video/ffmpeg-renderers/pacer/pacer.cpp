@@ -32,23 +32,67 @@ static_assert(PACER_MAX_OUTSTANDING_FRAMES == MAX_QUEUED_FRAMES + 2,
 // V-sync happens.
 #define TIMER_SLACK_MS 3
 
+// How long the render thread may spend inside a single renderer call before
+// we log that it appears to be stuck, and how long teardown waits for it.
+#define PACER_RENDER_STALL_WARNING_MS 3000
+#define PACER_RENDER_THREAD_STOP_TIMEOUT_MS 5000
+
+enum {
+    RENDER_STAGE_IDLE = 0,
+    RENDER_STAGE_WAIT_TO_RENDER,
+    RENDER_STAGE_RENDER_FRAME,
+    RENDER_STAGE_CLEANUP,
+};
+
+static const char* renderStageName(int stage)
+{
+    switch (stage) {
+    case RENDER_STAGE_WAIT_TO_RENDER:
+        return "waitToRender()";
+    case RENDER_STAGE_RENDER_FRAME:
+        return "renderFrame()";
+    case RENDER_STAGE_CLEANUP:
+        return "cleanupRenderContext()";
+    default:
+        return "idle";
+    }
+}
+
 Pacer::Pacer(IFFmpegRenderer* renderer, PVIDEO_STATS videoStats) :
     m_RenderThread(nullptr),
     m_VsyncThread(nullptr),
     m_DeferredFreeFrame(nullptr),
     m_Stopping(false),
     m_VsyncPending(false),
+    m_Stopped(false),
+    m_LastStallWarningTicks(0),
     m_VsyncSource(nullptr),
     m_VsyncRenderer(renderer),
     m_MaxVideoFps(0),
     m_DisplayFps(0),
     m_VideoStats(videoStats)
 {
-
+    SDL_AtomicSet(&m_RenderThreadExited, 0);
+    SDL_AtomicSet(&m_RenderThreadAbandoned, 0);
+    SDL_AtomicSet(&m_RenderStage, RENDER_STAGE_IDLE);
+    SDL_AtomicSet(&m_RenderStageStartTicks, 0);
 }
 
 Pacer::~Pacer()
 {
+    // If stop() failed, the caller must leak us instead
+    bool stopped = stop();
+    SDL_assert(stopped);
+    Q_UNUSED(stopped);
+}
+
+bool Pacer::stop()
+{
+    if (m_Stopped) {
+        return m_RenderThread == nullptr && !SDL_AtomicGet(&m_RenderThreadAbandoned);
+    }
+    m_Stopped = true;
+
     {
         QMutexLocker locker(&m_FrameQueueLock);
         m_Stopping = true;
@@ -68,7 +112,39 @@ Pacer::~Pacer()
 
     // Stop the render thread
     if (m_RenderThread != nullptr) {
+        // The render thread may be blocked inside the renderer (for example, in
+        // a Vulkan driver wait for a drawable or fence that is never signalled).
+        // Don't wait forever for it, otherwise the stream can never be quit.
+        Uint32 startTicks = SDL_GetTicks();
+        while (!SDL_AtomicGet(&m_RenderThreadExited) &&
+               !SDL_TICKS_PASSED(SDL_GetTicks(), startTicks + PACER_RENDER_THREAD_STOP_TIMEOUT_MS)) {
+            SDL_Delay(10);
+        }
+
+        if (!SDL_AtomicGet(&m_RenderThreadExited)) {
+            int stage = SDL_AtomicGet(&m_RenderStage);
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "Render thread failed to stop within %d ms (blocked in %s for %u ms). Abandoning it!",
+                         PACER_RENDER_THREAD_STOP_TIMEOUT_MS,
+                         renderStageName(stage),
+                         stage != RENDER_STAGE_IDLE ?
+                             SDL_GetTicks() - (Uint32)SDL_AtomicGet(&m_RenderStageStartTicks) : 0);
+
+            // Tell the render thread to touch nothing else if it ever returns
+            SDL_AtomicSet(&m_RenderThreadAbandoned, 1);
+            SDL_DetachThread(m_RenderThread);
+            m_RenderThread = nullptr;
+
+            // Stop any further overlay callbacks into the stuck renderer
+            Session::get()->getOverlayManager().setOverlayRenderer(nullptr);
+
+            // The render thread still references our state, the renderer, and any
+            // frame it is rendering, so we must not free anything here.
+            return false;
+        }
+
         SDL_WaitThread(m_RenderThread, nullptr);
+        m_RenderThread = nullptr;
     }
     else {
         // Stop any further overlay callbacks
@@ -89,6 +165,33 @@ Pacer::~Pacer()
         av_frame_free(&frame);
     }
     av_frame_free(&m_DeferredFreeFrame);
+    return true;
+}
+
+void Pacer::setRenderThreadStage(int stage)
+{
+    SDL_AtomicSet(&m_RenderStageStartTicks, (int)SDL_GetTicks());
+    SDL_AtomicSet(&m_RenderStage, stage);
+}
+
+void Pacer::checkRenderThreadProgress()
+{
+    // Called from the decoder thread to make a stuck render thread visible in the log
+    int stage = SDL_AtomicGet(&m_RenderStage);
+    if (m_RenderThread == nullptr || stage == RENDER_STAGE_IDLE) {
+        return;
+    }
+
+    Uint32 now = SDL_GetTicks();
+    Uint32 stageStart = (Uint32)SDL_AtomicGet(&m_RenderStageStartTicks);
+    if (SDL_TICKS_PASSED(now, stageStart + PACER_RENDER_STALL_WARNING_MS) &&
+            (m_LastStallWarningTicks == 0 || SDL_TICKS_PASSED(now, m_LastStallWarningTicks + PACER_RENDER_STALL_WARNING_MS))) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                     "Render thread appears stuck in %s for %u ms",
+                     renderStageName(stage),
+                     now - stageStart);
+        m_LastStallWarningTicks = now;
+    }
 }
 
 void Pacer::renderOnMainThread()
@@ -177,7 +280,13 @@ int Pacer::renderThread(void* context)
 
     for (;;) {
         // Wait for the renderer to be ready for the next frame
+        me->setRenderThreadStage(RENDER_STAGE_WAIT_TO_RENDER);
         me->m_VsyncRenderer->waitToRender();
+        me->setRenderThreadStage(RENDER_STAGE_IDLE);
+        if (SDL_AtomicGet(&me->m_RenderThreadAbandoned)) {
+            // Our owner gave up on us and may have torn down the session
+            return 0;
+        }
 
         AVFrame* frame;
         {
@@ -198,7 +307,12 @@ int Pacer::renderThread(void* context)
             frame = me->m_RenderQueue.dequeue();
         }
 
+        me->setRenderThreadStage(RENDER_STAGE_RENDER_FRAME);
         me->renderFrame(frame);
+        me->setRenderThreadStage(RENDER_STAGE_IDLE);
+        if (SDL_AtomicGet(&me->m_RenderThreadAbandoned)) {
+            return 0;
+        }
     }
 
     // Stop any further overlay callbacks
@@ -206,8 +320,11 @@ int Pacer::renderThread(void* context)
 
     // Notify the renderer that it is being destroyed soon
     // NB: This must happen on the same thread that calls renderFrame().
+    me->setRenderThreadStage(RENDER_STAGE_CLEANUP);
     me->m_VsyncRenderer->cleanupRenderContext();
+    me->setRenderThreadStage(RENDER_STAGE_IDLE);
 
+    SDL_AtomicSet(&me->m_RenderThreadExited, 1);
     return 0;
 }
 
@@ -387,6 +504,12 @@ void Pacer::renderFrame(AVFrame* frame)
     m_VsyncRenderer->releaseRenderLock();
     uint64_t afterRender = LiGetMicroseconds();
 
+    if (SDL_AtomicGet(&m_RenderThreadAbandoned)) {
+        // Teardown gave up waiting for us. The video stats and frame
+        // queues may no longer be valid, so leave everything alone.
+        return;
+    }
+
     m_VideoStats->totalRenderTimeUs += (afterRender - beforeRender);
     m_VideoStats->renderedFrames++;
 
@@ -455,6 +578,9 @@ void Pacer::submitFrame(AVFrame* frame)
 {
     // Make sure initialize() has been called
     SDL_assert(m_MaxVideoFps != 0);
+
+    // Log if the render thread has stopped making progress
+    checkRenderThreadProgress();
 
     // Queue the frame and possibly wake up the render thread
     m_FrameQueueLock.lock();

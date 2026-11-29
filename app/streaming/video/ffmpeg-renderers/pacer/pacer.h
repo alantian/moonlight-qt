@@ -36,6 +36,13 @@ public:
 
     ~Pacer();
 
+    // Stops the V-sync and render threads. Returns false if the render thread
+    // did not exit within PACER_RENDER_THREAD_STOP_TIMEOUT_MS because it is
+    // blocked inside the renderer (e.g. a GPU driver wait that never completes).
+    // In that case the thread is detached and still references this Pacer and
+    // its renderer, so the caller must leak both rather than delete them.
+    bool stop();
+
     void submitFrame(AVFrame* frame);
 
     bool initialize(SDL_Window* window, int maxVideoFps, bool enablePacing);
@@ -57,6 +64,10 @@ private:
 
     void dropFrameForEnqueue(QQueue<AVFrame*>& queue);
 
+    void setRenderThreadStage(int stage);
+
+    void checkRenderThreadProgress();
+
     QQueue<AVFrame*> m_RenderQueue;
     QQueue<AVFrame*> m_PacingQueue;
     QQueue<int> m_PacingQueueHistory;
@@ -70,6 +81,14 @@ private:
     AVFrame* m_DeferredFreeFrame;
     bool m_Stopping;
     bool m_VsyncPending;
+    bool m_Stopped;
+
+    // Render thread watchdog state (written by the render thread, read by others)
+    SDL_atomic_t m_RenderThreadExited;
+    SDL_atomic_t m_RenderThreadAbandoned;
+    SDL_atomic_t m_RenderStage;
+    SDL_atomic_t m_RenderStageStartTicks;
+    Uint32 m_LastStallWarningTicks;
 
     IVsyncSource* m_VsyncSource;
     IFFmpegRenderer* m_VsyncRenderer;
