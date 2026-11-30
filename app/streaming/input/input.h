@@ -124,6 +124,11 @@ public:
     void suspendSteamControllers();
     void resumeSteamControllers();
 
+    // After a successful auto-reconnect or stream settings change: the new host session knows
+    // no controllers, so every attached SDL gamepad is announced again (arrival first, then its
+    // current state and battery), like a fresh plug-in. Call before any gamepad input is sent.
+    void reannounceControllers();
+
     void sendText(QString& string);
 
     void rumble(uint16_t controllerNumber, uint16_t lowFreqMotor, uint16_t highFreqMotor);

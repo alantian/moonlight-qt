@@ -1430,6 +1430,93 @@ void SdlInputHandler::resumeSteamControllers()
 #endif
 }
 
+void SdlInputHandler::reannounceControllers()
+{
+    // Button events were dropped while reconnecting, so the held buttons are unknown: every SDL
+    // slot starts released, with sticks and triggers from their current position. All slots
+    // first: in single-controller mode sendGamepadState() merges every slot of the player, so a
+    // slot not reset yet (or one whose removal is still deferred) would add a phantom press.
+    for (int i = 0; i < MAX_GAMEPADS; i++) {
+        GamepadState* state = &m_GamepadState[i];
+        if (state->steamOwned || state->controller == nullptr) {
+            continue;
+        }
+        state->buttons = 0;
+        state->emulatedClickpadButtonDown = false;
+        state->lastStartDownTime = 0;
+        state->lsX = state->lsY = state->rsX = state->rsY = 0;
+        state->lt = state->rt = 0;
+        if (!SDL_GameControllerGetAttached(state->controller)) {
+            continue;
+        }
+        bool dirty = false;
+        updateAnalogStickAxis(state->lsX, SDL_GameControllerGetAxis(state->controller, SDL_CONTROLLER_AXIS_LEFTX), dirty);
+        updateAnalogStickAxis(state->lsY, -qMax(SDL_GameControllerGetAxis(state->controller, SDL_CONTROLLER_AXIS_LEFTY), (short)-32767), dirty);
+        updateAnalogStickAxis(state->rsX, SDL_GameControllerGetAxis(state->controller, SDL_CONTROLLER_AXIS_RIGHTX), dirty);
+        updateAnalogStickAxis(state->rsY, -qMax(SDL_GameControllerGetAxis(state->controller, SDL_CONTROLLER_AXIS_RIGHTY), (short)-32767), dirty);
+        updateTriggerAxis(state->lt, (unsigned char)(SDL_GameControllerGetAxis(state->controller, SDL_CONTROLLER_AXIS_TRIGGERLEFT) * 255UL / 32767), dirty);
+        updateTriggerAxis(state->rt, (unsigned char)(SDL_GameControllerGetAxis(state->controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) * 255UL / 32767), dirty);
+        (void)dirty;
+    }
+
+    // A pad that was unplugged during the reconnect still holds its slot until its deferred
+    // SDL_CONTROLLERDEVICEREMOVED is handled; it gets no arrival. A pad plugged in meanwhile
+    // has no slot yet; its deferred SDL_CONTROLLERDEVICEADDED announces it.
+    // In single-controller mode the host keeps the first arrival for player 1, so a DualSense
+    // goes first, as in initializeControllers().
+    for (int pass = 0; pass < (m_MultiController ? 1 : 2); ++pass) {
+        for (int i = 0; i < MAX_GAMEPADS; i++) {
+            GamepadState* state = &m_GamepadState[i];
+            if (state->steamOwned || state->controller == nullptr ||
+                    !SDL_GameControllerGetAttached(state->controller)) {
+                continue;
+            }
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+            const bool preferred = SDL_GameControllerGetType(state->controller) == SDL_CONTROLLER_TYPE_PS5;
+#else
+            const bool preferred = false;
+#endif
+            if (!m_MultiController && preferred != (pass == 0)) {
+                continue;
+            }
+
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Re-announcing gamepad %d (player %d) to the new host session",
+                        i, state->index);
+
+            // Feedback of the dead session must not outlive it (SDL rumble runs for 30 s);
+            // the new session sends its own.
+            rumble((uint16_t)state->index, 0, 0);
+            rumbleTriggers((uint16_t)state->index, 0, 0);
+
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+            // Motion is off until the new host session asks for it again (its motion event
+            // requests follow the arrival), as for a newly attached pad.
+            state->accelReportPeriodMs = 0;
+            state->gyroReportPeriodMs = 0;
+            if (SDL_GameControllerHasSensor(state->controller, SDL_SENSOR_ACCEL)) {
+                SDL_GameControllerSetSensorEnabled(state->controller, SDL_SENSOR_ACCEL, SDL_FALSE);
+            }
+            if (SDL_GameControllerHasSensor(state->controller, SDL_SENSOR_GYRO)) {
+                SDL_GameControllerSetSensorEnabled(state->controller, SDL_SENSOR_GYRO, SDL_FALSE);
+            }
+
+            sendControllerArrival(state);
+#endif
+
+            // Without an arrival packet (SDL < 2.0.14) this state packet is the arrival.
+            if (state->mouseEmulationTimer == 0 && !m_StreamMenuOpen) {
+                sendGamepadState(state);
+            }
+
+            SDL_JoystickPowerLevel powerLevel = SDL_JoystickCurrentPowerLevel(SDL_GameControllerGetJoystick(state->controller));
+            if (powerLevel != SDL_JOYSTICK_POWER_UNKNOWN) {
+                sendGamepadBatteryState(state, powerLevel);
+            }
+        }
+    }
+}
+
 void SdlInputHandler::handleSteamControllerEvent(SDL_UserEvent* event)
 {
 #if HAVE_STEAM_CONTROLLER_DRIVER

@@ -2426,6 +2426,23 @@ int Session::displayRefreshRate()
     return refreshRate;
 }
 
+// Controller feedback requests of a host session (motion event rates, LED, adaptive triggers)
+static bool isControllerFeedbackEvent(const SDL_Event& ev)
+{
+    return ev.type == SDL_USEREVENT &&
+           (ev.user.code == SDL_CODE_GAMECONTROLLER_SET_MOTION_EVENT_STATE ||
+            ev.user.code == SDL_CODE_GAMECONTROLLER_SET_CONTROLLER_LED ||
+            ev.user.code == SDL_CODE_GAMECONTROLLER_SET_ADAPTIVE_TRIGGERS);
+}
+
+// Drops a feedback event that will not be handled (the adaptive-trigger report is heap-owned)
+static void discardControllerFeedbackEvent(SDL_Event& ev)
+{
+    if (ev.user.code == SDL_CODE_GAMECONTROLLER_SET_ADAPTIVE_TRIGGERS) {
+        SDL_free(ev.user.data2);
+    }
+}
+
 bool Session::tryReconnect(bool settingsChange)
 {
     // The decoder can only be used between LiStartConnection() and
@@ -2442,6 +2459,25 @@ bool Session::tryReconnect(bool settingsChange)
 
     // Stop the dead connection
     LiStopConnection();
+
+    // Feedback requests of the dead session still queued must not be applied after the
+    // controllers are re-announced to the new one (only what the new session sends is replayed).
+    {
+        SDL_PumpEvents();
+        QVector<SDL_Event> userEvents;
+        SDL_Event ev;
+        while (SDL_PeepEvents(&ev, 1, SDL_GETEVENT, SDL_USEREVENT, SDL_USEREVENT) > 0) {
+            userEvents.append(ev);
+        }
+        for (SDL_Event& userEvent : userEvents) {
+            if (isControllerFeedbackEvent(userEvent)) {
+                discardControllerFeedbackEvent(userEvent);
+            }
+            else {
+                SDL_PushEvent(&userEvent);
+            }
+        }
+    }
 
     // A few attempts with backoff, bounded by an overall time budget
     const int maxAttempts = 5;
@@ -2495,6 +2531,12 @@ bool Session::tryReconnect(bool settingsChange)
                 // A Steam Controller (2026) link came or went: the input handler must see it
                 // afterwards, or its slot stays on a dead link generation.
                 if (ev.user.code == SDL_CODE_STEAM_CONTROLLER_LINK) {
+                    deferredEvents.append(ev);
+                }
+                // Controller feedback requests of the new host session (motion event rates,
+                // LED, adaptive triggers; the last owns a heap report) are applied afterwards,
+                // after the controllers have been announced to it again.
+                else if (isControllerFeedbackEvent(ev)) {
                     deferredEvents.append(ev);
                 }
                 break;
@@ -2582,10 +2624,22 @@ bool Session::tryReconnect(bool settingsChange)
     destroyReconnectOverlay();
 
     for (SDL_Event& ev : deferredEvents) {
+        if (!reconnected && isControllerFeedbackEvent(ev)) {
+            // No session to apply them to: the stream ends
+            discardControllerFeedbackEvent(ev);
+            continue;
+        }
         SDL_PushEvent(&ev);
     }
 
     if (reconnected) {
+        // The new host session knows no controllers: announce the SDL gamepads again (arrival,
+        // then state and battery) before any of their input reaches it, or the host would
+        // allocate a generic pad on the first state packet and lose the controller type,
+        // touchpad, motion, battery and haptics. SDL pads first, as at stream start, so the
+        // host keeps the same player 1 in single-controller mode.
+        m_InputHandler->reannounceControllers();
+
         // Steam Controller (2026) slots are announced to the new host session. The deferred
         // link events pushed above are handled after this, in the main loop.
         m_InputHandler->resumeSteamControllers();
