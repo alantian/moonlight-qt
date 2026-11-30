@@ -64,7 +64,7 @@ How to turn on and use these features (settings, shortcuts per operating system,
 
 **Connection**
 - Auto-reconnect after a dropped stream, with fresh input-encryption keys per attempt — from [qiin2333/moonlight-qt](https://github.com/qiin2333/moonlight-qt) ([how to use](adds-doc.md#auto-reconnect))
-- `moonlight://stream?host=…&app=…` deep links (paired hosts only, with confirmation) — from [MrOz59/Hestia](https://github.com/MrOz59/Hestia) ([how to use](adds-doc.md#deep-links))
+- `moonlight://stream?host=…&app=…` deep links (paired hosts only, by name — spaces and non-ASCII allowed — UUID or address, with confirmation) — from [MrOz59/Hestia](https://github.com/MrOz59/Hestia) ([how to use](adds-doc.md#deep-links))
 
 **Settings & HUD**
 - Launch warnings collected in one readable card before the stream starts — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)

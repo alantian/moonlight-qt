@@ -8,15 +8,49 @@
 
 namespace {
 
-// Host names, IPv4/IPv6 literals (optionally bracketed, with zone id) and
-// UUIDs only. Notably no leading '-', whitespace or shell/option syntax.
-// PC names with spaces or non-ASCII letters are rejected on purpose (same
-// rule as the Android and iOS clients); such PCs are linked by address or
-// UUID, which the error message and adds-doc.md explain.
+// The host is only ever matched against the locally paired PCs (UUID, then
+// name, then address; see ComputerSeeker::findPairedComputers) and passed after
+// "--", never contacted as a new address. Same rule on the Android and iOS
+// clients (DeepLinkParser.java, MainFrameViewController.m):
+//  - a paired PC's name: 1-64 characters (code points), not only whitespace, no
+//    control or formatting characters (Unicode Cc, Cf, Zl, Zp: also bidi
+//    overrides, zero-width characters, BOM, U+2028/2029) and none of / \ ? # @
+//    (spaces and non-ASCII letters are fine),
+//  - or, for long DNS names, the address rule: starts with a letter, digit or
+//    '[', then only letters, digits and . _ : % - [ ], up to 253 characters.
+// The host is echoed in error dialogs, so these rules also keep a link from
+// putting multi-line or reordered text into them.
+bool isValidPcName(const QString& host)
+{
+    const auto codePoints = host.toUcs4();
+    if (codePoints.isEmpty() || codePoints.size() > 64 || host.trimmed().isEmpty()) {
+        return false;
+    }
+    for (uint c : codePoints) {
+        switch (QChar::category(c)) {
+        case QChar::Other_Control:
+        case QChar::Other_Format:
+        case QChar::Separator_Line:
+        case QChar::Separator_Paragraph:
+            return false;
+        default:
+            break;
+        }
+        if (c == '/' || c == '\\' || c == '?' || c == '#' || c == '@') {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool isValidHost(const QString& host)
 {
-    static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9\\[][A-Za-z0-9._:%\\-\\[\\]]*$"));
-    return !host.isEmpty() && host.size() <= 253 && re.match(host).hasMatch();
+    static const QRegularExpression addressRe(QStringLiteral("^[A-Za-z0-9\\[][A-Za-z0-9._:%\\-\\[\\]]*$"));
+    // U+FFFD: the percent-encoded value was not valid UTF-8 (QUrl substitutes it)
+    if (host.isEmpty() || host.size() > 253 || host.contains(QChar::ReplacementCharacter)) {
+        return false;
+    }
+    return isValidPcName(host) || addressRe.match(host).hasMatch();
 }
 
 // App names are free text, but reject control characters and absurd lengths

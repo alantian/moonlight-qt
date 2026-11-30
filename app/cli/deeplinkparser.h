@@ -10,8 +10,9 @@
 //   moonlight://stream?host=192.168.1.5&app=Desktop
 //     -> moonlight stream -- 192.168.1.5 Desktop
 //
-// Values must be percent-encoded. The host must be a host name, IP address or
-// UUID of an already paired host; links never pair or quit. Invalid links are
+// Values must be percent-encoded. The host must be the name (up to 64
+// characters, spaces and non-ASCII allowed), UUID or address of an already
+// paired host (e.g. host=Gaming%20PC); links never pair or quit. Invalid links are
 // reported as LinkInvalid and rewritten to a normal start (the caller shows an
 // error). If the argument list does not contain a deeplink, the original list
 // is returned unchanged.

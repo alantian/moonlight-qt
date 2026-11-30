@@ -192,7 +192,7 @@ public:
     static QString invalidLinkMessage()
     {
         return QObject::tr("Invalid moonlight:// link. Only moonlight://stream?host=…&app=… links are supported.") + "\n\n" +
-               QObject::tr("The host must be the PC's address, its UUID, or a name that starts with a letter or digit and contains only letters A-Z, digits, dots, hyphens and underscores. For a PC whose name has spaces or other characters, use its address or UUID.");
+               QObject::tr("The host must be the name, UUID or address of a paired PC. A name may be up to 64 characters long and may contain spaces and non-English letters, but no control or formatting characters and none of / \\ ? # @. Percent-encode it in the link, e.g. host=Gaming%20PC.");
     }
 
     static QString streamActiveMessage()
@@ -225,14 +225,14 @@ public:
         const QVector<NvComputer*> candidates = ComputerSeeker::findPairedComputers(manager, m_ComputerName);
         if (candidates.isEmpty()) {
             m_State = StateFailure;
-            emit q->failed(QObject::tr("Computer %1 has not been paired. "
+            emit q->failed(QObject::tr("Computer \"%1\" has not been paired. "
                                        "Please open Moonlight to pair before streaming.")
                            .arg(m_ComputerName));
             return QString();
         }
         if (candidates.size() > 1) {
             m_State = StateFailure;
-            emit q->failed(QObject::tr("More than one paired computer matches %1. "
+            emit q->failed(QObject::tr("More than one paired computer matches \"%1\". "
                                        "Use the computer's UUID in the link instead.")
                            .arg(m_ComputerName));
             return QString();
