@@ -3004,8 +3004,7 @@ void FFmpegVideoDecoder::decoderThreadProc()
                 continue;
             }
 
-            Session::markVideoReceived();
-            LiCompleteVideoFrame(handle, submitDecodeUnit(du));
+            submitPulledDecodeUnit(handle, du);
         }
 
         if (m_FramesIn != m_FramesOut) {
@@ -3312,9 +3311,8 @@ void FFmpegVideoDecoder::decoderThreadProc()
                     // No output data, so let's try to submit more input data,
                     // while we're waiting for this to frame to come back.
                     if (LiPollNextVideoFrame(&handle, &du)) {
-                        Session::markVideoReceived();
                         // FIXME: Handle EAGAIN on avcodec_send_packet() properly?
-                        LiCompleteVideoFrame(handle, submitDecodeUnit(du));
+                        submitPulledDecodeUnit(handle, du);
                     }
                     else {
                         // No output data or input data. Let's wait a little bit.
@@ -3356,6 +3354,21 @@ void FFmpegVideoDecoder::decoderThreadProc()
             }
         }
     }
+}
+
+// The pull-renderer counterpart of Session::drSubmitDecodeUnit(): decode units
+// fetched with LiWaitForNextVideoFrame()/LiPollNextVideoFrame() never go through
+// it, so mark the video as received and feed the debug-mode counters here.
+void FFmpegVideoDecoder::submitPulledDecodeUnit(VIDEO_FRAME_HANDLE handle, PDECODE_UNIT du)
+{
+    Session::markVideoReceived();
+    DebugMode::count(DebugMode::FramesReceived);
+
+    int ret = submitDecodeUnit(du);
+    if (ret == DR_NEED_IDR) {
+        DebugMode::count(DebugMode::FramesNeedIdr);
+    }
+    LiCompleteVideoFrame(handle, ret);
 }
 
 int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
