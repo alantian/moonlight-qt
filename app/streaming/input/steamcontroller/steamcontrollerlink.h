@@ -244,9 +244,11 @@ private:
 };
 
 // Enumerates the Steam Controller interfaces (USB cable, puck slots, Bluetooth LE devices), opens
-// the vendor collection of each and owns the links. rescan()/service() are called by the
-// runner's service thread (or the test). A Bluetooth LE connect or disconnect is a HID device
-// appearing or vanishing, so the periodic rescan and the lost-device handling cover hot-plug.
+// the vendor collection of each and owns the links. A Bluetooth LE connect or disconnect is a HID
+// device appearing or vanishing, so the periodic scan and the lost-device handling cover hot-plug.
+// Threads: scan() runs on the runner's scan thread (enumerate, open and probe; slow), and
+// serviceLinks() on its service thread (applies a finished scan, drops lost links, keep-alives and
+// haptic output), so a scan never delays output. service() runs both in turn (tests).
 class SteamControllerManager {
 public:
     static constexpr int RESCAN_MS = 2000;
@@ -254,15 +256,20 @@ public:
     SteamControllerManager(SteamHidTransport& transport, const SteamControllerConfig& config, int rumbleHoldMs,
                            SteamControllerLink::Listener* listener);
 
-    // Called when a link was opened (start a reader) and right before one is dropped (stop it).
+    // Called when a link was opened (start a reader) and right before one is dropped (stop it);
+    // both from serviceLinks() (and stop()).
     std::function<void(const std::shared_ptr<SteamControllerLink>&)> onLinkOpened;
     std::function<void(const std::shared_ptr<SteamControllerLink>&)> onLinkClosing;
 
-    // Enumerate now; open new vendor interfaces; drop links whose path vanished or whose reader
-    // reported the device gone.
-    void rescan(uint64_t nowMs);
+    // When requested or due: enumerate, open new vendor interfaces and probe them without holding
+    // the manager mutex; the result is applied by the next serviceLinks(). Returns when the next
+    // scan is due.
+    uint64_t scan(uint64_t nowMs);
     void requestRescan() { m_RescanRequested = true; }
-    // Services every link and rescans when due. Returns the next time it wants to run.
+    // Applies a finished scan (new links; links whose path vanished are dropped), drops links whose
+    // reader reported the device gone, and services every link. Returns the next time it wants to run.
+    uint64_t serviceLinks(uint64_t nowMs);
+    // scan() then serviceLinks() on one thread.
     uint64_t service(uint64_t nowMs);
     // Stop sequence on every link, then drop them all.
     void stop(uint64_t nowMs);
@@ -275,6 +282,18 @@ public:
 private:
     void dropLink(const std::shared_ptr<SteamControllerLink>& link, uint64_t nowMs);
 
+    // A scan's result, handed from scan() to serviceLinks() under the mutex.
+    struct PendingScan {
+        struct Opened {
+            SteamHidDeviceInfo info;
+            std::unique_ptr<SteamHidDevice> device;
+            const char* how = "";
+        };
+        bool valid = false;
+        std::vector<SteamHidDeviceInfo> infos;   // everything enumerated (links not in it are dropped)
+        std::vector<Opened> opened;              // new vendor interfaces, open and probed
+    };
+
     SteamHidTransport& m_Transport;
     const SteamControllerConfig m_Config;
     const int m_RumbleHoldMs;
@@ -282,6 +301,7 @@ private:
     mutable std::mutex m_Mutex;
     std::vector<std::shared_ptr<SteamControllerLink>> m_Links;
     std::vector<std::string> m_RejectedPaths;   // probed and refused (not the vendor collection)
+    PendingScan m_Pending;
     static std::atomic<int> s_NextId;           // process-wide: ids never repeat across sessions
     uint64_t m_RescanDueMs = 0;
     std::atomic<bool> m_RescanRequested{true};

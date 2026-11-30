@@ -94,6 +94,7 @@ SteamControllerRunner::SteamControllerRunner(const SteamControllerConfig& config
         }
     };
     m_ServiceThread = std::thread([this] { serviceLoop(); });
+    m_ScanThread = std::thread([this] { scanLoop(); });
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                 "Steam Controller (2026) driver started: motion %s, split pads %s, grips %d, rumble hold %d ms, stick stretch %s, "
                 "Bluetooth LE haptics: boost +%d dB, pulse on-time %d%%, master gain %d dB",
@@ -109,6 +110,7 @@ SteamControllerRunner::~SteamControllerRunner()
         m_Stopping = true;
     }
     m_Cv.notify_all();
+    if (m_ScanThread.joinable()) m_ScanThread.join();
     if (m_ServiceThread.joinable()) m_ServiceThread.join();
     // Stop sequence per connected slot (motors off, lizard mode back on), then close.
     m_Manager->stop(now());
@@ -126,7 +128,11 @@ void SteamControllerRunner::requestRescan()
 {
     if (!m_Manager) return;
     m_Manager->requestRescan();
-    wake();
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        m_ScanWake = true;
+    }
+    m_Cv.notify_all();
 }
 
 void SteamControllerRunner::wake()
@@ -138,6 +144,32 @@ void SteamControllerRunner::wake()
     m_Cv.notify_all();
 }
 
+// Enumerate/open/probe every 2 s (or when asked) on its own thread: SDL_hid_enumerate() and a
+// Bluetooth LE probe can take long, and must not hold back haptic output on the service thread.
+void SteamControllerRunner::scanLoop()
+{
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> lock(m_Mutex);
+            if (m_Stopping) return;
+            m_ScanWake = false;
+        }
+        uint64_t next = m_Manager->scan(now());
+        // The service thread applies the result (opens readers, drops vanished links).
+        wake();
+        std::unique_lock<std::mutex> lock(m_Mutex);
+        if (m_Stopping) return;
+        if (m_ScanWake) continue;
+        uint64_t current = now();
+        if (next == UINT64_MAX) {
+            m_Cv.wait(lock, [this] { return m_Stopping || m_ScanWake; });
+        }
+        else if (next > current) {
+            m_Cv.wait_for(lock, std::chrono::milliseconds(next - current), [this] { return m_Stopping || m_ScanWake; });
+        }
+    }
+}
+
 void SteamControllerRunner::serviceLoop()
 {
     for (;;) {
@@ -146,7 +178,7 @@ void SteamControllerRunner::serviceLoop()
             if (m_Stopping) return;
             m_Wake = false;
         }
-        uint64_t next = m_Manager->service(now());
+        uint64_t next = m_Manager->serviceLinks(now());
         std::unique_lock<std::mutex> lock(m_Mutex);
         if (m_Stopping) return;
         if (m_Wake) continue;
