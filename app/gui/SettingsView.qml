@@ -748,9 +748,18 @@ Flickable {
                             StreamingPreferences.videoCodecConfig = codecListModel.get(currentIndex).val
 
                             // PyroWave's useful bitrates are an order of magnitude above
-                            // the other codecs', so switching in or out resets a default.
-                            if (slider.pyroWave !== wasPyroWave && StreamingPreferences.autoAdjustBitrate) {
-                                StreamingPreferences.bitrateKbps = slider.defaultBitrate()
+                            // the other codecs'. Same rule on Android and iOS: choosing
+                            // PyroWave raises the bitrate to at least 200 Mbps (the default
+                            // for the mode while the bitrate is automatic), leaving it
+                            // returns to the default for the mode even from a hand-set
+                            // value. The automatic/manual state is not changed.
+                            if (slider.pyroWave !== wasPyroWave) {
+                                if (!slider.pyroWave || StreamingPreferences.autoAdjustBitrate) {
+                                    StreamingPreferences.bitrateKbps = slider.defaultBitrate()
+                                }
+                                else {
+                                    StreamingPreferences.bitrateKbps = Math.max(StreamingPreferences.bitrateKbps, 200000)
+                                }
                                 slider.value = StreamingPreferences.bitrateKbps
                             }
                             else if (StreamingPreferences.bitrateKbps > slider.to) {
