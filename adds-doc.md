@@ -1,0 +1,407 @@
+# How to use what this fork adds
+
+This page covers the additions of this fork that need you to do something: a setting to turn on,
+a shortcut to press, or steps to follow. Additions that work on their own (fixes, automatic
+behaviour) are not listed here. The full list is in the [README](README.md#what-this-fork-adds-over-upstream).
+
+**Where the settings are.** Open **Settings** with the gear button in the toolbar of the main
+window. The page is divided into groups with blue titles: Basic Settings, Audio Settings, Host
+Settings, UI Settings, Input Settings, Gamepad Settings, Advanced Settings and Debug logging. Each
+section below names the group and the exact label. Hover over a setting to read its tooltip.
+
+**Keys while streaming.** Moonlight's in-stream shortcuts use three modifier keys held together.
+The settings tooltips write them the Windows way on every system.
+
+| | Windows and Linux | macOS |
+|---|---|---|
+| Modifier keys | Ctrl + Alt + Shift | Control (⌃) + Option (⌥) + Shift (⇧) |
+
+On macOS, use the Control key, not Command. Wherever this page says "the three modifier keys",
+hold the keys from this table and then press the extra key.
+
+**Gamepad buttons.** Buttons are named as on an Xbox controller: Select is the Back / View / Share
+button, L1 and R1 are the shoulder buttons (LB and RB), and A / B / X / Y are Cross / Circle /
+Square / Triangle on a PlayStation controller.
+
+**Hosts.** "Vibeshine only" means the feature needs a [Vibeshine](https://github.com/Nonary/vibeshine)
+host. On stock Sunshine or GeForce Experience the setting is ignored and the stream works as usual.
+
+Contents:
+
+- [Host launch options: virtual display, display scale, client name](#host-launch-options)
+- [Request VRR from host](#request-vrr-from-host)
+- [Sleep Host](#sleep-host)
+- [Change the bitrate while streaming](#change-the-bitrate-while-streaming)
+- [Gamepad stream menu](#gamepad-stream-menu)
+- [Stats overlay and frametime graph](#stats-overlay-and-frametime-graph)
+- [PyroWave codec](#pyrowave-codec)
+- [PyroWave link calibration](#pyrowave-link-calibration)
+- [VRR frame pacing](#vrr-frame-pacing)
+- [Video Super Resolution](#video-super-resolution)
+- [DualSense haptics and speaker audio](#dualsense-haptics-and-speaker-audio)
+- [Rumble feel and intensity](#rumble-feel-and-intensity)
+- [Spatial audio (macOS)](#spatial-audio-macos)
+- [Auto-reconnect](#auto-reconnect)
+- [Deep links](#deep-links)
+- [Coarse bitrate steps in Settings](#coarse-bitrate-steps-in-settings)
+- [Debug logging and log export](#debug-logging-and-log-export)
+- [Command-line options](#command-line-options)
+
+## Host launch options
+
+**Hosts:** Vibeshine and Apollo. Other hosts ignore all three settings.
+
+All three settings are in **Settings > Host Settings** and apply to the next stream you start.
+
+- **Use a virtual display on the host** has three choices:
+  - **Automatic (host decides)** is the default. Moonlight sends nothing and the host uses its own setting.
+  - **Always** asks the host to create a virtual display for the stream.
+  - **Never** asks the host to stream its existing display.
+- **Host display scale** sets the resolution of the host's display as a percentage of the stream
+  resolution. The stream itself keeps the resolution you chose. The choices are 50%, 75%,
+  **100% (Default)**, 125%, 150%, 175% and 200%. For example, with a 1080p stream and 150%, the host
+  renders a larger desktop and you see smaller text and more room.
+- **Client name** is the name this device reports to the host when a stream starts. The host uses it
+  to identify the session and its virtual display. Leave the field empty to use this computer's
+  hostname, which is shown as the placeholder. The name can be up to 64 characters long.
+
+## Request VRR from host
+
+**Hosts:** Vibeshine only.
+
+Tick **Settings > Host Settings > Request VRR from host**. It is off by default.
+
+The host then captures with variable refresh rate timing, which lowers latency when your own display
+uses VRR (G-SYNC or FreeSync). It mainly affects the host's virtual displays. You do not need to tick
+it if you use [VRR frame pacing](#vrr-frame-pacing): Moonlight always sends the request while that is
+active for a stream.
+
+## Sleep Host
+
+**Hosts:** Vibeshine only. The menu item appears only for hosts that report that they can be put to sleep.
+
+1. On the Computers page, open the menu of the PC tile: right-click the tile, press and hold it on a
+   touchscreen, press the Menu key, or press X on a gamepad.
+2. Choose **Sleep Host**.
+3. Confirm the question. All apps and streaming sessions on the host must be closed first.
+
+A message tells you whether the host accepted the request. To wake the host again you need
+Wake-on-LAN (the **Wake PC** item in the same menu, shown while the PC is offline) or physical access.
+
+## Change the bitrate while streaming
+
+**Hosts:** Vibeshine only. On other hosts Moonlight shows "This host does not support changing the
+bitrate while streaming" and nothing changes.
+
+| Action | Windows and Linux | macOS |
+|---|---|---|
+| Raise the bitrate | Ctrl + Alt + Shift + Up arrow | Control + Option + Shift + Up arrow |
+| Lower the bitrate | Ctrl + Alt + Shift + Down arrow | Control + Option + Shift + Down arrow |
+
+Each press changes the bitrate by one tenth of its current value, and by at least 1 Mbps. A short
+message shows the requested bitrate, for example "Bitrate: 55 Mbps...", and then the value the host
+applied. "(host limit)" after the value means the host applied less than you asked for. You can go
+above 500 Mbps only on hosts that allow it.
+
+The change lasts for the current stream only. The bitrate in Settings is not changed. With a gamepad,
+use the [gamepad stream menu](#gamepad-stream-menu).
+
+## Gamepad stream menu
+
+**Hosts:** any host for Disconnect and Quit. The bitrate, resolution and frame rate items need a Vibeshine host.
+
+While streaming, hold **Select + L1 + R1 + A** on the gamepad. The menu is drawn as text over the
+stream. While it is open, the gamepad controls only the menu and nothing is sent to the host.
+
+- Move with the **D-pad**, choose with **A**, and go back or close with **B**. Pressing the same
+  four-button combination again also closes the menu.
+- **Increase Bitrate** and **Decrease Bitrate** change the bitrate in the same steps as the
+  [keyboard shortcut](#change-the-bitrate-while-streaming). The menu stays open, so you can press A several times.
+- **Set Bitrate...** opens a list of fixed values from 5 Mbps up to the host's limit.
+- **Resolution...** offers 1280x720, 1920x1080, 2560x1440, 3840x2160 and your display's native size.
+- **Frame Rate...** offers 30, 60, 90 and 120 FPS, up to your display's refresh rate.
+- **Disconnect** ends the stream and leaves the app running on the host.
+- **Quit App and Exit Moonlight** closes the app on the host and exits Moonlight.
+- **Cancel** closes the menu.
+
+Choosing a resolution or a frame rate reconnects the stream with the new value. This takes a moment
+and applies to the current stream only; your saved settings do not change. The menu opens with
+Cancel selected, so pressing A twice by accident does not disconnect you.
+
+## Stats overlay and frametime graph
+
+**Hosts:** the overlay works with any host. The host lines need a Vibeshine host.
+
+Turn the stats overlay on with **Settings > Advanced Settings > Show performance stats while
+streaming**, or toggle it during a stream:
+
+| Action | Windows and Linux | macOS | Gamepad |
+|---|---|---|---|
+| Toggle the stats overlay | Ctrl + Alt + Shift + S | Control + Option + Shift + S | Select + L1 + R1 + X |
+| Toggle the frametime graph | Ctrl + Alt + Shift + F | Control + Option + Shift + F | Select + L1 + R1 + Y |
+
+This fork adds these lines to the overlay when the information is available:
+
+- **Glass to Glass Latency (estimate)** is the time from capture on the host to display on your
+  screen, with the median, the 95th percentile and an uncertainty bound. It appears when the host
+  sends capture timing or when [VRR frame pacing](#vrr-frame-pacing) is active.
+- **Host CPU usage** and **Host GPU** (load, encoder load, temperature and video memory) appear on
+  Vibeshine hosts that have hardware metrics enabled.
+- **Host frame limiter** appears when the host reports that a frame limiter is active.
+
+The **frametime graph** shows planned, submitted and displayed frame intervals during a stream that
+uses VRR frame pacing, so you can see where a stutter starts. To show it from the start of every
+stream, tick **Settings > Advanced Settings > Show frametime graph while streaming**. It is off by default.
+
+## PyroWave codec
+
+**Hosts:** Vibeshine with PyroWave enabled. If you select PyroWave and the host does not support it,
+the stream falls back to H.264.
+
+PyroWave is a very low latency codec that needs a wired network with several hundred Mbps to spare.
+It runs on Windows, Linux and macOS. The shared
+[PyroWave user guide](https://github.com/alantian/moonlight-pyrowave/blob/vibe/docs/USER-GUIDE.md)
+covers troubleshooting and the other clients.
+
+1. Add and pair a host that supports PyroWave. Until Moonlight has seen such a host, the codec is not offered.
+2. Open **Settings > Basic Settings > Video codec** and choose **PyroWave (wired LAN, experimental)**.
+   If the entry is missing, wait until the host shows as online on the Computers page and open Settings again.
+3. The **Video bitrate** slider now ranges from 5 to 3000 Mbps and moves to a default that suits
+   PyroWave at your resolution and frame rate. Raise or lower it to fit your network.
+4. Run [PyroWave link calibration](#pyrowave-link-calibration) once to find settings that your
+   network and this computer can keep up with.
+
+These settings appear under the bitrate slider while PyroWave is selected:
+
+- **Packet speed (Mbps)** controls how fast each frame is sent. **0** means Automatic, where the host
+  chooses the speed from the link; the **Automatic** button sets it back to 0. Lower the value if the
+  picture shimmers from packet loss. Calibration fills in a measured value. The range is 0 to 9999 in
+  steps of 50, and a change applies to the next stream.
+- **Hold Last Good PyroWave Frame** is off by default. When packets are missing, Moonlight keeps
+  showing the last complete frame for up to about 100 ms instead of a damaged one.
+- **Enable YUV 4:4:4** (above the bitrate slider) also applies to PyroWave. It gives sharper text
+  and needs a higher bitrate.
+- **Windows only:** if your network adapter's settings can cause packet loss at these bitrates, an
+  orange warning appears with a **Fix it** button and a **Copy command** button. **Fix it** applies
+  the change for you; hover over it to read what it will do. **Copy command** copies the command so
+  that you can run it yourself.
+
+If Moonlight warns about severe packet loss during a PyroWave stream, packets are being lost without
+recovery. Lower the bitrate or the packet speed, or calibrate again.
+
+## PyroWave link calibration
+
+**Hosts:** Vibeshine versions that support the UDP bandwidth test. The host must be online, paired and
+idle (not streaming).
+
+Calibration measures your network and this computer's decoder, then lets you apply a resolution,
+format and bitrate that work together.
+
+1. Select the PyroWave codec as described [above](#pyrowave-codec).
+2. Click **Calibrate PyroWave…** under the bitrate slider in **Settings > Basic Settings**.
+3. **Step 1 of 2, Connection & quality.** Pick the **Host**. Then choose a quality target:
+   - **Minimum** uses half of the codec developer's recommended bitrate and the least bandwidth.
+   - **Recommended** uses the developer's recommended bitrate for each format. This is the default.
+   - **Moderate** aims for 60% of the link speed, and never less than Recommended.
+   - **Maximum** finds the highest bitrate that the connection and this computer can sustain.
+4. Click **Test bandwidth** and wait for the result. **Stop test** ends a running test. If you
+   change the host or the target afterwards, test again.
+5. Click **Test decoder →**. **Step 2 of 2, Decoder stress test** decodes test frames on this
+   computer at your frame rate for every resolution and format.
+6. Read the table. Each row is a resolution and each cell is a format (4:4:4 or 4:2:0, HDR or SDR)
+   with its bitrate and a coloured result:
+   - **Any display** means this computer keeps up on any display.
+   - **Needs VRR** means occasional slow frames stutter on a fixed-refresh display, and
+     [VRR frame pacing](#vrr-frame-pacing) hides them.
+   - **VRR · Smooth** means only the Smooth VRR timing preset hides the slow frames.
+   - **Can't keep up** means the stream will stutter. You can still select it.
+   - **Reduced quality** or **Low quality** means the bitrate is below the developer's recommendation.
+   - **No HDR display** means this computer cannot show HDR, so the cell cannot be selected.
+
+   Hover over a cell for the measured details, or tick **About results** for an explanation of the colours.
+7. Click the cell you want. Moonlight then sets the codec to PyroWave and sets the resolution,
+   **Enable YUV 4:4:4**, **Enable HDR**, the video bitrate and the packet speed to the tested values.
+
+With a gamepad or keyboard, use up and down to move, left and right to change the target or the
+column, and the select button or Enter to choose. If no host is listed, the dialog explains why: the
+host is offline, not paired, busy, or its version has no bandwidth test.
+
+Calibration results are stored once for all hosts. Calibrate again after you change your network or
+switch to a different host.
+
+## VRR frame pacing
+
+**Hosts:** any host. Your own display must support variable refresh rate (G-SYNC or FreeSync) and run
+at a refresh rate above the stream's frame rate.
+
+1. In **Settings > Basic Settings**, make sure **V-Sync** is ticked. The **VRR** checkbox next to it
+   is greyed out without V-Sync.
+2. Tick **VRR**. It is off by default.
+3. Reconnect the stream if one is running.
+
+Each frame is then presented when it is due instead of on a fixed V-Sync, using a small adaptive
+buffer. Streams run in borderless fullscreen while VRR pacing is active. When the display's refresh
+rate is not above the stream's frame rate, Moonlight uses its normal frame pacing instead.
+
+More settings appear once **VRR** is ticked:
+
+- **Ultra Low Latency VRR** is off by default. On Windows 11 and on SteamOS 3.10 or later in Gaming
+  Mode it saves about two frames of latency. It caps the frame rate slightly below the refresh rate,
+  for example 116 FPS on a 120 Hz display.
+- **VRR timing > Preset** offers **Low Latency**, **Balanced** (the default), **Smooth** and
+  **Custom**. Low Latency keeps the buffer smallest and Smooth keeps timing steadiest. The four values
+  below the preset (buffer allowance, timing target, history window and frame interval tolerance)
+  can be changed by hand, which switches the preset to Custom.
+- **Reduce judder** is on by default. It smooths small variations in frame timing and can add a small delay.
+- **High-performance GPU power while streaming** is shown on Linux only and is off by default. It
+  keeps an AMD GPU at its high clocks for the whole stream and uses more power.
+- **Settings > UI Settings > Hide VRR buffer limit warnings** turns off the in-stream warning about
+  the VRR buffer limit.
+- The **VRR diagnostics** group has **Trace VRR frames for debugging**, which records frame traces to
+  a `vrr-diagnostics` folder on your Desktop, and buttons to export the latest recording as a ZIP and
+  to open the folder. Leave tracing off unless you are investigating a problem, because it uses disk space.
+
+Changes to the timing settings and to Reduce judder take effect after you reconnect the stream. To
+check that VRR pacing is active, open the [stats overlay](#stats-overlay-and-frametime-graph): it
+shows the VRR buffer and pacing lines, and the frametime graph becomes available.
+
+## Video Super Resolution
+
+**Hosts:** any host. The setting is shown on Windows and Linux only.
+
+Tick **Settings > Advanced Settings > Video Super Resolution (GPU upscaling)**. It is off by default
+and takes effect at the start of the next stream. It upscales the picture on the GPU when the stream
+resolution is smaller than the window or display, and it uses more GPU power.
+
+- **Windows:** uses NVIDIA RTX Video Super Resolution or Intel Video Super Resolution. On NVIDIA,
+  also enable RTX Video enhancement in the NVIDIA driver settings. Other GPUs are not affected.
+- **Linux:** uses a sharper Lanczos upscaler when the Vulkan renderer is in use.
+
+It works on SDR streams only. HDR and PyroWave streams are not changed. The checkbox is greyed out
+when **Video decoder** is set to **Force software decoding**.
+
+## DualSense haptics and speaker audio
+
+**Hosts:** Vibeshine only. Other hosts fall back to normal rumble.
+
+The setting is **Settings > Gamepad Settings > Native DualSense haptics and speaker audio (Vibeshine
+hosts)**. It is on by default, so there is normally nothing to change. Untick it to get normal rumble
+on every host.
+
+Connect a DualSense or DualSense Edge controller to the computer that runs Moonlight, over USB or
+Bluetooth, before you start the stream. Games on the host that support DualSense haptics then play
+them through the controller, and controller speaker audio comes out of the controller. It works on
+Windows, Linux and macOS.
+
+## Rumble feel and intensity
+
+**Hosts:** any host.
+
+Both settings are in **Settings > Gamepad Settings**.
+
+- **Rumble feel** has two choices. **Original** is the default and plays rumble exactly as the host
+  sends it. **Haptic** lifts quiet detail and keeps short pulses crisp, for a feel closer to a DualSense.
+- **Controller rumble intensity** is a slider from 0% to 200% in steps of 5%. 100% is the default and
+  the original strength, and 0% turns rumble off. It scales both controller and trigger rumble. It
+  does not change native DualSense haptics.
+
+## Spatial audio (macOS)
+
+**Hosts:** any host. The setting is shown on macOS only and needs an Apple silicon Mac.
+
+1. In **Settings > Audio Settings**, set **Audio configuration** to **5.1 surround sound** or
+   **7.1 surround sound**. The spatial audio setting is greyed out with Stereo.
+2. Set **Spatial audio (surround on headphones and built-in speakers)** to **Enabled**. It is
+   **Disabled** by default.
+3. Optionally tick **Enable head-tracking**. This needs Apple or Beats headphones that support it.
+
+Surround streams are then played as spatial audio on headphones, built-in MacBook speakers and
+two-channel USB audio devices.
+
+## Auto-reconnect
+
+**Hosts:** any host.
+
+The setting is **Settings > UI Settings > Reconnect automatically if the connection drops**. It is on
+by default. Untick it to return to the stock behaviour, where a lost connection ends the stream with
+an error.
+
+When the network connection to the host is lost during a stream, Moonlight shows "Connection lost.
+Reconnecting (attempt 1 of …)..." and tries to resume the same session a few times before it gives
+up. It does not reconnect when you end the stream yourself or when the host ends it.
+
+## Deep links
+
+**Hosts:** any host that is already paired.
+
+A link of this form starts a stream from a browser, a launcher or a script:
+
+```
+moonlight://stream?host=<host>&app=<app name>
+```
+
+- `host` is the PC's name as shown in Moonlight, its address, or its UUID.
+- `app` is the app's name as shown in Moonlight. Encode spaces as `%20`, for example
+  `moonlight://stream?host=gaming-pc&app=Steam%20Big%20Picture`.
+
+Moonlight opens and asks "A link wants to start streaming … from host …. Start streaming?". The stream
+starts only after you choose **Yes**. A link can never pair a host, quit a running app or pass other
+options. A link that is malformed or names a host that is not paired does not start a stream;
+Moonlight shows an error and closes.
+
+The link type is registered by the Windows installer, by the macOS app once it has been opened, and
+by the Linux desktop entry (a bare AppImage has to be integrated into your desktop menu first). To
+test a link from a terminal:
+
+- Windows: `start "" "moonlight://stream?host=gaming-pc&app=Desktop"`
+- macOS: `open "moonlight://stream?host=gaming-pc&app=Desktop"`
+- Linux: `xdg-open "moonlight://stream?host=gaming-pc&app=Desktop"`
+
+## Coarse bitrate steps in Settings
+
+**Hosts:** any host.
+
+Select the **Video bitrate** slider in **Settings > Basic Settings** with the keyboard or a gamepad.
+A line under the slider lists the steps while it is selected.
+
+| Step | Windows and Linux | macOS | Gamepad |
+|---|---|---|---|
+| Fine (0.5 Mbps, or 5 Mbps with PyroWave) | Left / Right arrow | Left / Right arrow | D-pad left / right |
+| 10 Mbps | Page Up / Page Down | Page Up / Page Down (Fn + Up / Down arrow) | LB / RB |
+| 100 Mbps | Ctrl + Page Up / Page Down | Command + Page Up / Page Down (Fn + Command + Up / Down arrow) | LT / RT |
+
+On macOS the hint under the slider says "Ctrl", but the key to hold is Command.
+
+## Debug logging and log export
+
+**Hosts:** any host.
+
+1. Tick **Settings > Debug logging > Enable debug logging**. It takes effect immediately and stays on
+   until you untick it. Restart Moonlight to also capture startup and graphics details.
+2. Reproduce the problem, then quit the stream.
+3. Click **Export logs (ZIP)** in the same group. The ZIP is saved to your Desktop. It holds the five
+   most recent logs and basic system information. Host IP addresses and pairing data are removed, and
+   nothing is uploaded.
+
+**Open log folder** opens the folder with the log files, and the group shows the path of the current log file.
+
+To turn debug logging on for a single run without changing the setting, start Moonlight with
+`--debug` or with the environment variable `MOONLIGHT_DEBUG=1`:
+
+- Windows: `Moonlight.exe --debug`
+- Linux: `moonlight --debug` or `MOONLIGHT_DEBUG=1 moonlight`
+- macOS: `open -a Moonlight --args --debug`
+
+## Command-line options
+
+These options are added to Moonlight's `stream` command, for example
+`moonlight stream <host> "<app>" --vrr`. They apply to that one stream and do not change your saved settings.
+
+| Option | Effect |
+|---|---|
+| `--video-codec PyroWave` | Use the [PyroWave codec](#pyrowave-codec). Without `--bitrate`, a PyroWave default bitrate is used. |
+| `--vrr` / `--no-vrr` | Turn [VRR frame pacing](#vrr-frame-pacing) on or off. |
+| `--vrr-smooth-frame-timing` / `--no-vrr-smooth-frame-timing` | Turn **Reduce judder** on or off. |
+| `--video-super-resolution` / `--no-video-super-resolution` | Turn [Video Super Resolution](#video-super-resolution) on or off. |
+| `--auto-reconnect` / `--no-auto-reconnect` | Turn [auto-reconnect](#auto-reconnect) on or off. |
+| `--debug` | Turn [debug logging](#debug-logging-and-log-export) on for this run. It works with every command. |
