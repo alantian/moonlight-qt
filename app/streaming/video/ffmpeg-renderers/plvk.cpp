@@ -464,6 +464,16 @@ bool PlVkRenderer::initialize(PDECODER_PARAMETERS params)
     m_Window = params->window;
     m_MaxVideoFps = params->frameRate;
 
+    // If the window couldn't be created with Vulkan support (e.g. the video
+    // driver doesn't support Vulkan), SDL_Vulkan_GetInstanceExtensions() may
+    // crash rather than fail, so bail out before calling it.
+    if (!(SDL_GetWindowFlags(params->window) & SDL_WINDOW_VULKAN)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Window was not created with SDL_WINDOW_VULKAN");
+        m_InitFailureReason = InitFailureReason::NoSoftwareSupport;
+        return false;
+    }
+
     unsigned int instanceExtensionCount = 0;
     if (!SDL_Vulkan_GetInstanceExtensions(params->window, &instanceExtensionCount, nullptr)) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
