@@ -958,9 +958,12 @@ void Session::snapshotPresentationSettings(SDL_Window* window)
         if (limit > 0) {
             m_StreamConfig.fps = std::min(m_StreamConfig.fps, limit);
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                        "Ultra Low Latency VRR: %s, requested %d FPS, cap %d FPS, streaming at %d FPS",
-                        m_PresentationSettings.ultraLowLatencyVrr ? "native presenter qualified" : "five-sixths fallback",
+                        "Ultra Low Latency VRR: native presenter qualified, requested %d FPS, cap %d FPS, streaming at %d FPS",
                         m_Preferences->fps, limit, m_StreamConfig.fps);
+        }
+        else if (!m_PresentationSettings.ultraLowLatencyVrr) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Ultra Low Latency VRR: native presenter unavailable; standard VRR, no frame rate cap");
         }
     }
 

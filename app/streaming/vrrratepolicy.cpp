@@ -37,8 +37,9 @@ int VrrRatePolicy::vrrRateForRefresh(int refreshHz)
 
 int VrrRatePolicy::ultraLowLatencyMaxFps(int refreshHz, bool nativeSupport)
 {
-    const int nearRefresh = nativeSupport ? vrrRateForRefresh(refreshHz) : 0;
-    return nearRefresh > 0 ? nearRefresh : lowLatencyRateForRefresh(refreshHz);
+    // Without the low-latency presenter the stream uses standard VRR pacing,
+    // where a lower frame rate saves no latency, so there is no cap.
+    return nativeSupport ? vrrRateForRefresh(refreshHz) : 0;
 }
 
 int VrrRatePolicy::rateAfterVrrToggle(int selectedFps, int refreshHz, bool enabled)
