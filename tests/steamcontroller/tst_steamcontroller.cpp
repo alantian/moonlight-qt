@@ -78,7 +78,8 @@ static void put16(std::vector<uint8_t>& b, int off, int v) { b[off] = (uint8_t)v
 
 // ----- log capture -----
 static std::vector<std::string> g_Log;
-static void captureLog(int, const char* message) { g_Log.push_back(message); }
+static std::map<std::string, int> g_LogLevels;
+static void captureLog(int level, const char* message) { g_Log.push_back(message); g_LogLevels[message] = level; }
 static int logCount(const char* needle)
 {
     int n = 0;
@@ -546,7 +547,11 @@ static void testLink()
           "the real unit's replies decode to its build times, board revision, build id and both serials");
     check(s5->attributes().validMask == real.validMask && s5->attributes().unitSerial == "FXA9962403787", "the link keeps the attributes so a later arrival can send them");
     check(logCount("firmware build") == 1 && logLine("firmware build").find("Steam Controller puck (USB slot 5): firmware build 2026-07-07 23:04Z (0x6a4d85e3), bootloader 2025-09-23") != std::string::npos
-          && logLine("firmware build").find("serial FXA9962403787 (board MXA2G623065D4)") != std::string::npos, "the stream log shows what is forwarded, with ISO dates");
+          && logLine("firmware build").find(", serial read, radio fw") != std::string::npos, "the stream log shows what is forwarded, with ISO dates");
+    check(logCount("FXA9962403787") == 1 && logCount("MXA2G623065D4") == 1
+          && logLine("FXA9962403787").find("unit serial FXA9962403787, board serial MXA2G623065D4") != std::string::npos
+          && g_LogLevels[logLine("FXA9962403787")] == LogDebug && g_LogLevels[logLine("firmware build")] == LogInfo,
+          "the unit and board serials are logged once, at debug level, in the form the log export masks");
     check(logCount(FIRMWARE_UPDATE_WARNING) == 1, "the firmware-update warning is logged verbatim with the attributes");
     check(e.touch.size() == 2 && near(e.touch[0].x, .25f) && near(e.touch[1].x, .75f), "pads of the connecting report reach the listener");
     check(e.motion.empty(), "no motion until the host enables it");

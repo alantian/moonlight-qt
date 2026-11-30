@@ -206,7 +206,7 @@ Steam Controller USB slot 2: controller connected (puck, link generation 1)
 Gamepad 0 (player 0) is: Steam Controller (2026) via wireless puck, USB slot 2 (VID/PID: 0x28de/0x1304) (caps 0x5e7b)
 Sending controller arrival: player 0 type 4 caps 0x5e7b buttons 0x3ffff7ff (Steam Controller USB slot 2, mask 0x1)
 Steam Controller USB slot 2: link settings (feature report 1, interface 2): lizard mode 0, IMU mode 0x18, Steam watchdog 0 -> accepted
-Steam Controller puck (USB slot 2): firmware build 2026-07-07 23:04Z (0x6a4d85e3), bootloader 2025-09-23 19:46Z, board rev 74, capabilities 0x0, build id 26e1f7ef1955, serial FXA..., radio fw n/a, dongle fw n/a
+Steam Controller puck (USB slot 2): firmware build 2026-07-07 23:04Z (0x6a4d85e3), bootloader 2025-09-23 19:46Z, board rev 74, capabilities 0x0, build id 26e1f7ef1955, serial read, radio fw n/a, dongle fw n/a
 Steam Controller puck (USB slot 2): NEVER start a controller firmware update from Steam while streaming. ...
 Steam Controller USB slot 2: firmware attributes sent for player 0 (valid mask 0xcf, rc 0)
 ```

@@ -173,7 +173,7 @@ constexpr const char* FIRMWARE_UPDATE_WARNING =
 
 // Logging sink shared by the SDL-free parts. Levels follow SDL_LogPriority numbering so the
 // app can bind it to SDL_Log*; tests capture lines.
-enum LogLevel { LogInfo = 3, LogWarn = 4 };
+enum LogLevel { LogDebug = 2, LogInfo = 3, LogWarn = 4 };
 typedef void (*LogFunction)(int level, const char* message);
 void setLogFunction(LogFunction fn);
 void logf(int level, const char* format, ...);

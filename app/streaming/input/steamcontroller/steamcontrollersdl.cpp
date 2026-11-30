@@ -11,7 +11,9 @@ namespace {
 
 void sdlLog(int level, const char* message)
 {
-    SDL_LogMessage(SDL_LOG_CATEGORY_APPLICATION, level >= SteamController::LogWarn ? SDL_LOG_PRIORITY_WARN : SDL_LOG_PRIORITY_INFO,
+    SDL_LogMessage(SDL_LOG_CATEGORY_APPLICATION,
+                   level >= SteamController::LogWarn ? SDL_LOG_PRIORITY_WARN :
+                   level >= SteamController::LogInfo ? SDL_LOG_PRIORITY_INFO : SDL_LOG_PRIORITY_DEBUG,
                    "%s", message);
 }
 

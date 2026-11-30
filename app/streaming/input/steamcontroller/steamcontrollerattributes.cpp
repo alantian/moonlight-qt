@@ -135,7 +135,13 @@ bool SteamControllerAttributes::parseStringAttribute(const uint8_t* p, int lengt
     return true;
 }
 
-std::string SteamControllerAttributes::describe() const {
+std::string SteamControllerAttributes::describeSerials() const
+{
+    return "unit serial " + (unitSerial.empty() ? std::string("n/a") : unitSerial)
+            + ", board serial " + (boardSerial.empty() ? std::string("n/a") : boardSerial);
+}
+
+std::string SteamControllerAttributes::describe(bool withSerials) const {
     if (isEmpty()) {
         return "no firmware attributes read (the host keeps its defaults)";
     }
@@ -148,8 +154,8 @@ std::string SteamControllerAttributes::describe() const {
             + ", board rev " + ((validMask & LI_SCATTR_BOARD_REVISION) != 0 ? format("%u", boardRevision) : std::string("n/a"))
             + ", capabilities " + ((validMask & LI_SCATTR_CAPABILITIES) != 0 ? format("0x%x", capabilities) : std::string("n/a"))
             + ", build id " + ((validMask & LI_SCATTR_BUILD_ID) != 0 ? buildId : std::string("n/a"))
-            + ", serial " + (unitSerial.empty() ? std::string("n/a") : unitSerial)
-            + (boardSerial.empty() ? std::string() : " (board " + boardSerial + ")")
+            + ", serial " + (unitSerial.empty() ? std::string("n/a") : withSerials ? unitSerial : std::string("read"))
+            + (boardSerial.empty() || !withSerials ? std::string() : " (board " + boardSerial + ")")
             + ", radio fw " + date(radioFirmwareBuildTime, LI_SCATTR_RADIO_FW_BUILD_TIME)
             + ", dongle fw " + date(dongleFirmwareBuildTime, LI_SCATTR_DONGLE_FW_BUILD_TIME);
 }

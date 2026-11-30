@@ -36,7 +36,10 @@ struct SteamControllerAttributes {
     bool parseStringAttribute(const uint8_t* p, int length);
 
     // The stream-log line: what was read and will reach the host.
-    std::string describe() const;
+    // The stream log line. Without serials for the info-level line: the unit and board serials
+    // identify the owner's controller and are logged separately at debug level.
+    std::string describe(bool withSerials = true) const;
+    std::string describeSerials() const;
 
     // Unix seconds (unsigned 32-bit) as "2026-07-07 23:04Z"; plain arithmetic, no time-zone data.
     static std::string isoDate(uint32_t unixSeconds);

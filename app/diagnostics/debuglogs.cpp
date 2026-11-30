@@ -215,7 +215,7 @@ QString DebugLogs::systemInfo()
 
     s << "\nGPU/adapter names: with debug logging on, see the qt.rhi.* and qt.scenegraph.* lines in the logs, "
          "and the decoder/renderer lines logged when a stream starts.\n";
-    s << "\nNotes: logs are redacted for export (host IP addresses replaced with <ip#N>, MAC addresses replaced with <mac#N>, pairing data, session keys, client unique id and tokens removed).\n";
+    s << "\nNotes: logs are redacted for export (host IP addresses replaced with <ip#N>, MAC addresses replaced with <mac#N>, controller serials, pairing data, session keys, client unique id and tokens removed).\n";
     return info;
 }
 
@@ -239,6 +239,11 @@ QByteArray DebugLogs::redact(const QByteArray& input)
         QStringLiteral("<(plaincert|challengeresponse|pairingsecret|encodedcipher|secret)>[^<]*</"),
         QRegularExpression::CaseInsensitiveOption);
     text.replace(xmlSecrets, QStringLiteral("<\\1>REDACTED</"));
+
+    // Steam Controller (2026) unit and board serials (debug-level driver lines).
+    static const QRegularExpression controllerSerials(
+        QStringLiteral("\\b((?:unit|board) serial) (?!n/a\\b)[A-Za-z0-9_-]+"));
+    text.replace(controllerSerials, QStringLiteral("\\1 REDACTED"));
 
     // MAC addresses (aa:bb:cc:dd:ee:ff or aa-bb-...), each distinct one as a
     // stable <mac#N> token like the host addresses. Done before IPv6, which

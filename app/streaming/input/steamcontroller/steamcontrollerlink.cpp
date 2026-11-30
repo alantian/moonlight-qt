@@ -533,10 +533,12 @@ void SteamControllerLink::readAttributes(int generation)
         return;   // a reading from a retired link is dropped
     }
     const char* transport = isPuck() ? "puck" : isBle() ? "ble" : "usb";
-    logf(LogInfo, "Steam Controller %s (%s): %s", transport, m_Name.c_str(), attributes.describe().c_str());
+    // The serials identify the owner's unit: debug level only (and masked in exported logs).
+    logf(LogInfo, "Steam Controller %s (%s): %s", transport, m_Name.c_str(), attributes.describe(false).c_str());
     if (attributes.isEmpty()) {
         return;
     }
+    logf(LogDebug, "Steam Controller %s (%s): %s", transport, m_Name.c_str(), attributes.describeSerials().c_str());
     logf(LogWarn, "Steam Controller %s (%s): %s", transport, m_Name.c_str(), FIRMWARE_UPDATE_WARNING);
     m_Attributes = attributes;
     m_HasAttributes = true;
