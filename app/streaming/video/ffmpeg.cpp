@@ -980,6 +980,8 @@ void FFmpegVideoDecoder::addVideoStats(VIDEO_STATS& src, VIDEO_STATS& dst)
     dst.networkDroppedFrames += src.networkDroppedFrames;
     dst.pacerDroppedFrames += src.pacerDroppedFrames;
     dst.decoderSkippedFrames += src.decoderSkippedFrames;
+    dst.pyroWaveMissingPacketFrames += src.pyroWaveMissingPacketFrames;
+    dst.receivedBytes += src.receivedBytes;
     dst.vrrPacingDroppedFrames += src.vrrPacingDroppedFrames;
     dst.vrrEligibleFrames += src.vrrEligibleFrames;
     dst.vrrPrepareLateFrames += src.vrrPrepareLateFrames;
@@ -1080,6 +1082,7 @@ void FFmpegVideoDecoder::addVideoStats(VIDEO_STATS& src, VIDEO_STATS& dst)
     dst.receivedFps     = (double)dst.receivedFrames / timeDiffSecs;
     dst.decodedFps      = (double)dst.decodedFrames / timeDiffSecs;
     dst.renderedFps     = (double)dst.renderedFrames / timeDiffSecs;
+    dst.videoMegabitsPerSec = (double)dst.receivedBytes * 8 / timeDiffSecs / 1000000.0;
 }
 
 void FFmpegVideoDecoder::syncPacerTelemetry()
@@ -1399,6 +1402,22 @@ void FFmpegVideoDecoder::stringifyVideoStatsBody(VIDEO_STATS& stats, char* outpu
             }
 
             offset += ret;
+
+#ifndef DISPLAY_BITRATE
+            // Fork line, same as Moonlight iOS's 2nd line: received video payload
+            // (no FEC) over this stats window. Upstream's DISPLAY_BITRATE build
+            // option prints its own Bitrate line instead.
+            ret = snprintf(&output[offset],
+                           length - offset,
+                           "Bitrate: %.1f Mbps\n",
+                           stats.videoMegabitsPerSec);
+            if (ret < 0 || ret >= length - offset) {
+                SDL_assert(false);
+                return;
+            }
+
+            offset += ret;
+#endif
         }
 
         ret = snprintf(&output[offset],
@@ -1435,12 +1454,13 @@ void FFmpegVideoDecoder::stringifyVideoStatsBody(VIDEO_STATS& stats, char* outpu
     if (stats.renderedFrames != 0) {
         char rttString[32];
 
-        // Only PyroWave skips stale frames before decoding; keep the stock
-        // overlay unchanged for the other codecs.
+        // PyroWave only; the stock overlay stays unchanged for the other codecs.
+        // Same stat and wording as Moonlight iOS: PyroWave frames that arrived
+        // with unrecovered lost packets / frames received in this window.
         char skippedString[64] = "";
         if (m_PyroWaveActive) {
-            snprintf(skippedString, sizeof(skippedString), "Frames skipped before decoding: %.2f%%\n",
-                     (float)stats.decoderSkippedFrames / stats.totalFrames * 100);
+            snprintf(skippedString, sizeof(skippedString), "PyroWave frames with missing packets: %u/%u\n",
+                     stats.pyroWaveMissingPacketFrames, stats.receivedFrames);
         }
 
         if (stats.lastRtt != 0) {
@@ -3365,6 +3385,7 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
     }
 
     m_BwTracker.AddBytes(du->fullLength);
+    m_ActiveWndVideoStats.receivedBytes += du->fullLength;
 
     // Observe every delivered PyroWave frame before stale-frame shedding or
     // decoding. Missing detail can shimmer without dropping a whole frame.
@@ -3445,6 +3466,9 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
     m_ActiveWndVideoStats.totalReassemblyTimeUs += du->enqueueTimeUs - du->receiveTimeUs;
     m_ActiveWndVideoStats.receivedFrames++;
     m_ActiveWndVideoStats.totalFrames++;
+    if (lostPackets != 0) {
+        m_ActiveWndVideoStats.pyroWaveMissingPacketFrames++;
+    }
 
     // Every frame decodes independently, so unopened frames can safely be
     // skipped. A frame that has waited more than two source frame
