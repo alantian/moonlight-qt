@@ -145,7 +145,6 @@ Item {
             gc()
 
             // Run the streaming session to completion
-            launchWarningText = ""
             session.start()
         }
     }
@@ -185,7 +184,11 @@ Item {
             for (var i = 0; i < warnings.length; i++) {
                 console.warn(warnings[i])
             }
-            launchWarningText = warnings.join("\n\n")
+            if (warnings.length > 0) {
+                var clientWarningText = warnings.join("\n\n")
+                launchWarningText = launchWarningText ?
+                    launchWarningText + "\n\n" + clientWarningText : clientWarningText
+            }
             startSessionTimer.interval = launchWarningText ? 3500 : 0
             startSessionTimer.start()
         }
