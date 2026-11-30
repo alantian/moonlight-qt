@@ -1432,6 +1432,33 @@ void SdlInputHandler::resumeSteamControllers()
 
 void SdlInputHandler::reannounceControllers()
 {
+    // Button events were dropped while reconnecting, so the held buttons are unknown: every SDL
+    // slot starts released, with sticks and triggers from their current position. All slots
+    // first: in single-controller mode sendGamepadState() merges every slot of the player, so a
+    // slot not reset yet (or one whose removal is still deferred) would add a phantom press.
+    for (int i = 0; i < MAX_GAMEPADS; i++) {
+        GamepadState* state = &m_GamepadState[i];
+        if (state->steamOwned || state->controller == nullptr) {
+            continue;
+        }
+        state->buttons = 0;
+        state->emulatedClickpadButtonDown = false;
+        state->lastStartDownTime = 0;
+        state->lsX = state->lsY = state->rsX = state->rsY = 0;
+        state->lt = state->rt = 0;
+        if (!SDL_GameControllerGetAttached(state->controller)) {
+            continue;
+        }
+        bool dirty = false;
+        updateAnalogStickAxis(state->lsX, SDL_GameControllerGetAxis(state->controller, SDL_CONTROLLER_AXIS_LEFTX), dirty);
+        updateAnalogStickAxis(state->lsY, -qMax(SDL_GameControllerGetAxis(state->controller, SDL_CONTROLLER_AXIS_LEFTY), (short)-32767), dirty);
+        updateAnalogStickAxis(state->rsX, SDL_GameControllerGetAxis(state->controller, SDL_CONTROLLER_AXIS_RIGHTX), dirty);
+        updateAnalogStickAxis(state->rsY, -qMax(SDL_GameControllerGetAxis(state->controller, SDL_CONTROLLER_AXIS_RIGHTY), (short)-32767), dirty);
+        updateTriggerAxis(state->lt, (unsigned char)(SDL_GameControllerGetAxis(state->controller, SDL_CONTROLLER_AXIS_TRIGGERLEFT) * 255UL / 32767), dirty);
+        updateTriggerAxis(state->rt, (unsigned char)(SDL_GameControllerGetAxis(state->controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) * 255UL / 32767), dirty);
+        (void)dirty;
+    }
+
     // A pad that was unplugged during the reconnect still holds its slot until its deferred
     // SDL_CONTROLLERDEVICEREMOVED is handled; it gets no arrival. A pad plugged in meanwhile
     // has no slot yet; its deferred SDL_CONTROLLERDEVICEADDED announces it.
@@ -1476,20 +1503,6 @@ void SdlInputHandler::reannounceControllers()
 
             sendControllerArrival(state);
 #endif
-
-            // Button events were dropped while reconnecting, so the held buttons are unknown:
-            // start released. Sticks and triggers continue from their current position.
-            state->buttons = 0;
-            state->emulatedClickpadButtonDown = false;
-            state->lastStartDownTime = 0;
-            bool dirty = false;
-            updateAnalogStickAxis(state->lsX, SDL_GameControllerGetAxis(state->controller, SDL_CONTROLLER_AXIS_LEFTX), dirty);
-            updateAnalogStickAxis(state->lsY, -qMax(SDL_GameControllerGetAxis(state->controller, SDL_CONTROLLER_AXIS_LEFTY), (short)-32767), dirty);
-            updateAnalogStickAxis(state->rsX, SDL_GameControllerGetAxis(state->controller, SDL_CONTROLLER_AXIS_RIGHTX), dirty);
-            updateAnalogStickAxis(state->rsY, -qMax(SDL_GameControllerGetAxis(state->controller, SDL_CONTROLLER_AXIS_RIGHTY), (short)-32767), dirty);
-            updateTriggerAxis(state->lt, (unsigned char)(SDL_GameControllerGetAxis(state->controller, SDL_CONTROLLER_AXIS_TRIGGERLEFT) * 255UL / 32767), dirty);
-            updateTriggerAxis(state->rt, (unsigned char)(SDL_GameControllerGetAxis(state->controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) * 255UL / 32767), dirty);
-            (void)dirty;
 
             // Without an arrival packet (SDL < 2.0.14) this state packet is the arrival.
             if (state->mouseEmulationTimer == 0 && !m_StreamMenuOpen) {

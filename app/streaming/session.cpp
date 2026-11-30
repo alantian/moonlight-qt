@@ -2386,6 +2386,23 @@ int Session::displayRefreshRate()
     return refreshRate;
 }
 
+// Controller feedback requests of a host session (motion event rates, LED, adaptive triggers)
+static bool isControllerFeedbackEvent(const SDL_Event& ev)
+{
+    return ev.type == SDL_USEREVENT &&
+           (ev.user.code == SDL_CODE_GAMECONTROLLER_SET_MOTION_EVENT_STATE ||
+            ev.user.code == SDL_CODE_GAMECONTROLLER_SET_CONTROLLER_LED ||
+            ev.user.code == SDL_CODE_GAMECONTROLLER_SET_ADAPTIVE_TRIGGERS);
+}
+
+// Drops a feedback event that will not be handled (the adaptive-trigger report is heap-owned)
+static void discardControllerFeedbackEvent(SDL_Event& ev)
+{
+    if (ev.user.code == SDL_CODE_GAMECONTROLLER_SET_ADAPTIVE_TRIGGERS) {
+        SDL_free(ev.user.data2);
+    }
+}
+
 bool Session::tryReconnect(bool settingsChange)
 {
     // The decoder can only be used between LiStartConnection() and
@@ -2402,6 +2419,25 @@ bool Session::tryReconnect(bool settingsChange)
 
     // Stop the dead connection
     LiStopConnection();
+
+    // Feedback requests of the dead session still queued must not be applied after the
+    // controllers are re-announced to the new one (only what the new session sends is replayed).
+    {
+        SDL_PumpEvents();
+        QVector<SDL_Event> userEvents;
+        SDL_Event ev;
+        while (SDL_PeepEvents(&ev, 1, SDL_GETEVENT, SDL_USEREVENT, SDL_USEREVENT) > 0) {
+            userEvents.append(ev);
+        }
+        for (SDL_Event& userEvent : userEvents) {
+            if (isControllerFeedbackEvent(userEvent)) {
+                discardControllerFeedbackEvent(userEvent);
+            }
+            else {
+                SDL_PushEvent(&userEvent);
+            }
+        }
+    }
 
     // A few attempts with backoff, bounded by an overall time budget
     const int maxAttempts = 5;
@@ -2460,9 +2496,7 @@ bool Session::tryReconnect(bool settingsChange)
                 // Controller feedback requests of the new host session (motion event rates,
                 // LED, adaptive triggers; the last owns a heap report) are applied afterwards,
                 // after the controllers have been announced to it again.
-                else if (ev.user.code == SDL_CODE_GAMECONTROLLER_SET_MOTION_EVENT_STATE ||
-                         ev.user.code == SDL_CODE_GAMECONTROLLER_SET_CONTROLLER_LED ||
-                         ev.user.code == SDL_CODE_GAMECONTROLLER_SET_ADAPTIVE_TRIGGERS) {
+                else if (isControllerFeedbackEvent(ev)) {
                     deferredEvents.append(ev);
                 }
                 break;
@@ -2550,6 +2584,11 @@ bool Session::tryReconnect(bool settingsChange)
     destroyReconnectOverlay();
 
     for (SDL_Event& ev : deferredEvents) {
+        if (!reconnected && isControllerFeedbackEvent(ev)) {
+            // No session to apply them to: the stream ends
+            discardControllerFeedbackEvent(ev);
+            continue;
+        }
         SDL_PushEvent(&ev);
     }
 
