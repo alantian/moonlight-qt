@@ -33,6 +33,7 @@ Contents:
 - [Sleep Host](#sleep-host)
 - [Change the bitrate while streaming](#change-the-bitrate-while-streaming)
 - [Gamepad stream menu](#gamepad-stream-menu)
+- [Turn off gamepad navigation in Moonlight's windows](#turn-off-gamepad-navigation-in-moonlights-windows)
 - [Stats overlay and frametime graph](#stats-overlay-and-frametime-graph)
 - [PyroWave codec](#pyrowave-codec)
 - [PyroWave link calibration](#pyrowave-link-calibration)
@@ -132,6 +133,23 @@ stream. While it is open, the gamepad controls only the menu and nothing is sent
 Choosing a resolution or a frame rate reconnects the stream with the new value. This takes a moment
 and applies to the current stream only; your saved settings do not change. The menu opens with
 Cancel selected, or with Increase Bitrate on a Vibeshine host, so pressing A by accident never disconnects you.
+
+## Turn off gamepad navigation in Moonlight's windows
+
+**Hosts:** any host (this only changes Moonlight's own windows).
+
+Like upstream Moonlight, a connected gamepad moves around Moonlight's windows (the PC and app grids,
+Settings and dialogs) and selects things: D-pad or left stick to move, A to select, B to go back.
+If that gets in the way, for example when a gamepad is connected for the game only and its buttons
+keep moving the selection while you use the mouse, turn it off:
+
+1. Open **Settings** > **UI Settings**.
+2. Clear **Navigate the UI with a gamepad** (on by default).
+
+With it off, the gamepad's buttons, left stick and triggers do nothing in Moonlight's windows, and
+the pages no longer select their first item when a gamepad is connected. Gamepads still work as
+usual while streaming, and the [gamepad stream menu](#gamepad-stream-menu) still opens with its
+button combination. Check it on again to get gamepad navigation back.
 
 ## Stats overlay and frametime graph
 

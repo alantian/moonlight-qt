@@ -2943,6 +2943,7 @@ Flickable {
 
                 CheckBox {
                     id: uiGamepadNavigationCheck
+                    objectName: "uiGamepadNavigationCheck"
                     width: parent.width
                     text: qsTr("Navigate the UI with a gamepad")
                     font.pointSize: 12
