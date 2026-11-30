@@ -787,15 +787,19 @@ uint64_t SteamControllerManager::scan(uint64_t nowMs)
         std::lock_guard<std::mutex> lock(m_Mutex);
         if (m_Stopped) return NEVER;
         if (!m_RescanRequested && nowMs < m_RescanDueMs) return m_RescanDueMs;
+        if (m_Pending.valid) {
+            // The last pass has not been applied by serviceLinks() yet: the request and the due
+            // time stand, the scan runs once it has been (serviceLinks() wakes nothing, so the
+            // runner's scan thread retries at its next wake-up).
+            return nowMs + 1;
+        }
         m_RescanRequested = false;
         m_RescanDueMs = nowMs + RESCAN_MS;
-        if (m_Pending.valid) {
-            // The last pass has not been applied by serviceLinks() yet: nothing new to look at.
-            return m_RescanDueMs;
-        }
         // Open links (a lost one too, until it is dropped: its path is retried at the next scan,
-        // not in the pass that drops it) and paths that refused the probe are not probed again.
+        // not in the pass that drops it), links still being closed by serviceLinks() and paths
+        // that refused the probe are not probed again.
         for (const auto& link : m_Links) known.push_back(link->info().path);
+        known.insert(known.end(), m_ClosingPaths.begin(), m_ClosingPaths.end());
         known.insert(known.end(), m_RejectedPaths.begin(), m_RejectedPaths.end());
     }
 
@@ -898,7 +902,8 @@ uint64_t SteamControllerManager::serviceLinks(uint64_t nowMs)
             // Opened while a link on the same path was still around (it is being dropped in this
             // pass, or appeared meanwhile): closed again, the next scan retries the path.
             const bool known = std::any_of(m_Links.begin(), m_Links.end(), [&](const std::shared_ptr<SteamControllerLink>& l) { return l->info().path == o.info.path; })
-                            || std::any_of(dropped.begin(), dropped.end(), [&](const std::shared_ptr<SteamControllerLink>& l) { return l->info().path == o.info.path; });
+                            || std::any_of(dropped.begin(), dropped.end(), [&](const std::shared_ptr<SteamControllerLink>& l) { return l->info().path == o.info.path; })
+                            || std::find(m_ClosingPaths.begin(), m_ClosingPaths.end(), o.info.path) != m_ClosingPaths.end();
             if (known) continue;
             const SteamHidDeviceInfo& info = o.info;
             SteamHidDeviceInfo opened_info = info;
@@ -917,8 +922,18 @@ uint64_t SteamControllerManager::serviceLinks(uint64_t nowMs)
             opened.push_back(link);
         }
         snapshot = m_Links;
+        // Until their stop sequence is done and the device is closed (outside the mutex), the
+        // dropped paths are not opened again by a concurrent scan().
+        for (const auto& link : dropped) m_ClosingPaths.push_back(link->info().path);
     }
     for (const auto& link : dropped) dropLink(link, nowMs);
+    if (!dropped.empty()) {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        for (const auto& link : dropped) {
+            auto it = std::find(m_ClosingPaths.begin(), m_ClosingPaths.end(), link->info().path);
+            if (it != m_ClosingPaths.end()) m_ClosingPaths.erase(it);
+        }
+    }
     for (const auto& link : opened) if (onLinkOpened) onLinkOpened(link);
 
     uint64_t next = NEVER;

@@ -19,6 +19,7 @@
 #include <regex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace SteamController;
@@ -1856,7 +1857,41 @@ static void testScanOutsideMutex()
     m.scan(2);
     check(io.enumerations == 2 && m.links().size() == 1, "a requested rescan enumerates at once and reopens nothing");
     m.serviceLinks(2);
-    m.stop(2);
+
+    // An unapplied scan result: a requested rescan is neither consumed nor pushed out by scan().
+    io.add("usb/if0", PRODUCT_WIRED, 0, VENDOR_USAGE_PAGE);
+    m.requestRescan();
+    m.scan(3);
+    check(io.enumerations == 3, "a requested rescan enumerates");
+    m.requestRescan();
+    m.scan(4);
+    check(io.enumerations == 3, "while the last result is not applied, scan() does nothing");
+    m.serviceLinks(4);
+    m.scan(5);
+    check(io.enumerations == 4 && m.links().size() == 2, "and the request still stands once it is applied");
+    m.serviceLinks(5);
+
+    // A link being closed by serviceLinks() (stop sequence, device close; outside the mutex) is
+    // not opened again by a concurrent scan() before its device is closed.
+    auto usb = byPath(m, "usb/if0");
+    usb->markLost();
+    size_t opensDuringDrop = 0, opensBefore = io.opened.size();
+    m.onLinkClosing = [&](const std::shared_ptr<SteamControllerLink>&) {
+        m.requestRescan();
+        std::thread scanner([&] { m.scan(10); });
+        scanner.join();
+        opensDuringDrop = io.opened.size() - opensBefore;
+    };
+    m.serviceLinks(10);
+    m.onLinkClosing = nullptr;
+    m.serviceLinks(11);
+    check(opensDuringDrop == 0 && m.links().size() == 1 && !io.state("usb/if0")->open,
+          "a scan during a link's close does not reopen its path");
+    m.requestRescan();
+    m.scan(12);
+    m.serviceLinks(12);
+    check(m.links().size() == 2 && io.state("usb/if0")->open, "the next scan after the close reopens it");
+    m.stop(12);
 
     // A scan result that is never applied: its devices close with the manager.
     FakeTransport io2;

@@ -164,8 +164,12 @@ void SteamControllerRunner::scanLoop()
         if (next == UINT64_MAX) {
             m_Cv.wait(lock, [this] { return m_Stopping || m_ScanWake; });
         }
-        else if (next > current) {
-            m_Cv.wait_for(lock, std::chrono::milliseconds(next - current), [this] { return m_Stopping || m_ScanWake; });
+        else {
+            // At least a short pause: a scan waiting for the service thread to apply the last
+            // one asks to run again right away.
+            uint64_t waitMs = next > current ? next - current : 0;
+            if (waitMs < 50) waitMs = 50;
+            m_Cv.wait_for(lock, std::chrono::milliseconds(waitMs), [this] { return m_Stopping || m_ScanWake; });
         }
     }
 }

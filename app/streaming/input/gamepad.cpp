@@ -1479,7 +1479,21 @@ void SdlInputHandler::reannounceControllers()
     // slot not reset yet (or one whose removal is still deferred) would add a phantom press.
     for (int i = 0; i < MAX_GAMEPADS; i++) {
         GamepadState* state = &m_GamepadState[i];
-        if (state->steamOwned || state->controller == nullptr) {
+        if (state->steamOwned) {
+            // Merged into player 0 in single-controller mode too: nothing of the old session may
+            // show up there (e.g. the A that picked a resolution in the stream menu). The resync
+            // in resumeSteamControllers() refills it from the controller's next report.
+            state->buttons = 0;
+            state->steamHoldFlags = 0;
+            state->lastStartDownTime = 0;
+            state->lsX = state->lsY = state->rsX = state->rsY = 0;
+            state->lt = state->rt = 0;
+#if HAVE_STEAM_CONTROLLER_DRIVER
+            m_SteamRawButtons[i] = 0;
+#endif
+            continue;
+        }
+        if (state->controller == nullptr) {
             continue;
         }
         state->buttons = 0;
@@ -1606,6 +1620,7 @@ bool SdlInputHandler::steamControllerCancelPressed()
     std::vector<SteamControllerHost::InputBatch> batches;
     bool unfocused = false;
     SteamControllerHost::takeInput(batches, unfocused);
+    Q_UNUSED(unfocused);
     bool cancel = false;
     for (const SteamControllerHost::InputBatch& batch : batches) {
         int slot = steamSlotFor(batch.link.get(), batch.generation);
@@ -1614,8 +1629,9 @@ bool SdlInputHandler::steamControllerCancelPressed()
         }
         for (const SteamControllerHost::InputState& st : batch.states) {
             const int raw = SteamControllerInput::buttons(st.buttonFlags);
-            // SDL pads deliver no button events to an unfocused window without background input
-            if (!unfocused && SteamControllerInput::reconnectCancelPressed(m_SteamRawButtons[slot], raw)) {
+            // Focus is ignored: the reconnect loop handles no focus events, so the registry's
+            // focus state may be stale; any B/Back press cancels.
+            if (SteamControllerInput::reconnectCancelPressed(m_SteamRawButtons[slot], raw)) {
                 cancel = true;
             }
             m_SteamRawButtons[slot] = raw;
@@ -1724,7 +1740,7 @@ void SdlInputHandler::applySteamControllerState(int slot, int buttonFlags, uint8
 
 // Main thread: a Steam Controller (2026) link reported a controller. It shares the 16 slots and
 // the gamepad mask with the SDL controllers: next free slot in multi-controller mode, player 0 in
-// single-controller mode (its input is not merged with other pads, as in the Android client).
+// single-controller mode (its state is merged with the other pads' in sendGamepadState()).
 void SdlInputHandler::steamControllerConnected(const std::shared_ptr<SteamControllerLink>& link, int generation)
 {
     if (!link->connected() || link->generation() != generation) {

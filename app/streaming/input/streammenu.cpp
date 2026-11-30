@@ -185,6 +185,14 @@ void SdlInputHandler::closeStreamMenu()
 #if HAVE_STEAM_CONTROLLER_DRIVER
     if (m_SteamHost != nullptr) {
         SteamControllerHost::notifyStreamMenu(false);
+        // The host got a neutral state when the menu opened: each Steam slot's next state (the
+        // links resend it now) is taken as is and sent, so a button, stick or trigger held
+        // through the menu is down on the host again.
+        for (int i = 0; i < MAX_GAMEPADS; i++) {
+            if (m_GamepadState[i].steamOwned) {
+                m_SteamResync[i] = true;
+            }
+        }
     }
 #endif
     Session::get()->getOverlayManager().setStatusMessage(Overlay::StatusSource::StreamMenu, "");

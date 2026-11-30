@@ -302,6 +302,7 @@ private:
     std::vector<std::shared_ptr<SteamControllerLink>> m_Links;
     std::vector<std::string> m_RejectedPaths;   // probed and refused (not the vendor collection)
     PendingScan m_Pending;
+    std::vector<std::string> m_ClosingPaths;    // dropped links whose stop/close is still running
     static std::atomic<int> s_NextId;           // process-wide: ids never repeat across sessions
     uint64_t m_RescanDueMs = 0;
     std::atomic<bool> m_RescanRequested{true};
