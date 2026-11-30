@@ -424,8 +424,8 @@ moonlight://stream?host=<host>&app=<app name>
 ```
 
 - `host` is the PC's name as shown in Moonlight, its address, or its UUID. A name may have up to 64
-  characters, including spaces and accented or other letters, but no control characters and none of
-  `/ \ ? # @`. It must match the name of a paired PC exactly (upper/lower case does not matter). Encode
+  characters, including spaces and accented or other letters, but no control or formatting characters
+  (such as line breaks or invisible text-direction marks) and none of `/ \ ? # @`, and it can't be only spaces. It must match the name of a paired PC exactly (upper/lower case does not matter). Encode
   spaces and other special characters with `%`, for example `host=Gaming%20PC`, or `host=B%C3%BCro`
   for "Büro". A link that breaks this rule fails with "Invalid moonlight:// link", followed by the
   rule. If two paired PCs share the name, Moonlight says "More than one paired computer matches …";

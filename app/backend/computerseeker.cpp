@@ -92,6 +92,9 @@ NvComputer* ComputerSeeker::findKnownComputer(ComputerManager *manager, const QS
 QVector<NvComputer*> ComputerSeeker::findPairedComputers(ComputerManager *manager, const QString& value)
 {
     const QString needle = value.toLower();
+    // Names are compared NFC-normalized ("Büro" with a precomposed or a combining
+    // umlaut), like iOS's NSString comparison
+    const QString nameNeedle = value.normalized(QString::NormalizationForm_C).toLower();
     const auto computers = manager->getComputers();
 
     for (int tier = 0; tier < 3; tier++) {
@@ -105,7 +108,7 @@ QVector<NvComputer*> ComputerSeeker::findPairedComputers(ComputerManager *manage
                 QReadLocker lock(&computer->lock);
                 paired = !computer->serverCert.isNull() && !computer->uuid.isEmpty();
                 uuid = computer->uuid.toLower();
-                name = computer->name.toLower();
+                name = computer->name.normalized(QString::NormalizationForm_C).toLower();
             }
 
             if (!paired) {
@@ -118,7 +121,7 @@ QVector<NvComputer*> ComputerSeeker::findPairedComputers(ComputerManager *manage
                 match = uuid == needle;
                 break;
             case 1:
-                match = name == needle;
+                match = name == nameNeedle;
                 break;
             default:
                 // uniqueAddresses() takes the computer lock itself

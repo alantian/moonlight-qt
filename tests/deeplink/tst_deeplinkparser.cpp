@@ -43,7 +43,6 @@ int main()
     expectHost("%E5%AE%A2%E5%BB%B3", QString::fromUtf8("\xE5\xAE\xA2\xE5\xBB\xB3"), true);
     expectHost("Tom's%20PC%20(2)", "Tom's PC (2)", true);
     expectHost("-leading-dash", "-leading-dash", true);       // passed after "--"
-    expectHost("%20", " ", true);                              // matches nothing, but harmless
     expectHost(max64.toUtf8().constData(), max64, true);
     // 64 code points, 128 UTF-16 units (U+1F3AE)
     {
@@ -70,6 +69,19 @@ int main()
     expectHost("a%3Fb", QString(), false);
     expectHost("a%23b", QString(), false);
     expectHost("user%40pc", QString(), false);
+    // Whitespace only; line/paragraph separators, C1 controls, bidi overrides,
+    // zero-width characters and BOM (the host is echoed in error dialogs)
+    expectHost("%20", QString(), false);
+    expectHost("%20%20%20", QString(), false);
+    expectHost("Gaming%E2%80%A8PC", QString(), false);   // U+2028
+    expectHost("Gaming%E2%80%A9PC", QString(), false);   // U+2029
+    expectHost("Gaming%E2%80%AEPC", QString(), false);   // U+202E
+    expectHost("Gaming%C2%85PC", QString(), false);      // U+0085
+    expectHost("Gaming%E2%80%8BPC", QString(), false);   // U+200B
+    expectHost("%EF%BB%BFGaming", QString(), false);     // U+FEFF
+    // Invalid UTF-8 (decoded to U+FFFD by QUrl)
+    expectHost("B%FCro", QString(), false);
+    expectHost("Gaming%C3PC", QString(), false);
 
     std::printf("%s (%d failures)\n", failures == 0 ? "ALL PASSED" : "FAILED", failures);
     return failures == 0 ? 0 : 1;

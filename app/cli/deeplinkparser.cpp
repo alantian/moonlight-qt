@@ -12,18 +12,31 @@ namespace {
 // name, then address; see ComputerSeeker::findPairedComputers) and passed after
 // "--", never contacted as a new address. Same rule on the Android and iOS
 // clients (DeepLinkParser.java, MainFrameViewController.m):
-//  - a paired PC's name: 1-64 characters (code points), no control characters
-//    (U+0000-U+001F, U+007F) and none of / \ ? # @ (spaces and non-ASCII are fine),
+//  - a paired PC's name: 1-64 characters (code points), not only whitespace, no
+//    control or formatting characters (Unicode Cc, Cf, Zl, Zp: also bidi
+//    overrides, zero-width characters, BOM, U+2028/2029) and none of / \ ? # @
+//    (spaces and non-ASCII letters are fine),
 //  - or, for long DNS names, the address rule: starts with a letter, digit or
 //    '[', then only letters, digits and . _ : % - [ ], up to 253 characters.
+// The host is echoed in error dialogs, so these rules also keep a link from
+// putting multi-line or reordered text into them.
 bool isValidPcName(const QString& host)
 {
     const auto codePoints = host.toUcs4();
-    if (codePoints.isEmpty() || codePoints.size() > 64) {
+    if (codePoints.isEmpty() || codePoints.size() > 64 || host.trimmed().isEmpty()) {
         return false;
     }
     for (uint c : codePoints) {
-        if (c < 0x20 || c == 0x7F || c == '/' || c == '\\' || c == '?' || c == '#' || c == '@') {
+        switch (QChar::category(c)) {
+        case QChar::Other_Control:
+        case QChar::Other_Format:
+        case QChar::Separator_Line:
+        case QChar::Separator_Paragraph:
+            return false;
+        default:
+            break;
+        }
+        if (c == '/' || c == '\\' || c == '?' || c == '#' || c == '@') {
             return false;
         }
     }
@@ -33,7 +46,8 @@ bool isValidPcName(const QString& host)
 bool isValidHost(const QString& host)
 {
     static const QRegularExpression addressRe(QStringLiteral("^[A-Za-z0-9\\[][A-Za-z0-9._:%\\-\\[\\]]*$"));
-    if (host.isEmpty() || host.size() > 253) {
+    // U+FFFD: the percent-encoded value was not valid UTF-8 (QUrl substitutes it)
+    if (host.isEmpty() || host.size() > 253 || host.contains(QChar::ReplacementCharacter)) {
         return false;
     }
     return isValidPcName(host) || addressRe.match(host).hasMatch();
