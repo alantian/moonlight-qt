@@ -18,6 +18,11 @@ typedef struct _VIDEO_STATS {
     uint32_t pacerDroppedFrames;
     // Received frames discarded before decoding because they were stale.
     uint32_t decoderSkippedFrames;
+    // PyroWave frames that arrived with unrecovered lost packets (iOS's
+    // "frames with missing packets"); zero for other codecs.
+    uint32_t pyroWaveMissingPacketFrames;
+    // Video payload bytes received (decode unit lengths, no FEC), for the Bitrate line.
+    uint64_t receivedBytes;
     // Pacer telemetry is merged into decoder-owned windows from coherent
     // cumulative snapshots. These remain zero on non-VRR pacing paths.
     bool vrrTelemetryActive;

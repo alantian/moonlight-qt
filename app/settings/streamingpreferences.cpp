@@ -63,6 +63,7 @@
 #define SER_RICHPRESENCE "richpresence"
 #define SER_GAMEPADMOUSE "gamepadmouse"
 #define SER_DUALSENSEHAPTICS "dualsensehaptics"
+#define SER_DUALSENSEHAPTICSREVISION "dualsensehapticsrevision"
 #define SER_RUMBLEFEEL "rumblefeel"
 #define SER_CONTROLLERRUMBLEINTENSITY "controllerrumbleintensity"
 #define SER_DEFAULTVER "defaultver"
@@ -99,6 +100,11 @@
 
 #define CURRENT_DEFAULT_VER 2
 #define CURRENT_VRR_TIMING_PRESET_REVISION 5
+// Revision 1: the default became off. save() writes every key, so a stored
+// "true" from before may be the old default rather than a choice; reset it once.
+#define CURRENT_DUALSENSE_HAPTICS_REVISION 1
+// PyroWave loses detail below this, and the clients warn below it.
+#define PYROWAVE_MIN_DEFAULT_BITRATE_KBPS 200000
 
 static StreamingPreferences* s_GlobalPrefs;
 
@@ -269,7 +275,12 @@ void StreamingPreferences::reload()
     swapMouseButtons = settings.value(SER_SWAPMOUSEBUTTONS, false).toBool();
     muteOnFocusLoss = settings.value(SER_MUTEONFOCUSLOSS, false).toBool();
     backgroundGamepad = settings.value(SER_BACKGROUNDGAMEPAD, false).toBool();
-    dualSenseHaptics = settings.value(SER_DUALSENSEHAPTICS, true).toBool();
+    if (settings.value(SER_DUALSENSEHAPTICSREVISION, 0).toInt() < CURRENT_DUALSENSE_HAPTICS_REVISION) {
+        // One-time reset to the new default (off); later choices stick.
+        settings.remove(SER_DUALSENSEHAPTICS);
+        settings.setValue(SER_DUALSENSEHAPTICSREVISION, CURRENT_DUALSENSE_HAPTICS_REVISION);
+    }
+    dualSenseHaptics = settings.value(SER_DUALSENSEHAPTICS, false).toBool();
     rumbleFeel = settings.value(SER_RUMBLEFEEL, RumbleShaper::FEEL_ORIGINAL).toString();
     if (rumbleFeel != QLatin1String(RumbleShaper::FEEL_HAPTIC)) {
         rumbleFeel = RumbleShaper::FEEL_ORIGINAL;
@@ -286,6 +297,10 @@ void StreamingPreferences::reload()
     virtualDisplayMode = static_cast<VirtualDisplayMode>(settings.value(SER_VIRTUALDISPLAY,
                                                          static_cast<int>(VirtualDisplayMode::VDM_AUTO)).toInt());
     virtualDisplayScale = settings.value(SER_VIRTUALDISPLAYSCALE, 100).toInt();
+    // Host display scale: 50-300% in 25% steps. Anything else (hand-edited config) falls back to 100%.
+    if (virtualDisplayScale < 50 || virtualDisplayScale > 300 || virtualDisplayScale % 25 != 0) {
+        virtualDisplayScale = 100;
+    }
     captureSysKeysMode = static_cast<CaptureSysKeysMode>(settings.value(SER_CAPTURESYSKEYS,
                                                          static_cast<int>(CaptureSysKeysMode::CSK_OFF)).toInt());
     steamControllerDriver = settings.value(SER_STEAMCONTROLLERDRIVER, false).toBool();
@@ -341,6 +356,13 @@ void StreamingPreferences::reload()
     if (videoCodecConfig == VCC_FORCE_HEVC_HDR_DEPRECATED) {
         videoCodecConfig = VCC_AUTO;
         enableHdr = true;
+    }
+
+    // A PyroWave bitrate stored by the automatic default before that default
+    // got its floor would warn on every launch; a bitrate the user chose stays.
+    if (videoCodecConfig == VCC_FORCE_PYROWAVE && autoAdjustBitrate &&
+            bitrateKbps < PYROWAVE_MIN_DEFAULT_BITRATE_KBPS) {
+        bitrateKbps = PYROWAVE_MIN_DEFAULT_BITRATE_KBPS;
     }
 }
 
@@ -537,6 +559,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_MUTEONFOCUSLOSS, muteOnFocusLoss);
     settings.setValue(SER_BACKGROUNDGAMEPAD, backgroundGamepad);
     settings.setValue(SER_DUALSENSEHAPTICS, dualSenseHaptics);
+    settings.setValue(SER_DUALSENSEHAPTICSREVISION, CURRENT_DUALSENSE_HAPTICS_REVISION);
     settings.setValue(SER_RUMBLEFEEL, rumbleFeel);
     settings.setValue(SER_CONTROLLERRUMBLEINTENSITY, controllerRumbleIntensity);
     settings.setValue(SER_REVERSESCROLL, reverseScrollDirection);
@@ -716,8 +739,10 @@ QString StreamingPreferences::getEffectiveClientName() const
 
 int StreamingPreferences::getDefaultPyroWaveBitrate(int width, int height, int fps, bool yuv444, bool hdr)
 {
-    // Match the author recommendation shown by calibration without running it.
-    return pyroWaveRecommendedKbps(width, height, fps, yuv444, hdr);
+    // Match the author recommendation shown by calibration without running it,
+    // but never default below the bitrate the low-bitrate warning asks for.
+    return qMax(pyroWaveRecommendedKbps(width, height, fps, yuv444, hdr),
+                PYROWAVE_MIN_DEFAULT_BITRATE_KBPS);
 }
 
 void StreamingPreferences::applyVrrPreset(int mode)
