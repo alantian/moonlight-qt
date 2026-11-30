@@ -1499,11 +1499,11 @@ bool Session::pyroWaveDecodable(SDL_Window* testWindow)
                 "PyroWave: 10-bit format 0x%x not decodable; using 8-bit format 0x%x (SDR)",
                 format, format8Bit);
     emitLaunchWarning(tr("This PC's GPU driver can't decode 10-bit PyroWave, so PyroWave streams will be SDR."));
-    m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_PYROWAVE_HDR10 | VIDEO_FORMAT_PYROWAVE_HDR10_444);
-    // HDR deprioritized the 8-bit formats behind the stock 10-bit codecs;
-    // put the remaining (8-bit) PyroWave formats back in front, keeping the
-    // stock order behind them for the fallback picked at lock-in.
-    m_SupportedVideoFormats.deprioritizeByMask(~VIDEO_FORMAT_MASK_PYROWAVE);
+    // The stream is SDR: drop every 10-bit format (as Android's NvConnection),
+    // so the 8-bit PyroWave formats are in front again and the lock-in adds
+    // only an 8-bit stock fallback. The HDR checks below are skipped.
+    m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_10BIT);
+    m_PyroWaveSdrFallback = true;
     return true;
 }
 
@@ -1518,6 +1518,8 @@ void Session::emitLaunchWarning(QString text)
 
 bool Session::validateLaunch(SDL_Window* testWindow)
 {
+    m_PyroWaveSdrFallback = false;
+
     if (!m_Computer->isSupportedServerVersion) {
         emit displayLaunchError(tr("The version of GeForce Experience on %1 is not supported by this build of Moonlight. You must update Moonlight to stream from %1.").arg(m_Computer->name));
         return false;
@@ -1657,7 +1659,8 @@ bool Session::validateLaunch(SDL_Window* testWindow)
         }
     }
 
-    if (m_Preferences->enableHdr) {
+    // After the 8-bit PyroWave fallback the stream is SDR and already warned about.
+    if (m_Preferences->enableHdr && !m_PyroWaveSdrFallback) {
         if (m_Preferences->videoCodecConfig == StreamingPreferences::VCC_FORCE_H264) {
             emitLaunchWarning(tr("HDR is not supported using the H.264 codec."));
             m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_10BIT);
@@ -1771,7 +1774,8 @@ bool Session::validateLaunch(SDL_Window* testWindow)
             }
             else {
                 m_VirtualDisplayRequest = 1;
-                if ((m_SupportedVideoFormats & VIDEO_FORMAT_MASK_10BIT) && !m_Computer->virtualDisplayHdrCapable) {
+                if ((m_SupportedVideoFormats & VIDEO_FORMAT_MASK_10BIT) && !m_PyroWaveSdrFallback &&
+                        !m_Computer->virtualDisplayHdrCapable) {
                     emitLaunchWarning(tr("The virtual display on %1 doesn't support HDR.").arg(m_Computer->name));
                 }
             }
