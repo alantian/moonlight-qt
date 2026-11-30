@@ -376,7 +376,7 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
     parser.addToggleOption("background-gamepad", "background gamepad input");
     parser.addToggleOption("reverse-scroll-direction", "inverted scroll direction");
     parser.addToggleOption("swap-gamepad-buttons", "swap A/B and X/Y gamepad buttons (Nintendo-style)");
-    parser.addToggleOption("steam-controller", "the direct driver for a USB or puck-connected Steam Controller (2026)");
+    parser.addToggleOption("steam-controller", "the direct driver for a Steam Controller (2026) (USB, wireless puck or Bluetooth LE)");
     parser.addToggleOption("steam-controller-motion", "Steam Controller (2026) gyro and accelerometer");
     parser.addToggleOption("steam-controller-split-pads", "Steam Controller (2026) trackpads as DualShock touchpad halves");
     parser.addChoiceOption("steam-controller-grips", "Steam Controller (2026) grip buttons", m_SteamControllerGripsMap.keys());

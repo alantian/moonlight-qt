@@ -2817,14 +2817,24 @@ bool Session::startConnectionAsync()
     // k_ConnCallbacks, which keeps its V1 layout. They are delivered straight to the driver's
     // registry (not through the SDL event queue: haptics are latency sensitive and the driver
     // has its own writer thread). The extended common-c is required (steamcontrollerprotocol.h).
+    // Opt-in: with the driver off no Steam callback is registered, so the host's Steam haptic and
+    // settings packets are dropped by common-c exactly as on a stock client.
+    ConnListenerSteamHaptic steamHapticCallback = nullptr;
+    ConnListenerSteamSettings steamSettingsCallback = nullptr;
+#if HAVE_STEAM_CONTROLLER_DRIVER
+    if (m_Preferences->steamControllerDriver) {
+        steamHapticCallback = SteamControllerHost::clSteamHaptic;
+        steamSettingsCallback = SteamControllerHost::clSteamSettings;
+    }
+#endif
     int err = LiStartConnectionWithSteamController(&hostInfo, &m_StreamConfig,
                                                    &connCallbacks,
                                                    &m_VideoCallbacks,
                                                    &m_AudioCallbacks,
                                                    NULL, 0, NULL, 0,
                                                    speakerPcmCallback,
-                                                   SteamControllerHost::clSteamHaptic,
-                                                   SteamControllerHost::clSteamSettings);
+                                                   steamHapticCallback,
+                                                   steamSettingsCallback);
     if (err != 0) {
         // We already displayed an error dialog in the stage failure
         // listener.

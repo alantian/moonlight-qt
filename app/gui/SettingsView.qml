@@ -3068,7 +3068,7 @@ Flickable {
                     id: steamControllerCheck
                     hoverEnabled: true
                     width: parent.width
-                    text: qsTr("Drive a USB or puck-connected Steam Controller (2026) directly")
+                    text: qsTr("Drive a Steam Controller (2026) directly (USB, wireless puck or Bluetooth LE)")
                     font.pointSize: 12
                     checked: StreamingPreferences.steamControllerDriver
                     onCheckedChanged: {
@@ -3078,7 +3078,7 @@ Flickable {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 10000
                     ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Announces a Steam Controller (2026) on a USB cable or the wireless puck to the host as a Steam Controller with both trackpads, gyro, grip sensors, battery and Steam haptics, and relays its firmware attributes.") + " " +
+                    ToolTip.text: qsTr("Announces a Steam Controller (2026) on a USB cable, the wireless puck or Bluetooth LE to the host as a Steam Controller with both trackpads, gyro, grip sensors, battery and Steam haptics, and relays its firmware attributes. Hosts without Steam Controller support see a standard controller. Other controllers are not affected.") + " " +
                                   qsTr("A client PC running Steam owns the controller first; close Steam or stop Steam Input for it.") + "\n\n" +
                                   qsTr("NEVER start a controller firmware update from Steam while streaming. The update would target the virtual controller on the host, not the real controller; it cannot succeed and may leave Steam confused. Update firmware with the controller connected directly to a PC running Steam.")
                 }

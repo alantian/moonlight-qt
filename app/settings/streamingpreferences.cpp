@@ -288,7 +288,7 @@ void StreamingPreferences::reload()
     virtualDisplayScale = settings.value(SER_VIRTUALDISPLAYSCALE, 100).toInt();
     captureSysKeysMode = static_cast<CaptureSysKeysMode>(settings.value(SER_CAPTURESYSKEYS,
                                                          static_cast<int>(CaptureSysKeysMode::CSK_OFF)).toInt());
-    steamControllerDriver = settings.value(SER_STEAMCONTROLLERDRIVER, true).toBool();
+    steamControllerDriver = settings.value(SER_STEAMCONTROLLERDRIVER, false).toBool();
     steamControllerMotion = settings.value(SER_STEAMCONTROLLERMOTION, true).toBool();
     steamControllerSplitPads = settings.value(SER_STEAMCONTROLLERSPLITPADS, true).toBool();
     steamControllerGrips = static_cast<SteamControllerGrips>(settings.value(SER_STEAMCONTROLLERGRIPS,

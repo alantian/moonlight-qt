@@ -67,7 +67,7 @@ through SDL's hidapi, over USB and over Bluetooth LE alike.
 
 | Preference | Default | Setting key / CLI |
 |---|---|---|
-| Drive a USB or puck-connected Steam Controller (2026) directly | on | `steamcontrollerdriver`, `--steam-controller` / `--no-steam-controller` |
+| Drive a Steam Controller (2026) directly (USB, wireless puck or Bluetooth LE) | off (opt-in) | `steamcontrollerdriver`, `--steam-controller` / `--no-steam-controller` |
 | Gyro and accelerometer | on | `steamcontrollermotion`, `--[no-]steam-controller-motion` |
 | Trackpads as DualShock touchpad halves | on | `steamcontrollersplitpads`, `--[no-]steam-controller-split-pads` |
 | Grip buttons: paddles / DualShock extras / off | paddles | `steamcontrollergrips` (0/1/2), `--steam-controller-grips paddles|ds4|off` |
