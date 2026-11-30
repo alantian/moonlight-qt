@@ -33,6 +33,7 @@ How to turn on and use these features (settings, shortcuts per operating system,
 - Remote Monitor / Remote Input tiles with clear labels, no quit prompt, extra-monitor support
 - Box-art cache keyed on the host's art version
 - Clear message when the host refuses a stream for exceeding its pacing limit
+- Clear message when the host could not start the stream (RTSP 503), instead of a misleading firewall/port hint — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
 
 **PyroWave codec**
 - **[PyroWave user guide](https://github.com/alantian/moonlight-pyrowave/blob/vibe/docs/USER-GUIDE.md)**: settings, link calibration, overlay and troubleshooting, shared by the PC, Android and iOS/tvOS forks
