@@ -422,9 +422,6 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
     // Resolve --bitrate option
     if (parser.isSet("bitrate")) {
         preferences->bitrateKbps = parser.getIntOption("bitrate");
-        if (!inRange(preferences->bitrateKbps, 500, 3000000)) {
-            fprintf(stderr, "Warning: Bitrate is out of the supported range (500 - 3000000 Kbps). Performance may suffer!\n");
-        }
     } else if (displaySet || parser.isSet("fps")) {
         preferences->bitrateKbps = preferences->getDefaultBitrate(
             preferences->width, preferences->height, preferences->fps, preferences->enableYUV444);
@@ -534,6 +531,16 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
                                                             preferences->enableYUV444, preferences->enableHdr) :
             StreamingPreferences::getDefaultBitrate(preferences->width, preferences->height, preferences->fps,
                                                     preferences->enableYUV444);
+    }
+
+    // Same maximum as the Settings slider (checked once the codec is known):
+    // 3000 Mbps for PyroWave, 2000 Mbps for the other codecs
+    if (parser.isSet("bitrate")) {
+        const int maxBitrateKbps = isPyroWave ? 3000000 : 2000000;
+        if (!inRange(preferences->bitrateKbps, 500, maxBitrateKbps)) {
+            fprintf(stderr, "Warning: Bitrate is out of the supported range (500 - %d Kbps). Performance may suffer!\n",
+                    maxBitrateKbps);
+        }
     }
 
     // Resolve --video-decoder option

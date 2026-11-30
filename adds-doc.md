@@ -102,7 +102,7 @@ bitrate while streaming" and nothing changes.
 Each press changes the bitrate by one tenth of its current value, and by at least 1 Mbps. A short
 message shows the requested bitrate, for example "Bitrate: 55 Mbps...", and then the value the host
 applied. "(host limit)" after the value means the host applied less than you asked for. You can go
-above 500 Mbps (up to 3000 Mbps) only on hosts that allow it.
+above 500 Mbps (up to 2000 Mbps) only on hosts that allow it.
 
 The change lasts for the current stream only. The bitrate in Settings is not changed. With a gamepad,
 use the [gamepad stream menu](#gamepad-stream-menu).
@@ -383,10 +383,13 @@ test a link from a terminal:
 
 **Hosts:** any host. The host may apply less than you choose.
 
-The **Video bitrate** slider in **Settings > Basic Settings** goes up to 3000 Mbps for every codec,
-from 0.5 Mbps (5 Mbps with PyroWave). The upstream **Unlock bitrate limit** checkbox is gone; it is
-no longer needed. The default for your resolution and frame rate is unchanged; click **Use Default**
-to return to it. The `--bitrate` command-line option accepts the same range.
+The **Video bitrate** slider in **Settings > Basic Settings** goes from 0.5 to 2000 Mbps for H.264,
+HEVC and AV1, and from 5 to 3000 Mbps with PyroWave. The upstream **Unlock bitrate limit** checkbox
+is gone; it is no longer needed. The default for your resolution and frame rate is unchanged; click
+**Use Default** to return to it. The `--bitrate` command-line option warns outside the same range.
+
+Why 2000 Mbps: above about 2100 Mbps, Sunshine and Vibeshine hosts can't set up an H.264, HEVC or
+AV1 encoder, so the stream may fail to start. PyroWave has no such limit on the host.
 
 Only choose a high bitrate on a wired network that can carry it. GeForce Experience hosts never
 stream above 100 Mbps. A Sunshine or Vibeshine host can apply a lower limit that is set on the host.

@@ -25,8 +25,9 @@ using Clock = std::chrono::steady_clock;
 // Vibeshine master (and older) clamp GET /bitrate at 500 Mbps. Canary (019f6add4)
 // lifts that clamp; we only step above it once the host has shown it applies more.
 #define LEGACY_MAX_RUNTIME_BITRATE_KBPS 500000
-// Above the legacy cap: the same 3000 Mbps as the bitrate setting, or the host's own max
-#define EXTENDED_MAX_RUNTIME_BITRATE_KBPS 3000000
+// Above the legacy cap: the stock-codec maximum of the bitrate setting (a host's int bps
+// conversion overflows above ~2147 Mbps), or the host's own lower max
+#define EXTENDED_MAX_RUNTIME_BITRATE_KBPS 2000000
 
 // Hardware metrics: low poll rate, never faster than the host's interval_ms
 #define METRICS_MIN_POLL_INTERVAL std::chrono::milliseconds(2000)
