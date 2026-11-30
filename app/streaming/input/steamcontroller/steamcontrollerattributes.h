@@ -39,7 +39,16 @@ struct SteamControllerAttributes {
     // The stream log line. Without serials for the info-level line: the unit and board serials
     // identify the owner's controller and are logged separately at debug level.
     std::string describe(bool withSerials = true) const;
+    // "unit serial X, board serial Y" with X and Y reduced to [A-Za-z0-9_-] (anything else the
+    // device supplied becomes '_', at most 32 characters) or "n/a", so the whole value is one
+    // token that SERIAL_LOG_REDACTION_PATTERN matches. The stored strings (sent to the host) are
+    // not changed.
     std::string describeSerials() const;
+    static std::string logSafeSerial(const std::string& serial);
+    // Regular expression (ECMAScript / PCRE; '$' must match at line ends) for the log export:
+    // group 1 is the label, the rest of the match is the serial to mask. Matches everything
+    // up to the delimiter, not only the characters logSafeSerial() lets through.
+    static constexpr const char* SERIAL_LOG_REDACTION_PATTERN = "((?:unit|board) serial) (?!n/a(?:,|$))[^,\\r\\n]+";
 
     // Unix seconds (unsigned 32-bit) as "2026-07-07 23:04Z"; plain arithmetic, no time-zone data.
     static std::string isoDate(uint32_t unixSeconds);

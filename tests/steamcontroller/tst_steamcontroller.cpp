@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <regex>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -319,6 +320,32 @@ struct CoreSink : SteamControllerSink {
     void steamMotion(uint8_t type, float x, float y, float z) override { motion.push_back({0, type, x, y, z}); }
     void steamBattery(uint8_t s, uint8_t p) override { battery = s; percent = p; }
 };
+
+// The serials come from the device: what reaches the log is one [A-Za-z0-9_-] token per serial,
+// and the export pattern masks the whole value up to its delimiter whatever it contains.
+static void testSerialLogRedaction()
+{
+    SteamControllerAttributes a;
+    a.unitSerial = "FX A9.96:24/03 \xc3\xa9,x";
+    a.boardSerial = "n/a, board serial LEAK";
+    std::string line = a.describeSerials();
+    check(line == "unit serial FX_A9_96_24_03____x, board serial n_a__board_serial_LEAK",
+          "serials with spaces, punctuation, non-ASCII bytes and a leading n/a are logged as single safe tokens");
+    a.unitSerial = std::string(80, 'Z');
+    a.boardSerial.clear();
+    a.validMask |= LI_SCATTR_SERIALS;
+    check(a.describeSerials() == "unit serial " + std::string(32, 'Z') + ", board serial n/a", "a logged serial is capped at 32 characters; a missing one is n/a");
+    check(a.describe().find("serial " + std::string(32, 'Z') + ",") != std::string::npos && a.unitSerial.size() == 80,
+          "describe() uses the same safe form and the stored serial is untouched");
+
+    const std::regex pattern(SteamControllerAttributes::SERIAL_LOG_REDACTION_PATTERN);
+    auto redact = [&](const std::string& text) { return std::regex_replace(text, pattern, "$1 REDACTED"); };
+    check(redact(line) == "unit serial REDACTED, board serial REDACTED", "the export pattern masks both serials of the logged line");
+    check(redact("unit serial FX A9.96:24 \xc3\xa9, board serial n/a-123") == "unit serial REDACTED, board serial REDACTED",
+          "the pattern masks a raw serial with spaces, dots, colons and non-ASCII to its delimiter, and one that begins with n/a");
+    check(redact("unit serial n/a, board serial n/a") == "unit serial n/a, board serial n/a", "missing serials (n/a) are left as they are");
+    check(redact("x: unit serial n/a, board serial MXA2G623065D4") == "x: unit serial n/a, board serial REDACTED", "n/a next to a real serial masks only the serial");
+}
 
 static void testCore()
 {
@@ -1641,6 +1668,7 @@ int main()
     setLogFunction(captureLog);
     try {
         testAttributes();
+        testSerialLogRedaction();
         testCore();
         testLink();
         testWired();

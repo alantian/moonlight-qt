@@ -1,3 +1,4 @@
+#include "streaming/input/steamcontroller/steamcontrollerattributes.h"
 #include "debuglogs.h"
 
 #include "debugmode.h"
@@ -241,8 +242,10 @@ QByteArray DebugLogs::redact(const QByteArray& input)
     text.replace(xmlSecrets, QStringLiteral("<\\1>REDACTED</"));
 
     // Steam Controller (2026) unit and board serials (debug-level driver lines).
+    // The whole value up to its delimiter, whatever characters it holds.
     static const QRegularExpression controllerSerials(
-        QStringLiteral("\\b((?:unit|board) serial) (?!n/a\\b)[A-Za-z0-9_-]+"));
+        QString::fromLatin1(SteamControllerAttributes::SERIAL_LOG_REDACTION_PATTERN),
+        QRegularExpression::MultilineOption);
     text.replace(controllerSerials, QStringLiteral("\\1 REDACTED"));
 
     // MAC addresses (aa:bb:cc:dd:ee:ff or aa-bb-...), each distinct one as a
