@@ -265,8 +265,8 @@ rate is not above the stream's frame rate, Moonlight uses its normal frame pacin
 
 More settings appear once **VRR** is ticked:
 
-- **Ultra Low Latency VRR** is off by default. On Windows 11 and on SteamOS 3.10 or later in Gaming
-  Mode it saves about two frames of latency and caps the frame rate slightly below the refresh rate
+- **Ultra Low Latency VRR** is off by default. On Windows 11, SteamOS 3.10+ Gaming Mode, and Wayland
+  desktops whose Vulkan driver supports it, it saves about two frames of latency and caps the frame rate slightly below the refresh rate
   (116 FPS on a 120 Hz display). On other systems, or when the display doesn't qualify, it has no
   effect: the stream uses standard VRR at your chosen frame rate.
 - **VRR timing > Preset** offers **Low Latency**, **Balanced** (the default), **Smooth** and
@@ -409,8 +409,8 @@ moonlight://stream?host=<host>&app=<app name>
 ```
 
 - `host` is the PC's name as shown in Moonlight, its address, or its UUID. A name works only if it
-  consists of the letters A-Z, digits, dots, hyphens and underscores (no spaces, no accented or
-  other letters); otherwise use the address or the UUID. A link with any other name fails with
+  starts with a letter or digit and contains only the letters A-Z, digits, dots, hyphens and
+  underscores (no spaces, no accented or other letters); otherwise use the address or the UUID. A link with any other name fails with
   "Invalid moonlight:// link", followed by this rule.
   If two paired PCs share the name, use the UUID.
 - `app` is the app's name as shown in Moonlight. Encode spaces as `%20`, for example
@@ -420,7 +420,8 @@ Moonlight opens and asks "A link wants to start streaming … from host …. Sta
 starts only after you choose **Yes**. A link can never pair a host or pass other
 options, and it never quits a running app on its own. If another app is already running on the host,
 Moonlight asks before quitting it. A link opened while Moonlight is already running opens a second
-Moonlight window that asks the same question. A link that is malformed or names a host that is not paired does not start a stream;
+Moonlight window that asks the same question; while a stream is running, that window says "A stream
+is already running. End it before opening a moonlight:// link." and closes. A link that is malformed or names a host that is not paired does not start a stream;
 Moonlight shows an error and closes.
 
 The link type is registered by the Windows installer, by the macOS app once it has been opened, and
