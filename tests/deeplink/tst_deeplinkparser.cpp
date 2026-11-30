@@ -82,6 +82,7 @@ int main()
     // Invalid UTF-8 (decoded to U+FFFD by QUrl)
     expectHost("B%FCro", QString(), false);
     expectHost("Gaming%C3PC", QString(), false);
+    expectHost("Gaming%EF%BF%BDPC", QString(), false);   // U+FFFD
 
     std::printf("%s (%d failures)\n", failures == 0 ? "ALL PASSED" : "FAILED", failures);
     return failures == 0 ? 0 : 1;
