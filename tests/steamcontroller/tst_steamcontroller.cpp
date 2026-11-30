@@ -28,9 +28,9 @@ static std::vector<HostMotion> g_HostMotionLog;
 static int g_HostMotions;
 extern "C" {
 int LiSendControllerArrivalEvent(uint8_t, uint16_t, uint8_t, uint32_t, uint16_t) { return 0; }
-int LiSendMultiControllerEvent(short number, short mask, int flags, unsigned char lt, unsigned char rt, short lsX, short lsY, short rsX, short rsY)
+int LiSendMultiControllerEvent(uint8_t number, uint16_t mask, int flags, unsigned char lt, unsigned char rt, short lsX, short lsY, short rsX, short rsY)
 {
-    g_HostStates.push_back({number, mask, flags, lt, rt, lsX, lsY, rsX, rsY});
+    g_HostStates.push_back({(short)number, (short)mask, flags, lt, rt, lsX, lsY, rsX, rsY});
     return 0;
 }
 int LiSendControllerTouchEvent2(uint8_t number, uint8_t event, uint8_t pad, uint32_t pointer, float, float, float)
