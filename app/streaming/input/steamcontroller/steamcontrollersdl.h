@@ -38,6 +38,7 @@ private:
     class SdlTransport;
 
     void serviceLoop();
+    void scanLoop();
     void readLoop(std::shared_ptr<SteamControllerLink> link);
     void wake();
 
@@ -45,9 +46,11 @@ private:
     std::unique_ptr<SteamControllerManager> m_Manager;
     std::mutex m_Mutex;
     std::condition_variable m_Cv;
-    bool m_Wake = false;
+    bool m_Wake = false;       // service thread: output queued, a link lost, a scan finished
+    bool m_ScanWake = false;   // scan thread: rescan requested
     bool m_Stopping = false;
-    std::thread m_ServiceThread;
+    std::thread m_ServiceThread;   // links: setup, keep-alives, haptic output; applies scan results
+    std::thread m_ScanThread;      // enumerate, open, probe (never holds back output)
     std::map<int, std::thread> m_Readers;   // link id -> reader thread (service thread / destructor only)
     bool m_HidInitialized = false;
 };

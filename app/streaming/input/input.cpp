@@ -275,6 +275,8 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
     m_SteamHost = nullptr;
     m_SteamController = nullptr;
     SDL_zero(m_SteamLinkGeneration);
+    SDL_zero(m_SteamRawButtons);
+    SDL_zero(m_SteamResync);
     if (prefs.steamControllerDriver) {
         SteamControllerConfig config;
         config.motion = prefs.steamControllerMotion;
@@ -291,7 +293,6 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
         config.keepUnansweredBleNodes = true;
 #endif
         m_SteamHost = new SteamControllerHost();
-        SteamControllerHost::setQuitComboEnabled(qgetenv("NO_GAMEPAD_QUIT") != "1");
         SteamControllerHost::setActiveGamepadMask(m_GamepadMask);
         m_SteamController = new SteamControllerRunner(config, prefs.steamControllerRumbleHold, m_SteamHost);
     }
@@ -406,6 +407,15 @@ void SdlInputHandler::notifyFocusGained()
 #if HAVE_STEAM_CONTROLLER_DRIVER
     if (m_SteamHost != nullptr) {
         SteamControllerHost::notifyWindowFocus(true, m_BackgroundGamepad);
+        if (!m_BackgroundGamepad) {
+            // The host got a neutral state on focus loss: each Steam slot's next state (the links
+            // resend it now) is taken as is and replayed.
+            for (int i = 0; i < MAX_GAMEPADS; i++) {
+                if (m_GamepadState[i].steamOwned) {
+                    m_SteamResync[i] = true;
+                }
+            }
+        }
     }
 #endif
 }

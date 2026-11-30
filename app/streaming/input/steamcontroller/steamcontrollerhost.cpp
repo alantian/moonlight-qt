@@ -20,20 +20,13 @@ struct Entry {
     // announce() opens a slot again, so nothing can precede the arrival on a new host session
     // (the host would allocate a generic pad on the first packet and reject the arrival).
     bool announced = false;
-    // The last state the link reported under this announcement, replayed when input resumes.
-    bool haveState = false;
-    int buttonFlags = 0;
-    uint8_t lt = 0, rt = 0;
-    short lsX = 0, lsY = 0, rsX = 0, rsY = 0;
+    // Reports not taken by the main thread yet (takeInput()), and its wake-up event.
+    std::vector<SteamControllerHost::InputState> pending;
+    bool posted = false;
+    uint64_t postedAtMs = 0;
     // A gyro sample reached the host under this announcement: it is zeroed on focus loss.
     bool gyroSeen = false;
-    // The quit combo is down and SDL_QUIT was pushed for this press.
-    bool quitComboHeld = false;
 };
-
-// Set while the controller is merely held; not buttons (Limelight.h).
-const int HOLD_SENSE_FLAGS = LEFT_GRIP_TOUCH_FLAG | RIGHT_GRIP_TOUCH_FLAG | LEFT_STICK_TOUCH_FLAG | RIGHT_STICK_TOUCH_FLAG;
-const int QUIT_COMBO = PLAY_FLAG | BACK_FLAG | LB_FLAG | RB_FLAG;
 
 struct Registry {
     std::mutex mutex;
@@ -42,7 +35,6 @@ struct Registry {
     bool unfocused = false;       // window unfocused with background gamepad input off
     bool menuOpen = false;        // the in-stream menu owns the gamepads
     bool suppressed = false;      // unfocused || menuOpen: input is held back
-    bool quitCombo = true;        // Start+Select+L1+R1 leaves the stream
     uint16_t mask = 0;
     std::vector<Entry> entries;   // announced links
 
@@ -93,7 +85,6 @@ SteamControllerHost::SteamControllerHost()
     r.unfocused = false;    // a new session starts from the focus notifications it receives
     r.menuOpen = false;
     r.suppressed = false;
-    r.quitCombo = true;
 }
 
 SteamControllerHost::~SteamControllerHost()
@@ -267,14 +258,11 @@ static void applySuppression(Registry& r, bool suppress)
             }
         }
         else {
-            if (e.haveState) {
-                // The controller may have moved while nothing was forwarded: resume from its last state.
-                LiSendMultiControllerEvent((short)e.number, (short)r.mask, e.buttonFlags, e.lt, e.rt, e.lsX, e.lsY, e.rsX, e.rsY);
-            }
             // The host cancelled every contact and the decoder's dedup moved on while nothing was
-            // forwarded: the link's next report resends its state, a fresh DOWN for every finger
-            // on the pads (held across the change or begun while unfocused) and the current
-            // motion sample. Lock-free, so it is safe to request under the registry mutex.
+            // forwarded: the link's next report resends its state (to the main thread, which
+            // replays it after a focus change), a fresh DOWN for every finger on the pads (held
+            // across the change or begun while unfocused) and the current motion sample.
+            // Lock-free, so it is safe to request under the registry mutex.
             e.link->requestInputReset();
         }
     }
@@ -296,11 +284,34 @@ void SteamControllerHost::notifyStreamMenu(bool open)
     applySuppression(r, r.unfocused || r.menuOpen);
 }
 
-void SteamControllerHost::setQuitComboEnabled(bool enabled)
+void SteamControllerHost::takeInput(std::vector<InputBatch>& batches, bool& unfocused)
+{
+    batches.clear();
+    Registry& r = registry();
+    std::lock_guard<std::mutex> lock(r.mutex);
+    unfocused = r.unfocused;
+    if (!r.alive) return;
+    for (Entry& e : r.entries) {
+        e.posted = false;
+        if (e.pending.empty()) continue;
+        InputBatch batch;
+        batch.link = e.link;
+        batch.generation = e.generation;
+        batch.states.swap(e.pending);
+        batches.push_back(std::move(batch));
+    }
+}
+
+bool SteamControllerHost::sendState(const SteamControllerLink& link, int generation, int buttonFlags, uint8_t lt, uint8_t rt,
+                                    short lsX, short lsY, short rsX, short rsY)
 {
     Registry& r = registry();
     std::lock_guard<std::mutex> lock(r.mutex);
-    r.quitCombo = enabled;
+    if (!r.alive || r.suspended || r.suppressed) return false;
+    Entry* e = r.find(link, generation);
+    if (e == nullptr) return false;
+    LiSendMultiControllerEvent((short)e->number, (short)r.mask, buttonFlags, lt, rt, lsX, lsY, rsX, rsY);
+    return true;
 }
 
 void SteamControllerHost::suspend()
@@ -341,39 +352,33 @@ void SteamControllerHost::linkDisconnected(SteamControllerLink& link, int genera
 void SteamControllerHost::linkState(SteamControllerLink& link, int generation, int buttonFlags, uint8_t lt, uint8_t rt,
                                     short lsX, short lsY, short rsX, short rsY)
 {
+    // Queued for the main thread, which runs it through the gamepad combos, the in-stream menu,
+    // the face button swap and mouse emulation like an SDL pad's events, and sends it. Queued
+    // also while suspended or held back: the reconnect overlay's cancel and the focus bookkeeping
+    // need the buttons, sendState() decides what reaches the host.
     Registry& r = registry();
     std::lock_guard<std::mutex> lock(r.mutex);
     Entry* e = r.alive ? r.findRegistered(link, generation) : nullptr;
     if (e == nullptr) return;
-    // Remembered even while held back, so a focus regain resumes from the current state.
-    e->haveState = true;
-    e->buttonFlags = buttonFlags; e->lt = lt; e->rt = rt;
-    e->lsX = lsX; e->lsY = lsY; e->rsX = rsX; e->rsY = rsY;
-    if (r.suppressed) return;
-
-    // Start+Select+L1+R1 leaves the stream, as for SDL pads (gamepad.cpp): exactly these four
-    // buttons, so a paddle, pad click or any other button held with them does not quit. Only the
-    // grip sense and stick touch bits are ignored: they are set just by holding the controller.
-    // SDL_PushEvent() is thread safe; once per press of the combo. During a reconnect (suspended,
-    // or resumed but not announced yet) the same event cancels it, and nothing is sent to the host.
-    const bool combo = r.quitCombo && (buttonFlags & ~HOLD_SENSE_FLAGS) == QUIT_COMBO;
-    if (combo) {
-        if (!e->quitComboHeld) {
-            e->quitComboHeld = true;
-            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Detected quit gamepad button combo (Steam Controller %s)", link.name().c_str());
-            SDL_Event event = {};
-            event.type = SDL_QUIT;
-            SDL_PushEvent(&event);
-            // Clear buttons down on this gamepad
-            if (e->announced) {
-                LiSendMultiControllerEvent((short)e->number, (short)r.mask, 0, 0, 0, 0, 0, 0, 0);
-            }
-        }
-        return;
+    InputState state;
+    state.buttonFlags = buttonFlags;
+    state.lt = lt; state.rt = rt;
+    state.lsX = lsX; state.lsY = lsY; state.rsX = rsX; state.rsY = rsY;
+    if (!e->pending.empty() && (e->pending.back().buttonFlags == buttonFlags || e->pending.size() >= MAX_QUEUED_STATES)) {
+        e->pending.back() = state;   // sticks/triggers only: the newest position is enough
     }
-    e->quitComboHeld = false;
-    if (!e->announced) return;
-    LiSendMultiControllerEvent((short)e->number, (short)r.mask, buttonFlags, lt, rt, lsX, lsY, rsX, rsY);
+    else {
+        e->pending.push_back(state);
+    }
+    const uint64_t now = SteamController::nowMs();
+    if (!e->posted || now - e->postedAtMs >= INPUT_EVENT_REPOST_MS) {
+        e->posted = true;
+        e->postedAtMs = now;
+        SDL_Event event = {};
+        event.type = SDL_USEREVENT;
+        event.user.code = SDL_CODE_STEAM_CONTROLLER_INPUT;
+        SDL_PushEvent(&event);   // thread safe; the SDL event queue lock is a leaf
+    }
 }
 
 void SteamControllerHost::linkTouch(SteamControllerLink& link, int generation, uint8_t touchpadIndex, uint8_t eventType,

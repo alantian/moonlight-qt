@@ -34,20 +34,35 @@ The driver runs only while a stream is active. Between streams the controller is
 mode (keyboard/mouse emulation), so it keeps working on the desktop and in Moonlight's menus. At
 stream end the driver stops the motors and both pad engines and switches lizard mode back on.
 
-### What the driver path does not do
+### Moonlight's gamepad features with the driver
 
-The driver sends its reports to the host itself, so the gamepad features Moonlight applies to SDL
-controllers do not all apply to a Steam Controller driven this way:
+The buttons, sticks and triggers go through the same code as an SDL controller's
+(`SdlInputHandler::processControllerButton()`), so Moonlight's own gamepad features work the same
+way. Trackpads, gyro/accelerometer, battery and attributes go to the host directly from the
+driver's threads.
 
 | Feature | With the driver |
 |---|---|
-| Quit combo Start+Select+L1+R1 (Menu+View+L1+R1) | works (also cancels a reconnect in progress); off with `NO_GAMEPAD_QUIT=1` as for other pads |
-| Auto-reconnect / in-stream resolution change | the controller is announced to the new host session again |
-| In-stream menu | cannot be opened or navigated from the Steam Controller (use another pad, the keyboard shortcut or the mouse); while it is open the Steam Controller's input is held back |
-| Stats / frametime graph gamepad combos (Select+L1+R1+X / +Y) | not available; they reach the host as ordinary buttons |
-| "Swap A/B and X/Y gamepad buttons" | not applied |
-| Mouse emulation (long-press Start) | not available |
-| "Press controller B to cancel" in the reconnect overlay | B does nothing; use the quit combo or Esc |
+| Quit combo Start+Select+L1+R1 (Menu+View+L1+R1) | works; off with `NO_GAMEPAD_QUIT=1` as for other pads |
+| Auto-reconnect / in-stream resolution change | the controller is announced to the new host session again; B or View (Back) cancels a reconnect in progress, as for other pads (so does the quit combo) |
+| In-stream menu (Select+L1+R1+A) | opens, closes and is navigated with the D-pad, A and B; while it is open nothing of the Steam Controller reaches the host (pads and motion included) |
+| Stats / frametime graph gamepad combos (Select+L1+R1+X / +Y) | work |
+| "Swap A/B and X/Y gamepad buttons" | applied (also in the menu combos and the menu) |
+| Mouse emulation (long-press Start) | works: sticks move the pointer, A/B/X/L1/R1 click, D-pad scrolls |
+
+The combos match exact button sets, as for other pads: the grip and stick touch sensors (set
+whenever the controller is held) do not count, but a paddle, a pad click or a fully pulled
+trigger (its end-stop click) held with the combo makes it ordinary input.
+
+How it works: the driver's HID reader threads queue every state change for the main thread
+(stick/trigger-only changes coalesced, button changes kept in order) and wake it with one
+`SDL_USEREVENT` (`SDL_CODE_STEAM_CONTROLLER_INPUT`). The main thread turns the button masks into
+SDL button presses/releases (`steamcontrollerinput.h`), runs them through the shared logic and
+sends the result through the bridge (`SteamControllerHost::sendState()`), which sends only while
+the controller is announced to the current host connection and its input is not held back
+(unfocused window with background gamepad input off, in-stream menu open). During an
+auto-reconnect the reconnect loop only checks the queued states for B/Back; afterwards the first
+state is taken as is (a combo held through the reconnect does not fire again).
 
 If Moonlight crashes or is killed during a stream, lizard mode is **not** restored: the driver
 disables the firmware's Steam watchdog (setting 71) so the link settings survive between
@@ -146,7 +161,8 @@ no puck in reach, hold the Steam button until the controller advertises (it show
 Controller"); on Windows use Settings > Bluetooth & devices > Add device, on macOS System
 Settings > Bluetooth, on Linux `bluetoothctl` (`scan on`, `pair`, `trust`, `connect`) or the
 desktop's Bluetooth panel. Once paired, powering the controller on reconnects it and the HID
-device appears; Moonlight's 2 s rescan picks it up during a stream, and a controller that goes to
+device appears; Moonlight's 2 s rescan picks it up during a stream (enumeration, opening and the
+probe run on their own thread, without holding up haptic output or the main thread), and a controller that goes to
 sleep or out of range vanishes as a HID device and is dropped (or after 3 s without a state
 report). Steam must not be running on the client: it opens the same HID device and sends its
 own settings and haptics.
@@ -191,10 +207,11 @@ Steam confused. Update firmware with the controller connected directly to a PC r
 
 Steam slots share the sixteen player slots and the gamepad mask with SDL controllers, so the host
 sees one mask. In multi-controller mode a Steam controller takes the next free slot; in
-single-controller mode it is player 1 like every other pad, but its input is not merged with
-other pads (as in the Android client): with an SDL pad connected at the same time, both send
-complete states for player 1 and overwrite each other. Use one controller at a time in
-single-controller mode, or turn multi-controller mode on.
+single-controller mode it is player 1 like every other pad, and its input is merged with the
+other pads' like theirs is with each other (buttons combined, the stick pushed furthest and the
+trigger pulled furthest win). The host keeps one controller type for player 1, that of the pad
+announced first, so the Steam Controller's trackpads and gyro reach the host as a Steam
+Controller only when it was announced first.
 
 ## Host side
 

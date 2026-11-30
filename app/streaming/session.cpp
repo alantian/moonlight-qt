@@ -2705,6 +2705,13 @@ bool Session::tryReconnect(bool settingsChange)
                 if (ev.user.code == SDL_CODE_STEAM_CONTROLLER_LINK) {
                     deferredEvents.append(ev);
                 }
+                // Steam Controller (2026) buttons: B or Back cancels, as for SDL pads. The state
+                // itself is not sent (the slot is resynced after the reconnect).
+                else if (ev.user.code == SDL_CODE_STEAM_CONTROLLER_INPUT) {
+                    if (m_InputHandler->steamControllerCancelPressed()) {
+                        cancelled = true;
+                    }
+                }
                 // Controller feedback requests of the new host session (motion event rates,
                 // LED, adaptive triggers; the last owns a heap report) are applied afterwards,
                 // after the controllers have been announced to it again.
@@ -3599,6 +3606,9 @@ void Session::exec()
                 goto DispatchDeferredCleanup;
             case SDL_CODE_STEAM_CONTROLLER_LINK:
                 m_InputHandler->handleSteamControllerEvent(&event.user);
+                break;
+            case SDL_CODE_STEAM_CONTROLLER_INPUT:
+                m_InputHandler->handleSteamControllerInput();
                 break;
             default:
                 SDL_assert(false);

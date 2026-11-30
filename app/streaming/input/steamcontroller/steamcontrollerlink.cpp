@@ -756,19 +756,138 @@ void SteamControllerManager::dropLink(const std::shared_ptr<SteamControllerLink>
     link->stop(nowMs);
 }
 
-void SteamControllerManager::rescan(uint64_t nowMs)
+// Linux hidraw (SDL3's hidapi) lists one entry per top-level collection of a node, all with the
+// same path, keyboard and mouse collections first on the Bluetooth LE controller. Take a path's
+// vendor collection entry when it has one, so a collection listed before it never probes, fails
+// and rejects the path for it; otherwise one entry per path is probed.
+static std::vector<SteamHidDeviceInfo> candidatesOf(const std::vector<SteamHidDeviceInfo>& infos)
 {
-    std::vector<SteamHidDeviceInfo> infos = m_Transport.enumerate();
-    std::vector<std::shared_ptr<SteamControllerLink>> dropped, opened;
+    std::vector<SteamHidDeviceInfo> candidates;
+    for (const SteamHidDeviceInfo& info : infos) {
+        if (!SteamControllerManager::isCandidate(info)) continue;
+        if (std::any_of(candidates.begin(), candidates.end(), [&](const SteamHidDeviceInfo& c) { return c.path == info.path; })) continue;
+        if (info.usagePage != VENDOR_USAGE_PAGE &&
+            std::any_of(infos.begin(), infos.end(), [&](const SteamHidDeviceInfo& o) {
+                return o.path == info.path && o.usagePage == VENDOR_USAGE_PAGE && SteamControllerManager::isCandidate(o);
+            })) {
+            continue;
+        }
+        candidates.push_back(info);
+    }
+    return candidates;
+}
+
+uint64_t SteamControllerManager::scan(uint64_t nowMs)
+{
+    // Under the mutex only long enough to take the known paths: enumerating, opening and the
+    // feature report 1 probe (a Bluetooth LE GET_REPORT can block for its whole timeout) run
+    // without it, so find()/links() from the main thread and the link service never wait on them.
+    std::vector<std::string> known;
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
-        if (m_Stopped) return;
+        if (m_Stopped) return NEVER;
+        if (!m_RescanRequested && nowMs < m_RescanDueMs) return m_RescanDueMs;
+        if (m_Pending.valid) {
+            // The last pass has not been applied by serviceLinks() yet: the request and the due
+            // time stand, the scan runs once it has been (serviceLinks() wakes nothing, so the
+            // runner's scan thread retries at its next wake-up).
+            return nowMs + 1;
+        }
         m_RescanRequested = false;
         m_RescanDueMs = nowMs + RESCAN_MS;
+        // Open links (a lost one too, until it is dropped: its path is retried at the next scan,
+        // not in the pass that drops it), links still being closed by serviceLinks() and paths
+        // that refused the probe are not probed again.
+        for (const auto& link : m_Links) known.push_back(link->info().path);
+        known.insert(known.end(), m_ClosingPaths.begin(), m_ClosingPaths.end());
+        known.insert(known.end(), m_RejectedPaths.begin(), m_RejectedPaths.end());
+    }
+
+    std::vector<SteamHidDeviceInfo> infos = m_Transport.enumerate();
+    std::vector<std::string> rejected;
+    std::vector<PendingScan::Opened> opened;
+    for (const SteamHidDeviceInfo& info : candidatesOf(infos)) {
+        if (std::find(known.begin(), known.end(), info.path) != known.end()) continue;
+        // Windows and macOS list one path per top-level collection: the vendor collection is the
+        // one on usage page 0xFF00 (the real unit has three; the vendor one is the third). Where
+        // the usage is missing or describes the interface's first collection (Linux hidraw), the
+        // path that answers a feature report 1 read is the one. A Bluetooth LE controller
+        // (HID-over-GATT) enumerates the same way: per collection on Windows/macOS, one hidraw
+        // node (uhid) on Linux.
+        std::unique_ptr<SteamHidDevice> device = m_Transport.open(info);
+        if (!device) {
+            logf(LogWarn, "Steam Controller: cannot open %s (product 0x%04x, interface %d); check the hidraw permissions (udev rule) on Linux",
+                 logPath(info.path).c_str(), info.productId, info.interfaceNumber);
+            // Open can fail temporarily while another application releases
+            // the device or permissions settle. Retry at the next bounded
+            // rescan; only a failed collection probe is cached below.
+            continue;
+        }
+        const char* how = "usage page 0xff00";
+        if (info.usagePage != VENDOR_USAGE_PAGE) {
+            uint8_t probe[FEATURE_REPORT_SIZE + 1];
+            memset(probe, 0, sizeof(probe));
+            probe[0] = FEATURE_REPORT_ID;
+            if (device->getFeatureReport(probe, sizeof(probe)) < 1) {
+                // Policy, not platform: one hidraw node per Bluetooth LE controller (Linux uhid)
+                // with no vendor collection entry to go by and the probe unanswered (a GET_REPORT
+                // the Bluetooth stack did not carry) is still the controller when the config says
+                // so; the link's own settings write then says whether feature reports work on
+                // this stack. Per-collection enumeration (Windows, macOS) leaves it off.
+                const bool keep = m_Config.keepUnansweredBleNodes &&
+                                  SteamControllerLink::transportOf(info.productId) == SteamControllerLink::TransportBle &&
+                                  info.interfaceNumber <= 0;
+                if (!keep) {
+                    logf(LogInfo, "Steam Controller: %s (product 0x%04x, interface %d, usage page 0x%04x) did not answer a feature report 1 read; not the vendor collection, left alone until it is re-enumerated",
+                         logPath(info.path).c_str(), info.productId, info.interfaceNumber, info.usagePage);
+                    rejected.push_back(info.path);
+                    continue;
+                }
+                logf(LogWarn, "Steam Controller: %s (product 0x%04x, usage page 0x%04x) did not answer a feature report 1 read; kept as the Bluetooth LE controller's only hidraw node",
+                     logPath(info.path).c_str(), info.productId, info.usagePage);
+                how = "Bluetooth LE node, feature report 1 read unanswered";
+            }
+            else {
+                how = "accepted a feature report 1 read";
+            }
+        }
+        PendingScan::Opened o;
+        o.info = info;
+        o.device = std::move(device);
+        o.how = how;
+        opened.push_back(std::move(o));
+    }
+
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (m_Stopped) return NEVER;   // the devices opened above close here
+    // Paths that are no longer enumerated may be probed again if they come back.
+    m_RejectedPaths.erase(std::remove_if(m_RejectedPaths.begin(), m_RejectedPaths.end(), [&](const std::string& path) {
+        return std::none_of(infos.begin(), infos.end(), [&](const SteamHidDeviceInfo& i) { return i.path == path; });
+    }), m_RejectedPaths.end());
+    for (const std::string& path : rejected) {
+        if (std::find(m_RejectedPaths.begin(), m_RejectedPaths.end(), path) == m_RejectedPaths.end()) m_RejectedPaths.push_back(path);
+    }
+    m_Pending.valid = true;
+    m_Pending.infos = std::move(infos);
+    m_Pending.opened = std::move(opened);
+    return m_RescanDueMs;
+}
+
+uint64_t SteamControllerManager::serviceLinks(uint64_t nowMs)
+{
+    std::vector<std::shared_ptr<SteamControllerLink>> dropped, opened, snapshot;
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        if (m_Stopped) return NEVER;
+        PendingScan pending;
+        if (m_Pending.valid) {
+            pending = std::move(m_Pending);
+            m_Pending = PendingScan();
+        }
 
         for (auto it = m_Links.begin(); it != m_Links.end();) {
             const auto& link = *it;
-            bool present = std::any_of(infos.begin(), infos.end(), [&](const SteamHidDeviceInfo& i) { return i.path == link->info().path; });
+            bool present = !pending.valid || std::any_of(pending.infos.begin(), pending.infos.end(), [&](const SteamHidDeviceInfo& i) { return i.path == link->info().path; });
             if (link->lost() || !present) {
                 logf(LogInfo, "Steam Controller %s: device gone (%s)", link->name().c_str(), link->lost() ? "read failed" : "no longer enumerated");
                 dropped.push_back(link);
@@ -778,75 +897,15 @@ void SteamControllerManager::rescan(uint64_t nowMs)
                 ++it;
             }
         }
-        // Paths that are no longer enumerated may be probed again if they come back.
-        m_RejectedPaths.erase(std::remove_if(m_RejectedPaths.begin(), m_RejectedPaths.end(), [&](const std::string& path) {
-            return std::none_of(infos.begin(), infos.end(), [&](const SteamHidDeviceInfo& i) { return i.path == path; });
-        }), m_RejectedPaths.end());
 
-        // Linux hidraw (SDL3's hidapi) lists one entry per top-level collection of a node, all with
-        // the same path, keyboard and mouse collections first on the Bluetooth LE controller. Take a
-        // path's vendor collection entry when it has one, so a collection listed before it never
-        // probes, fails and rejects the path for it; otherwise one entry per path is probed.
-        std::vector<SteamHidDeviceInfo> candidates;
-        for (const SteamHidDeviceInfo& info : infos) {
-            if (!isCandidate(info)) continue;
-            if (std::any_of(candidates.begin(), candidates.end(), [&](const SteamHidDeviceInfo& c) { return c.path == info.path; })) continue;
-            if (info.usagePage != VENDOR_USAGE_PAGE &&
-                std::any_of(infos.begin(), infos.end(), [&](const SteamHidDeviceInfo& o) { return o.path == info.path && o.usagePage == VENDOR_USAGE_PAGE && isCandidate(o); })) {
-                continue;
-            }
-            candidates.push_back(info);
-        }
-
-        for (const SteamHidDeviceInfo& info : candidates) {
-            // A path dropped in this pass (its reads failed) is retried at the next rescan, not now.
-            bool known = std::any_of(m_Links.begin(), m_Links.end(), [&](const std::shared_ptr<SteamControllerLink>& l) { return l->info().path == info.path; })
-                      || std::any_of(dropped.begin(), dropped.end(), [&](const std::shared_ptr<SteamControllerLink>& l) { return l->info().path == info.path; })
-                      || std::find(m_RejectedPaths.begin(), m_RejectedPaths.end(), info.path) != m_RejectedPaths.end();
+        for (PendingScan::Opened& o : pending.opened) {
+            // Opened while a link on the same path was still around (it is being dropped in this
+            // pass, or appeared meanwhile): closed again, the next scan retries the path.
+            const bool known = std::any_of(m_Links.begin(), m_Links.end(), [&](const std::shared_ptr<SteamControllerLink>& l) { return l->info().path == o.info.path; })
+                            || std::any_of(dropped.begin(), dropped.end(), [&](const std::shared_ptr<SteamControllerLink>& l) { return l->info().path == o.info.path; })
+                            || std::find(m_ClosingPaths.begin(), m_ClosingPaths.end(), o.info.path) != m_ClosingPaths.end();
             if (known) continue;
-            // Windows and macOS list one path per top-level collection: the vendor collection is the
-            // one on usage page 0xFF00 (the real unit has three; the vendor one is the third). Where
-            // the usage is missing or describes the interface's first collection (Linux hidraw), the
-            // path that answers a feature report 1 read is the one. A Bluetooth LE controller
-            // (HID-over-GATT) enumerates the same way: per collection on Windows/macOS, one hidraw
-            // node (uhid) on Linux.
-            std::unique_ptr<SteamHidDevice> device = m_Transport.open(info);
-            if (!device) {
-                logf(LogWarn, "Steam Controller: cannot open %s (product 0x%04x, interface %d); check the hidraw permissions (udev rule) on Linux",
-                     logPath(info.path).c_str(), info.productId, info.interfaceNumber);
-                // Open can fail temporarily while another application releases
-                // the device or permissions settle. Retry at the next bounded
-                // rescan; only a failed collection probe is cached below.
-                continue;
-            }
-            const char* how = "usage page 0xff00";
-            if (info.usagePage != VENDOR_USAGE_PAGE) {
-                uint8_t probe[FEATURE_REPORT_SIZE + 1];
-                memset(probe, 0, sizeof(probe));
-                probe[0] = FEATURE_REPORT_ID;
-                if (device->getFeatureReport(probe, sizeof(probe)) < 1) {
-                    // Policy, not platform: one hidraw node per Bluetooth LE controller (Linux uhid)
-                    // with no vendor collection entry to go by and the probe unanswered (a GET_REPORT
-                    // the Bluetooth stack did not carry) is still the controller when the config says
-                    // so; the link's own settings write then says whether feature reports work on
-                    // this stack. Per-collection enumeration (Windows, macOS) leaves it off.
-                    const bool keep = m_Config.keepUnansweredBleNodes &&
-                                      SteamControllerLink::transportOf(info.productId) == SteamControllerLink::TransportBle &&
-                                      info.interfaceNumber <= 0;
-                    if (!keep) {
-                        logf(LogInfo, "Steam Controller: %s (product 0x%04x, interface %d, usage page 0x%04x) did not answer a feature report 1 read; not the vendor collection, left alone until it is re-enumerated",
-                             logPath(info.path).c_str(), info.productId, info.interfaceNumber, info.usagePage);
-                        m_RejectedPaths.push_back(info.path);
-                        continue;
-                    }
-                    logf(LogWarn, "Steam Controller: %s (product 0x%04x, usage page 0x%04x) did not answer a feature report 1 read; kept as the Bluetooth LE controller's only hidraw node",
-                         logPath(info.path).c_str(), info.productId, info.usagePage);
-                    how = "Bluetooth LE node, feature report 1 read unanswered";
-                }
-                else {
-                    how = "accepted a feature report 1 read";
-                }
-            }
+            const SteamHidDeviceInfo& info = o.info;
             SteamHidDeviceInfo opened_info = info;
             if (opened_info.interfaceNumber < 0) opened_info.interfaceNumber = 0;
             // Bluetooth LE controllers all enumerate with the same interface number: number them
@@ -855,43 +914,39 @@ void SteamControllerManager::rescan(uint64_t nowMs)
             if (SteamControllerLink::transportOf(info.productId) == SteamControllerLink::TransportBle) {
                 while (std::any_of(m_Links.begin(), m_Links.end(), [&](const std::shared_ptr<SteamControllerLink>& l) { return l->isBle() && l->slot() == bleSlot; })) bleSlot++;
             }
-            auto link = std::make_shared<SteamControllerLink>(s_NextId++, opened_info, std::move(device), m_Config, m_RumbleHoldMs, m_Listener, bleSlot);
+            auto link = std::make_shared<SteamControllerLink>(s_NextId++, opened_info, std::move(o.device), m_Config, m_RumbleHoldMs, m_Listener, bleSlot);
             const char* bus = info.bus == SteamHidDeviceInfo::BusBluetooth ? ", bus bluetooth" : info.bus == SteamHidDeviceInfo::BusUsb ? ", bus usb" : "";
             logf(LogInfo, "Steam Controller: opened %s (product 0x%04x, interface %d, usage page 0x%04x%s; %s) as %s",
-                 logPath(info.path).c_str(), info.productId, info.interfaceNumber, info.usagePage, bus, how, link->name().c_str());
+                 logPath(info.path).c_str(), info.productId, info.interfaceNumber, info.usagePage, bus, o.how, link->name().c_str());
             m_Links.push_back(link);
             opened.push_back(link);
         }
+        snapshot = m_Links;
+        // Until their stop sequence is done and the device is closed (outside the mutex), the
+        // dropped paths are not opened again by a concurrent scan().
+        for (const auto& link : dropped) m_ClosingPaths.push_back(link->info().path);
     }
     for (const auto& link : dropped) dropLink(link, nowMs);
+    if (!dropped.empty()) {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        for (const auto& link : dropped) {
+            auto it = std::find(m_ClosingPaths.begin(), m_ClosingPaths.end(), link->info().path);
+            if (it != m_ClosingPaths.end()) m_ClosingPaths.erase(it);
+        }
+    }
     for (const auto& link : opened) if (onLinkOpened) onLinkOpened(link);
-}
 
-uint64_t SteamControllerManager::service(uint64_t nowMs)
-{
-    bool lost = false;
-    uint64_t rescanDue;
-    {
-        std::lock_guard<std::mutex> lock(m_Mutex);
-        if (m_Stopped) return NEVER;
-        rescanDue = m_RescanDueMs;
-        for (const auto& link : m_Links) lost |= link->lost();
-    }
-    if (m_RescanRequested || lost || nowMs >= rescanDue) {
-        rescan(nowMs);
-    }
-    uint64_t next;
-    std::vector<std::shared_ptr<SteamControllerLink>> snapshot;
-    {
-        std::lock_guard<std::mutex> lock(m_Mutex);
-        if (m_Stopped) return NEVER;
-        next = m_RescanDueMs;
-        snapshot = m_Links;
-    }
+    uint64_t next = NEVER;
     for (const auto& link : snapshot) {
         next = std::min(next, link->service(nowMs));
     }
     return next;
+}
+
+uint64_t SteamControllerManager::service(uint64_t nowMs)
+{
+    const uint64_t scanDue = scan(nowMs);
+    return std::min(scanDue, serviceLinks(nowMs));
 }
 
 void SteamControllerManager::stop(uint64_t nowMs)
@@ -902,6 +957,7 @@ void SteamControllerManager::stop(uint64_t nowMs)
         if (m_Stopped) return;
         m_Stopped = true;
         links.swap(m_Links);
+        m_Pending = PendingScan();   // opened by a scan but never made links: just closed
     }
     for (const auto& link : links) dropLink(link, nowMs);
 }

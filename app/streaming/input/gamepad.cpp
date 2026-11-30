@@ -8,6 +8,7 @@
 #include "utils.h"
 #include "streaming/input/dualsensehaptics.h"
 #include "streaming/input/steamcontroller/steamcontrollerhost.h"
+#include "streaming/input/steamcontroller/steamcontrollerinput.h"
 
 #include <QtMath>
 
@@ -65,7 +66,7 @@ void SdlInputHandler::sendGamepadState(GamepadState* state)
     SDL_assert(m_GamepadMask == 0x1 || m_MultiController);
 
     // Handle Select+PS as the clickpad button on PS4/5 controllers without a clickpad mapping
-    int buttons = state->buttons;
+    int buttons = state->buttons | state->steamHoldFlags;
     if (state->clickpadButtonEmulationEnabled) {
         if (state->buttons == (BACK_FLAG | SPECIAL_FLAG)) {
             buttons = MISC_FLAG;
@@ -88,7 +89,7 @@ void SdlInputHandler::sendGamepadState(GamepadState* state)
     if (!m_MultiController) {
         for (int i = 0; i < MAX_GAMEPADS; i++) {
             if (m_GamepadState[i].index == state->index) {
-                buttons |= m_GamepadState[i].buttons;
+                buttons |= m_GamepadState[i].buttons | m_GamepadState[i].steamHoldFlags;
                 if (lt < m_GamepadState[i].lt) {
                     lt = m_GamepadState[i].lt;
                 }
@@ -110,6 +111,19 @@ void SdlInputHandler::sendGamepadState(GamepadState* state)
         }
     }
 
+#if HAVE_STEAM_CONTROLLER_DRIVER
+    if (state->steamOwned) {
+        // Through the bridge: only while the slot is announced to the current host connection
+        // and Steam input is not held back (also in single-controller mode, merged as above).
+        const int slot = (int)(state - m_GamepadState);
+        if (m_SteamLinks[slot]) {
+            SteamControllerHost::sendState(*m_SteamLinks[slot], m_SteamLinkGeneration[slot],
+                                           buttons, lt, rt, lsX, lsY, rsX, rsY);
+        }
+        return;
+    }
+#endif
+
     LiSendMultiControllerEvent(state->index,
                                m_GamepadMask,
                                buttons,
@@ -119,6 +133,31 @@ void SdlInputHandler::sendGamepadState(GamepadState* state)
                                lsY,
                                rsX,
                                rsY);
+}
+
+void SdlInputHandler::sendNeutralGamepadState(GamepadState* state)
+{
+#if HAVE_STEAM_CONTROLLER_DRIVER
+    if (state->steamOwned) {
+        const int slot = (int)(state - m_GamepadState);
+        if (m_SteamLinks[slot]) {
+            SteamControllerHost::sendState(*m_SteamLinks[slot], m_SteamLinkGeneration[slot], 0, 0, 0, 0, 0, 0, 0);
+        }
+        return;
+    }
+#endif
+    LiSendMultiControllerEvent(state->index, m_GamepadMask,
+                               0, 0, 0, 0, 0, 0, 0);
+}
+
+bool SdlInputHandler::anyGamepadAttached() const
+{
+    for (int i = 0; i < MAX_GAMEPADS; i++) {
+        if (m_GamepadState[i].controller != nullptr || m_GamepadState[i].steamOwned) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void SdlInputHandler::sendGamepadBatteryState(GamepadState* state, SDL_JoystickPowerLevel level)
@@ -297,6 +336,11 @@ void SdlInputHandler::handleControllerButtonEvent(SDL_ControllerButtonEvent* eve
         return;
     }
 
+    processControllerButton(state, event);
+}
+
+void SdlInputHandler::processControllerButton(GamepadState* state, SDL_ControllerButtonEvent* event)
+{
     if (m_SwapFaceButtons) {
         switch (event->button) {
         case SDL_CONTROLLER_BUTTON_A:
@@ -411,8 +455,7 @@ void SdlInputHandler::handleControllerButtonEvent(SDL_ControllerButtonEvent* eve
         SDL_PushEvent(&event);
 
         // Clear buttons down on this gamepad
-        LiSendMultiControllerEvent(state->index, m_GamepadMask,
-                                   0, 0, 0, 0, 0, 0, 0);
+        sendNeutralGamepadState(state);
         return;
     }
 
@@ -426,8 +469,7 @@ void SdlInputHandler::handleControllerButtonEvent(SDL_ControllerButtonEvent* eve
                                                             !Session::get()->getOverlayManager().isStatsEnabled());
 
         // Clear buttons down on this gamepad
-        LiSendMultiControllerEvent(state->index, m_GamepadMask,
-                                   0, 0, 0, 0, 0, 0, 0);
+        sendNeutralGamepadState(state);
         return;
     }
 
@@ -460,8 +502,7 @@ void SdlInputHandler::handleControllerButtonEvent(SDL_ControllerButtonEvent* eve
             !Session::get()->getOverlayManager().isTimingGraphEnabled());
 
         // Clear buttons down on this gamepad
-        LiSendMultiControllerEvent(state->index, m_GamepadMask,
-                                   0, 0, 0, 0, 0, 0, 0);
+        sendNeutralGamepadState(state);
         return;
     }
 
@@ -927,14 +968,7 @@ void SdlInputHandler::handleControllerDeviceEvent(SDL_ControllerDeviceEvent* eve
             SDL_memset(state, 0, sizeof(*state));
 
             // Nothing could navigate the in-stream menu anymore
-            bool anyGamepad = false;
-            for (int i = 0; i < MAX_GAMEPADS; i++) {
-                if (m_GamepadState[i].controller != nullptr) {
-                    anyGamepad = true;
-                    break;
-                }
-            }
-            if (!anyGamepad) {
+            if (!anyGamepadAttached()) {
                 closeStreamMenu();
             }
         }
@@ -1427,6 +1461,9 @@ void SdlInputHandler::resumeSteamControllers()
     // removal event, which follows, retires the slot.
     for (int i = 0; i < MAX_GAMEPADS; i++) {
         const std::shared_ptr<SteamControllerLink>& link = m_SteamLinks[i];
+        // Button reports were only checked for B/Back while reconnecting: the slot's next state
+        // is taken as is and sent (a combo held through the reconnect does not fire again).
+        m_SteamResync[i] = true;
         if (link && link->connected() && link->generation() == m_SteamLinkGeneration[i]) {
             m_SteamHost->announce((uint8_t)m_GamepadState[i].index, link, m_SteamLinkGeneration[i]);
         }
@@ -1442,7 +1479,21 @@ void SdlInputHandler::reannounceControllers()
     // slot not reset yet (or one whose removal is still deferred) would add a phantom press.
     for (int i = 0; i < MAX_GAMEPADS; i++) {
         GamepadState* state = &m_GamepadState[i];
-        if (state->steamOwned || state->controller == nullptr) {
+        if (state->steamOwned) {
+            // Merged into player 0 in single-controller mode too: nothing of the old session may
+            // show up there (e.g. the A that picked a resolution in the stream menu). The resync
+            // in resumeSteamControllers() refills it from the controller's next report.
+            state->buttons = 0;
+            state->steamHoldFlags = 0;
+            state->lastStartDownTime = 0;
+            state->lsX = state->lsY = state->rsX = state->rsY = 0;
+            state->lt = state->rt = 0;
+#if HAVE_STEAM_CONTROLLER_DRIVER
+            m_SteamRawButtons[i] = 0;
+#endif
+            continue;
+        }
+        if (state->controller == nullptr) {
             continue;
         }
         state->buttons = 0;
@@ -1544,11 +1595,152 @@ void SdlInputHandler::handleSteamControllerEvent(SDL_UserEvent* event)
 #endif
 }
 
+void SdlInputHandler::handleSteamControllerInput()
+{
 #if HAVE_STEAM_CONTROLLER_DRIVER
+    std::vector<SteamControllerHost::InputBatch> batches;
+    bool unfocused = false;
+    SteamControllerHost::takeInput(batches, unfocused);
+    for (const SteamControllerHost::InputBatch& batch : batches) {
+        for (const SteamControllerHost::InputState& st : batch.states) {
+            // Looked up per report: a combo or menu action may have changed the slots.
+            int slot = steamSlotFor(batch.link.get(), batch.generation);
+            if (slot < 0) {
+                break;
+            }
+            applySteamControllerState(slot, st.buttonFlags, st.lt, st.rt, st.lsX, st.lsY, st.rsX, st.rsY, unfocused);
+        }
+    }
+#endif
+}
+
+bool SdlInputHandler::steamControllerCancelPressed()
+{
+#if HAVE_STEAM_CONTROLLER_DRIVER
+    std::vector<SteamControllerHost::InputBatch> batches;
+    bool unfocused = false;
+    SteamControllerHost::takeInput(batches, unfocused);
+    Q_UNUSED(unfocused);
+    bool cancel = false;
+    for (const SteamControllerHost::InputBatch& batch : batches) {
+        int slot = steamSlotFor(batch.link.get(), batch.generation);
+        if (slot < 0) {
+            continue;
+        }
+        for (const SteamControllerHost::InputState& st : batch.states) {
+            const int raw = SteamControllerInput::buttons(st.buttonFlags);
+            // Focus is ignored: the reconnect loop handles no focus events, so the registry's
+            // focus state may be stale; any B/Back press cancels.
+            if (SteamControllerInput::reconnectCancelPressed(m_SteamRawButtons[slot], raw)) {
+                cancel = true;
+            }
+            m_SteamRawButtons[slot] = raw;
+        }
+    }
+    return cancel;
+#else
+    return false;
+#endif
+}
+
+#if HAVE_STEAM_CONTROLLER_DRIVER
+
+int SdlInputHandler::steamSlotFor(const SteamControllerLink* link, int generation) const
+{
+    for (int i = 0; i < MAX_GAMEPADS; i++) {
+        if (m_SteamLinks[i].get() == link && link != nullptr && m_SteamLinkGeneration[i] == generation) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// Main thread: one state report of the Steam Controller in this slot, as SDL button transitions
+// through processControllerButton() (quit / stats / menu / frametime combos, the in-stream menu,
+// "Swap A/B and X/Y", mouse emulation), or as an axis update like handleControllerAxisEvent().
+void SdlInputHandler::applySteamControllerState(int slot, int buttonFlags, uint8_t lt, uint8_t rt,
+                                                short lsX, short lsY, short rsX, short rsY, bool unfocused)
+{
+    GamepadState* state = &m_GamepadState[slot];
+    const int raw = SteamControllerInput::buttons(buttonFlags);
+    const int hold = SteamControllerInput::holdSense(buttonFlags);
+    const int swapped = m_SwapFaceButtons ? SteamControllerInput::swapFaceFlags(raw) : raw;
+
+    if (unfocused) {
+        // Held back (no focus, background gamepad input off): like an SDL pad, which gets no
+        // events then, no combo, menu or mouse emulation acts. Only the buttons are tracked;
+        // sticks read centred so mouse emulation does not move the pointer. Focus regain
+        // replays the state as is.
+        m_SteamRawButtons[slot] = raw;
+        state->buttons = swapped;
+        state->steamHoldFlags = hold;
+        state->lt = state->rt = 0;
+        state->lsX = state->lsY = state->rsX = state->rsY = 0;
+        m_SteamResync[slot] = true;
+        return;
+    }
+
+    const bool analogChanged = state->lt != lt || state->rt != rt ||
+                               state->lsX != lsX || state->lsY != lsY ||
+                               state->rsX != rsX || state->rsY != rsY ||
+                               state->steamHoldFlags != hold;
+    state->lt = lt;
+    state->rt = rt;
+    state->lsX = lsX;
+    state->lsY = lsY;
+    state->rsX = rsX;
+    state->rsY = rsY;
+    state->steamHoldFlags = hold;
+
+    if (m_SteamResync[slot]) {
+        // The host's view of the slot was reset (reconnect, focus regain): take the state as is,
+        // without transitions, and send it once.
+        m_SteamResync[slot] = false;
+        m_SteamRawButtons[slot] = raw;
+        state->buttons = swapped;
+        if (raw & PLAY_FLAG) {
+            // A Start release must not count the time before the resync as a long press
+            state->lastStartDownTime = SDL_GetTicks();
+        }
+        if (state->mouseEmulationTimer == 0 && !m_StreamMenuOpen) {
+            sendGamepadState(state);
+        }
+        return;
+    }
+
+    int unmapped = 0;
+    std::vector<SteamControllerInput::Transition> transitions =
+            SteamControllerInput::transitions(m_SteamRawButtons[slot], raw, k_ButtonMap, (int)SDL_arraysize(k_ButtonMap), unmapped);
+    m_SteamRawButtons[slot] = raw;
+    // Pad and trigger clicks have no SDL button: plain input, part of the state as they are
+    state->buttons = (state->buttons & ~unmapped) | (raw & unmapped);
+
+    for (const SteamControllerInput::Transition& t : transitions) {
+        SDL_ControllerButtonEvent event = {};
+        event.type = t.pressed ? SDL_CONTROLLERBUTTONDOWN : SDL_CONTROLLERBUTTONUP;
+        event.timestamp = SDL_GetTicks();
+        event.which = -1;
+        event.button = (Uint8)t.button;
+        event.state = t.pressed ? SDL_PRESSED : SDL_RELEASED;
+        processControllerButton(state, &event);
+        if (!state->steamOwned) {
+            return;   // the slot went away meanwhile
+        }
+    }
+
+    // Only the sticks, triggers or plain flags moved: sent like an SDL axis event (not in mouse
+    // emulation mode, nor while the in-stream menu owns the gamepad). An unchanged report (the
+    // resend after the menu closes) sends nothing, as for SDL pads.
+    if (transitions.empty() && (analogChanged || unmapped != 0) &&
+            state->mouseEmulationTimer == 0 && !m_StreamMenuOpen) {
+        sendGamepadState(state);
+    }
+}
+
 
 // Main thread: a Steam Controller (2026) link reported a controller. It shares the 16 slots and
 // the gamepad mask with the SDL controllers: next free slot in multi-controller mode, player 0 in
-// single-controller mode (its input is not merged with other pads, as in the Android client).
+// single-controller mode (its state is merged with the other pads' in sendGamepadState()).
 void SdlInputHandler::steamControllerConnected(const std::shared_ptr<SteamControllerLink>& link, int generation)
 {
     if (!link->connected() || link->generation() != generation) {
@@ -1591,6 +1783,8 @@ void SdlInputHandler::steamControllerConnected(const std::shared_ptr<SteamContro
     state->index = m_MultiController ? i : 0;
     m_SteamLinks[i] = link;
     m_SteamLinkGeneration[i] = generation;
+    m_SteamRawButtons[i] = 0;
+    m_SteamResync[i] = false;
 
     if (m_MultiController) {
         m_GamepadMask |= (1 << state->index);
@@ -1631,12 +1825,24 @@ void SdlInputHandler::steamControllerDisconnected(int linkId, int generation)
                     "Gamepad %d is gone (Steam Controller %s)",
                     state->index, link->name().c_str());
 
+        if (state->mouseEmulationTimer != 0) {
+            Session::get()->notifyMouseEmulationMode(false);
+            SDL_RemoveTimer(state->mouseEmulationTimer);
+        }
+
         // Final zeroed event under the new mask, and no more forwarding for this link generation
         m_SteamHost->retire(link, (uint8_t)state->index, (uint16_t)m_GamepadMask);
 
         m_SteamLinks[i].reset();
         m_SteamLinkGeneration[i] = 0;
+        m_SteamRawButtons[i] = 0;
+        m_SteamResync[i] = false;
         SDL_memset(state, 0, sizeof(*state));
+
+        // Nothing could navigate the in-stream menu anymore
+        if (!anyGamepadAttached()) {
+            closeStreamMenu();
+        }
         return;
     }
 }

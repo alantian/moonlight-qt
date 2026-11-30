@@ -29,6 +29,9 @@ struct GamepadState {
     // Owned by the Steam Controller (2026) driver, not SDL: controller stays null and the SDL
     // loops skip it; the slot only reserves the player index and the gamepad mask bit.
     bool steamOwned;
+    // Steam Controller slots: grip sense and stick touch bits, sent with the state but kept out
+    // of `buttons` so the combos still match exact button sets.
+    int steamHoldFlags;
 
 #if !SDL_VERSION_ATLEAST(2, 0, 9)
     SDL_Haptic* haptic;
@@ -120,6 +123,15 @@ public:
 
     // SDL_CODE_STEAM_CONTROLLER_LINK: a Steam Controller (2026) link came or went (main thread).
     void handleSteamControllerEvent(SDL_UserEvent* event);
+
+    // SDL_CODE_STEAM_CONTROLLER_INPUT: Steam Controller (2026) state changed (main thread). Runs
+    // it through the same button logic as SDL pads (combos, in-stream menu, face button swap,
+    // mouse emulation) and sends it.
+    void handleSteamControllerInput();
+
+    // The same event while auto-reconnecting: true when a Steam Controller pressed B or Back
+    // (cancels the reconnect, like an SDL pad). Nothing is sent.
+    bool steamControllerCancelPressed();
 
     // Around LiStopConnection()/LiStartConnection() of an auto-reconnect or stream settings
     // change: the Steam Controller (2026) driver threads send nothing to the host in between,
@@ -224,6 +236,15 @@ private:
 
     void sendGamepadState(GamepadState* state);
 
+    // All buttons, triggers and sticks of this slot released on the host (combo handling).
+    void sendNeutralGamepadState(GamepadState* state);
+
+    // A button press/release on a slot, after the slot lookup (SDL pads and Steam Controllers).
+    void processControllerButton(GamepadState* state, SDL_ControllerButtonEvent* event);
+
+    // Some gamepad (SDL or Steam Controller) could still drive the in-stream menu.
+    bool anyGamepadAttached() const;
+
     void sendGamepadBatteryState(GamepadState* state, SDL_JoystickPowerLevel level);
 
     void updateSteamGamepadMask();
@@ -232,6 +253,12 @@ private:
     void steamControllerConnected(const std::shared_ptr<SteamControllerLink>& link, int generation);
 
     void steamControllerDisconnected(int linkId, int generation);
+
+    // The slot holding this link generation, or -1.
+    int steamSlotFor(const SteamControllerLink* link, int generation) const;
+
+    void applySteamControllerState(int slot, int buttonFlags, uint8_t lt, uint8_t rt,
+                                   short lsX, short lsY, short rsX, short rsY, bool unfocused);
 #endif
 
     void handleAbsoluteFingerEvent(SDL_TouchFingerEvent* event);
@@ -336,6 +363,11 @@ private:
     SteamControllerRunner* m_SteamController;
     std::shared_ptr<SteamControllerLink> m_SteamLinks[MAX_GAMEPADS];
     int m_SteamLinkGeneration[MAX_GAMEPADS];
+    // The link's last raw buttons (before the face button swap), diffed into button transitions
+    int m_SteamRawButtons[MAX_GAMEPADS];
+    // The next state is taken as is (no transitions) and sent: after a reconnect or focus regain,
+    // when the host's view of the slot was reset
+    bool m_SteamResync[MAX_GAMEPADS];
 #endif
     QStringList m_IgnoreDeviceGuids;
     StreamingPreferences::CaptureSysKeysMode m_CaptureSystemKeysMode;
