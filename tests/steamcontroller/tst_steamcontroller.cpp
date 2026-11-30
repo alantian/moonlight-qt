@@ -6,6 +6,7 @@
 #include "../../app/streaming/input/rumbleroute.h"
 #include "../../app/streaming/input/steamcontroller/steamcontrollerlink.h"
 #include "../../app/streaming/input/steamcontroller/steamcontrollerhost.h"
+#include "SDL_compat.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -26,8 +27,9 @@ static std::vector<HostTouch> g_HostTouches;
 struct HostMotion { uint8_t number, type; float x, y, z; };
 static std::vector<HostMotion> g_HostMotionLog;
 static int g_HostMotions;
+static int g_HostArrivals;
 extern "C" {
-int LiSendControllerArrivalEvent(uint8_t, uint16_t, uint8_t, uint32_t, uint16_t) { return 0; }
+int LiSendControllerArrivalEvent(uint8_t, uint16_t, uint8_t, uint32_t, uint16_t) { g_HostArrivals++; return 0; }
 int LiSendMultiControllerEvent(uint8_t number, uint16_t mask, int flags, unsigned char lt, unsigned char rt, short lsX, short lsY, short rsX, short rsY)
 {
     g_HostStates.push_back({(short)number, (short)mask, flags, lt, rt, lsX, lsY, rsX, rsY});
@@ -993,6 +995,117 @@ static void testHostFocusPolicy()
     link->stop(g_Now);
 }
 
+static int quitEvents()
+{
+    int n = 0;
+    for (uint32_t type : sdlPushedEvents()) if (type == SDL_QUIT) n++;
+    return n;
+}
+
+// The bridge around a host reconnect (nothing reaches moonlight-common-c between suspend() and
+// resume(), then the slot is announced again), with the in-stream menu open (held back like an
+// unfocused window), and the Start+Select+L1+R1 quit combo, which never reaches SdlInputHandler's
+// own combo handling because the reports are sent from the reader thread.
+static void testHostReconnectMenuAndQuit()
+{
+    SteamControllerHost host;
+    SteamControllerHost::setActiveGamepadMask(1);
+    auto device = std::make_shared<FakeState>();
+    SteamHidDeviceInfo info;
+    info.productId = PRODUCT_PUCK;
+    info.interfaceNumber = 2;
+    auto link = std::make_shared<SteamControllerLink>(1004, info,
+        std::unique_ptr<SteamHidDevice>(new FakeDevice(device)), SteamControllerConfig{}, 500, &host);
+    std::vector<uint8_t> a = state(0x45), b = state(0x45);
+    b[2] ^= 0x02;   // B toggled: two distinct states to alternate
+    input(*link, a);
+    g_HostArrivals = 0;
+    host.announce(0, link, link->generation());
+    check(g_HostArrivals == 1, "announcing a slot sends one arrival");
+
+    // Reconnect: the connection is stopped and restarted between suspend() and resume().
+    SteamControllerHost::suspend();
+    g_HostStates.clear(); g_HostTouches.clear(); g_HostMotions = 0; g_HostArrivals = 0;
+    input(*link, imu(0x45));
+    input(*link, b);
+    SteamControllerHost::notifyWindowFocus(false, false);
+    SteamControllerHost::notifyWindowFocus(true, false);
+    host.announce(0, link, link->generation());
+    check(g_HostStates.empty() && g_HostTouches.empty() && g_HostMotions == 0 && g_HostArrivals == 0,
+          "while the connection is suspended nothing is sent: no state, touch, motion, focus replay or arrival");
+    auto effect = pulse(0, 1);
+    SteamControllerHost::clSteamHaptic(0, (uint8_t)effect.size(), effect.data());
+    check(link->queuedOutputs() == 1 && link->connected(), "the link and its registration survive the suspension");
+    SteamControllerHost::resume();
+    check(g_HostStates.empty() && g_HostArrivals == 0, "resume() itself sends nothing");
+    host.announce(0, link, link->generation());
+    check(g_HostArrivals == 1, "announcing again after resume() sends the arrival to the new host session");
+    g_HostStates.clear();
+    input(*link, a);
+    check(g_HostStates.size() == 1 && g_HostStates[0].number == 0 && g_HostStates[0].flags != 0, "input flows again after the reconnect");
+    const HostState live = g_HostStates[0];
+
+    // In-stream menu: held back like an unfocused window, independent of focus.
+    g_HostStates.clear(); g_HostTouches.clear();
+    SteamControllerHost::notifyStreamMenu(true);
+    check(g_HostStates.size() == 1 && g_HostStates[0].flags == 0 && g_HostTouches.size() == 2 && SteamControllerHost::inputSuppressed(),
+          "opening the in-stream menu sends one neutral state and cancels both pads");
+    g_HostStates.clear(); g_HostTouches.clear();
+    input(*link, b);
+    input(*link, a);
+    SteamControllerHost::notifyWindowFocus(false, false);
+    SteamControllerHost::notifyWindowFocus(true, false);
+    check(g_HostStates.empty() && SteamControllerHost::inputSuppressed(), "while the menu is open input is held back, also across a focus change");
+    SteamControllerHost::notifyStreamMenu(false);
+    check(g_HostStates.size() == 1 && g_HostStates[0].flags == live.flags && !SteamControllerHost::inputSuppressed(),
+          "closing the menu replays the last held state once");
+
+    // Quit combo: Menu (6) + View (14) + RB (9) + LB (19); the stick and pad touch bits of
+    // state() stay set, as they are whenever the controller is held.
+    auto combo = [](int stick) {
+        std::vector<uint8_t> r = state(0x45);
+        uint32_t buttons = (1u << 6) | (1u << 14) | (1u << 9) | (1u << 19) | (1u << 20) | (1u << 21) | (1u << 25);
+        for (int i = 0; i < 4; i++) r[i + 2] = (uint8_t)(buttons >> (8 * i));
+        put16(r, 6, stick);
+        return r;
+    };
+    sdlPushedEvents().clear(); g_HostStates.clear();
+    input(*link, combo(1000));
+    check(quitEvents() == 1 && g_HostStates.size() == 1 && g_HostStates[0].flags == 0 && g_HostStates[0].lsX == 0,
+          "Start+Select+L1+R1 pushes SDL_QUIT and clears the buttons on the host instead of sending the combo");
+    input(*link, combo(2000));
+    check(quitEvents() == 1 && g_HostStates.size() == 1, "a held combo quits once and sends nothing more");
+    input(*link, a);
+    input(*link, combo(3000));
+    check(quitEvents() == 2, "the combo pressed again quits again");
+    input(*link, a);
+
+    // During a reconnect the combo still pushes SDL_QUIT (it cancels the reconnect) but sends nothing.
+    SteamControllerHost::suspend();
+    sdlPushedEvents().clear(); g_HostStates.clear();
+    input(*link, combo(1000));
+    check(quitEvents() == 1 && g_HostStates.empty(), "during a reconnect the combo pushes SDL_QUIT and sends nothing to the host");
+    SteamControllerHost::resume();
+    input(*link, a);
+
+    // NO_GAMEPAD_QUIT=1: the combo is ordinary input.
+    SteamControllerHost::setQuitComboEnabled(false);
+    sdlPushedEvents().clear(); g_HostStates.clear();
+    input(*link, combo(1000));
+    check(quitEvents() == 0 && g_HostStates.size() == 1 && (g_HostStates[0].flags & 0xFFFF) == (PLAY_FLAG | BACK_FLAG | LB_FLAG | RB_FLAG),
+          "with the quit combo disabled the four buttons reach the host as input");
+
+    host.shutdown();
+    SteamControllerHost host2;
+    sdlPushedEvents().clear();
+    host2.announce(0, link, link->generation());
+    input(*link, a);
+    input(*link, combo(1000));
+    check(quitEvents() == 1, "a new session starts with the quit combo enabled and not suspended");
+    host2.shutdown();
+    link->stop(g_Now);
+}
+
 // Focus transitions and the pads/IMU: a finger held across the change (or set down while
 // unfocused) gets a fresh DOWN on regain rather than a MOVE the host would reject after
 // CANCEL_ALL; the gyro is zeroed on loss and the current sample is resent on regain even when
@@ -1532,6 +1645,7 @@ int main()
         testRumbleRoute();
         testHostFocusPolicy();
         testHostFocusTouchAndMotion();
+        testHostReconnectMenuAndQuit();
         testBle();
         testBleHapticKnobs();
         testReconnectOutputSchedule();

@@ -43,6 +43,8 @@ public:
     // moonlight-common-c. Links stay registered; after resume() the caller announces them again.
     static void suspend();
     static void resume();
+    // Start+Select+L1+R1 pushes SDL_QUIT like SDL pads do (off with NO_GAMEPAD_QUIT=1).
+    static void setQuitComboEnabled(bool enabled);
 
     static void unpackEvent(const void* data1, const void* data2, int& linkId, int& generation, int& kind);
 
@@ -60,6 +62,9 @@ public:
     // cancel of its pad touches; held-back state is remembered per slot and the last one is
     // replayed on regain. Transport, keep-alives and host feedback are untouched.
     static void notifyWindowFocus(bool focused, bool backgroundGamepad);
+    // The in-stream menu is open: Steam input is held back the same way (the menu is driven by
+    // SDL pads, keyboard and mouse).
+    static void notifyStreamMenu(bool open);
     static bool inputSuppressed();
 
     // ----- SteamControllerLink::Listener (driver threads) -----

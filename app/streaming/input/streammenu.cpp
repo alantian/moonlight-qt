@@ -17,6 +17,7 @@
 // with the new values for this stream only (Session::requestStreamSettingsChange).
 
 #include "input.h"
+#include "streaming/input/steamcontroller/steamcontrollerhost.h"
 
 #include "streaming/hostruntimecontrol.h"
 #include "streaming/session.h"
@@ -154,6 +155,13 @@ void SdlInputHandler::openStreamMenu()
                                        0, 0, 0, 0, 0, 0, 0);
         }
     }
+#if HAVE_STEAM_CONTROLLER_DRIVER
+    // The Steam Controller (2026) driver sends on its own threads: hold its input back as well
+    // (neutral state now, resynced on close). It does not drive the menu.
+    if (m_SteamHost != nullptr) {
+        SteamControllerHost::notifyStreamMenu(true);
+    }
+#endif
 
     // Learn whether the host supports runtime bitrate (one background request,
     // only the first time). The menu redraws with the bitrate items once known.
@@ -171,6 +179,11 @@ void SdlInputHandler::closeStreamMenu()
     }
     m_StreamMenuOpen = false;
     m_StreamMenuPage = StreamMenuPage::Main;
+#if HAVE_STEAM_CONTROLLER_DRIVER
+    if (m_SteamHost != nullptr) {
+        SteamControllerHost::notifyStreamMenu(false);
+    }
+#endif
     Session::get()->getOverlayManager().setStatusMessage(Overlay::StatusSource::StreamMenu, "");
 }
 

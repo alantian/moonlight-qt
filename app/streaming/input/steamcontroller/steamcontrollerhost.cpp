@@ -23,13 +23,22 @@ struct Entry {
     short lsX = 0, lsY = 0, rsX = 0, rsY = 0;
     // A gyro sample reached the host under this announcement: it is zeroed on focus loss.
     bool gyroSeen = false;
+    // The quit combo is down and SDL_QUIT was pushed for this press.
+    bool quitComboHeld = false;
 };
+
+// The buttons SDL pads report in GamepadState::buttons (low word of the button flags).
+const int STANDARD_BUTTONS = 0xFFFF;
+const int QUIT_COMBO = PLAY_FLAG | BACK_FLAG | LB_FLAG | RB_FLAG;
 
 struct Registry {
     std::mutex mutex;
     bool alive = false;
     bool suspended = false;       // no host connection to send to (auto-reconnect in progress)
-    bool suppressed = false;      // window unfocused with background gamepad input off
+    bool unfocused = false;       // window unfocused with background gamepad input off
+    bool menuOpen = false;        // the in-stream menu owns the gamepads
+    bool suppressed = false;      // unfocused || menuOpen: input is held back
+    bool quitCombo = true;        // Start+Select+L1+R1 leaves the stream
     uint16_t mask = 0;
     std::vector<Entry> entries;   // announced links
 
@@ -69,7 +78,10 @@ SteamControllerHost::SteamControllerHost()
     std::lock_guard<std::mutex> lock(r.mutex);
     r.alive = true;
     r.suspended = false;
-    r.suppressed = false;   // a new session starts from the focus notifications it receives
+    r.unfocused = false;    // a new session starts from the focus notifications it receives
+    r.menuOpen = false;
+    r.suppressed = false;
+    r.quitCombo = true;
 }
 
 SteamControllerHost::~SteamControllerHost()
@@ -220,11 +232,9 @@ bool SteamControllerHost::setMotionEventState(uint16_t controllerNumber, uint8_t
 
 // ----- focus policy (main thread) -----
 
-void SteamControllerHost::notifyWindowFocus(bool focused, bool backgroundGamepad)
+// Under the registry mutex: input starts or stops being held back.
+static void applySuppression(Registry& r, bool suppress)
 {
-    const bool suppress = !focused && !backgroundGamepad;
-    Registry& r = registry();
-    std::lock_guard<std::mutex> lock(r.mutex);
     if (r.suppressed == suppress) return;
     r.suppressed = suppress;
     if (!r.alive || r.suspended) return;
@@ -254,6 +264,29 @@ void SteamControllerHost::notifyWindowFocus(bool focused, bool backgroundGamepad
             e.link->requestInputReset();
         }
     }
+}
+
+void SteamControllerHost::notifyWindowFocus(bool focused, bool backgroundGamepad)
+{
+    Registry& r = registry();
+    std::lock_guard<std::mutex> lock(r.mutex);
+    r.unfocused = !focused && !backgroundGamepad;
+    applySuppression(r, r.unfocused || r.menuOpen);
+}
+
+void SteamControllerHost::notifyStreamMenu(bool open)
+{
+    Registry& r = registry();
+    std::lock_guard<std::mutex> lock(r.mutex);
+    r.menuOpen = open;
+    applySuppression(r, r.unfocused || r.menuOpen);
+}
+
+void SteamControllerHost::setQuitComboEnabled(bool enabled)
+{
+    Registry& r = registry();
+    std::lock_guard<std::mutex> lock(r.mutex);
+    r.quitCombo = enabled;
 }
 
 void SteamControllerHost::suspend()
@@ -300,7 +333,29 @@ void SteamControllerHost::linkState(SteamControllerLink& link, int generation, i
     e->haveState = true;
     e->buttonFlags = buttonFlags; e->lt = lt; e->rt = rt;
     e->lsX = lsX; e->lsY = lsY; e->rsX = rsX; e->rsY = rsY;
-    if (r.suppressed || r.suspended) return;
+    if (r.suppressed) return;
+
+    // Start+Select+L1+R1 leaves the stream, as for SDL pads (gamepad.cpp). Only the standard
+    // buttons count: grip sense, stick touch and pad touch bits are set just by holding the
+    // controller. SDL_PushEvent() is thread safe; once per press of the combo. During a
+    // reconnect (suspended) the same event cancels it, and nothing is sent to the host.
+    const bool combo = r.quitCombo && (buttonFlags & STANDARD_BUTTONS) == QUIT_COMBO;
+    if (combo) {
+        if (!e->quitComboHeld) {
+            e->quitComboHeld = true;
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Detected quit gamepad button combo (Steam Controller %s)", link.name().c_str());
+            SDL_Event event = {};
+            event.type = SDL_QUIT;
+            SDL_PushEvent(&event);
+            // Clear buttons down on this gamepad
+            if (!r.suspended) {
+                LiSendMultiControllerEvent((short)e->number, (short)r.mask, 0, 0, 0, 0, 0, 0, 0);
+            }
+        }
+        return;
+    }
+    e->quitComboHeld = false;
+    if (r.suspended) return;
     LiSendMultiControllerEvent((short)e->number, (short)r.mask, buttonFlags, lt, rt, lsX, lsY, rsX, rsY);
 }
 

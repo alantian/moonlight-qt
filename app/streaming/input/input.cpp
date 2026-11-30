@@ -293,6 +293,7 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
         config.keepUnansweredBleNodes = true;
 #endif
         m_SteamHost = new SteamControllerHost();
+        SteamControllerHost::setQuitComboEnabled(qgetenv("NO_GAMEPAD_QUIT") != "1");
         SteamControllerHost::setActiveGamepadMask(m_GamepadMask);
         m_SteamController = new SteamControllerRunner(config, prefs.steamControllerRumbleHold, m_SteamHost);
     }
