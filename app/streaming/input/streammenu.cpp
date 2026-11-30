@@ -25,7 +25,7 @@
 #include <Limelight.h>
 
 // Same presets as the iOS menu, offered up to the host's bitrate ceiling
-static const int k_BitratePresetsMbps[] = { 5, 10, 20, 30, 50, 80, 100, 150, 200, 300, 500, 800, 1000 };
+static const int k_BitratePresetsMbps[] = { 5, 10, 20, 30, 50, 80, 100, 150, 200, 300, 500, 800, 1000, 1500, 2000 };
 
 // Same presets as the iOS menu (plus the display's native size)
 static const int k_ResolutionPresets[][2] = { { 1280, 720 }, { 1920, 1080 }, { 2560, 1440 }, { 3840, 2160 } };

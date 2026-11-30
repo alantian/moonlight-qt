@@ -65,6 +65,7 @@ How to turn on and use these features (settings, shortcuts per operating system,
 
 **Settings & HUD**
 - Launch warnings collected in one readable card before the stream starts — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
+- No client-side bitrate cap: the Video bitrate slider goes up to 2000 Mbps for H.264/HEVC/AV1 (the most Sunshine hosts can encode) and 3000 Mbps for PyroWave (upstream's "Unlock bitrate limit" checkbox is gone; defaults unchanged; the host may still limit the bitrate) ([how to use](adds-doc.md#video-bitrate-range))
 - Coarse bitrate steps on the bitrate slider: PgUp/PgDn or LB/RB ±10 Mbps, Ctrl+PgUp/PgDn or LT/RT ±100 Mbps — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt) ([how to use](adds-doc.md#coarse-bitrate-steps-in-settings))
 - Simplified in-stream latency/pacing HUD for VRR sessions (glass-to-glass estimate, p95, uncertainty); stock rows unchanged otherwise — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt) ([how to use](adds-doc.md#stats-overlay-and-frametime-graph))
 

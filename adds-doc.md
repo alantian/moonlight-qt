@@ -44,6 +44,7 @@ Contents:
 - [Spatial audio (macOS)](#spatial-audio-macos)
 - [Auto-reconnect](#auto-reconnect)
 - [Deep links](#deep-links)
+- [Video bitrate range](#video-bitrate-range)
 - [Coarse bitrate steps in Settings](#coarse-bitrate-steps-in-settings)
 - [Debug logging and log export](#debug-logging-and-log-export)
 - [Command-line options](#command-line-options)
@@ -102,7 +103,7 @@ bitrate while streaming" and nothing changes.
 Each press changes the bitrate by one tenth of its current value, and by at least 1 Mbps. A short
 message shows the requested bitrate, for example "Bitrate: 55 Mbps...", and then the value the host
 applied. "(host limit)" after the value means the host applied less than you asked for. You can go
-above 500 Mbps only on hosts that allow it.
+above 500 Mbps (up to 2000 Mbps) only on hosts that allow it.
 
 The change lasts for the current stream only. The bitrate in Settings is not changed. With a gamepad,
 use the [gamepad stream menu](#gamepad-stream-menu).
@@ -174,7 +175,7 @@ covers troubleshooting and the other clients.
 1. Add and pair a host that supports PyroWave. Until Moonlight has seen such a host, the codec is not offered.
 2. Open **Settings > Basic Settings > Video codec** and choose **PyroWave (wired LAN, experimental)**.
    If the entry is missing, wait until the host shows as online on the Computers page and open Settings again.
-3. The **Video bitrate** slider now ranges from 5 to 3000 Mbps and moves to a default that suits
+3. The **Video bitrate** slider now ranges from 5 to 3000 Mbps in 5 Mbps steps and moves to a default that suits
    PyroWave at your resolution and frame rate; the default is never below 200 Mbps. Raise or lower
    it to fit your network. If you had set the bitrate by hand, it is kept but raised to at least
    200 Mbps; click **Use Default** to get the PyroWave default. When you choose another codec
@@ -424,6 +425,21 @@ test a link from a terminal:
 - Windows: `start "" "moonlight://stream?host=gaming-pc&app=Desktop"`
 - macOS: `open "moonlight://stream?host=gaming-pc&app=Desktop"`
 - Linux: `xdg-open "moonlight://stream?host=gaming-pc&app=Desktop"`
+
+## Video bitrate range
+
+**Hosts:** any host. The host may apply less than you choose.
+
+The **Video bitrate** slider in **Settings > Basic Settings** goes from 0.5 to 2000 Mbps for H.264,
+HEVC and AV1, and from 5 to 3000 Mbps with PyroWave. The upstream **Unlock bitrate limit** checkbox
+is gone; it is no longer needed. The default for your resolution and frame rate is unchanged; click
+**Use Default** to return to it. The `--bitrate` command-line option warns outside the same range.
+
+Why 2000 Mbps: above about 2100 Mbps, Sunshine and Vibeshine hosts can't set up an H.264, HEVC or
+AV1 encoder, so the stream may fail to start. PyroWave has no such limit on the host.
+
+Only choose a high bitrate on a wired network that can carry it. GeForce Experience hosts never
+stream above 100 Mbps. A Sunshine or Vibeshine host can apply a lower limit that is set on the host.
 
 ## Coarse bitrate steps in Settings
 

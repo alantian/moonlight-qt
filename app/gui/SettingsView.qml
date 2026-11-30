@@ -847,7 +847,12 @@ Flickable {
 
                         stepSize: pyroWave ? 5000 : 500
                         from : pyroWave ? 5000 : 500
-                        to: pyroWave ? 3000000 : (StreamingPreferences.unlockBitrate ? 500000 : 150000)
+                        // No client-side cap beyond what hosts can encode (owner
+                        // decision 10): Sunshine/Vibeshine convert a stock codec's
+                        // bitrate to bps in an int, which overflows above ~2147 Mbps,
+                        // so stock codecs stop at 2000 Mbps. unlockBitrate is kept
+                        // only as a stored key for upstream merges.
+                        to: pyroWave ? 3000000 : 2000000
 
                         // Coarse editing (Nonary 5f403602): ←/→ keep the fine
                         // step; PgUp/PgDn or LB/RB jump 10 Mbps, Ctrl+PgUp/PgDn
@@ -3583,6 +3588,8 @@ Flickable {
 
                 CheckBox {
                     id: unlockBitrate
+                    // Superseded: the bitrate slider always reaches 2000 Mbps (3000 with PyroWave)
+                    visible: false
                     width: parent.width
                     text: qsTr("Unlock bitrate limit (Experimental)")
                     font.pointSize: 12
