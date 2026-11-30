@@ -1390,6 +1390,34 @@ void SdlInputHandler::updateSteamGamepadMask()
 #endif
 }
 
+void SdlInputHandler::suspendSteamControllers()
+{
+#if HAVE_STEAM_CONTROLLER_DRIVER
+    if (m_SteamHost != nullptr) {
+        SteamControllerHost::suspend();
+    }
+#endif
+}
+
+void SdlInputHandler::resumeSteamControllers()
+{
+#if HAVE_STEAM_CONTROLLER_DRIVER
+    if (m_SteamHost == nullptr) {
+        return;
+    }
+    SteamControllerHost::resume();
+
+    // The new host session knows no controllers: arrival (LI_CTYPE_STEAM and capabilities),
+    // input reset, attributes and battery again for every Steam slot. A link that went away
+    // meanwhile is retired by its deferred removal event, which follows.
+    for (int i = 0; i < MAX_GAMEPADS; i++) {
+        if (m_SteamLinks[i]) {
+            m_SteamHost->announce((uint8_t)m_GamepadState[i].index, m_SteamLinks[i], m_SteamLinkGeneration[i]);
+        }
+    }
+#endif
+}
+
 void SdlInputHandler::handleSteamControllerEvent(SDL_UserEvent* event)
 {
 #if HAVE_STEAM_CONTROLLER_DRIVER
@@ -1426,10 +1454,19 @@ void SdlInputHandler::steamControllerConnected(const std::shared_ptr<SteamContro
 
     for (int i = 0; i < MAX_GAMEPADS; i++) {
         if (m_SteamLinks[i] == link) {
+            if (m_SteamLinkGeneration[i] == generation) {
+                SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                            "Steam Controller %s: duplicate arrival for generation %d ignored",
+                            link->name().c_str(), generation);
+                return;
+            }
+            // The removal of the older generation never got here: free its slot first, or
+            // this controller would stay dead (and its slot and mask bit taken) for the session.
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                        "Steam Controller %s: duplicate arrival for generation %d ignored",
-                        link->name().c_str(), generation);
-            return;
+                        "Steam Controller %s: generation %d arrived while generation %d still holds a slot; retiring it",
+                        link->name().c_str(), generation, m_SteamLinkGeneration[i]);
+            steamControllerDisconnected(link->id(), m_SteamLinkGeneration[i]);
+            break;
         }
     }
 

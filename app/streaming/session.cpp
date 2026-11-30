@@ -2387,6 +2387,11 @@ bool Session::tryReconnect(bool settingsChange)
     m_VideoDecoder = nullptr;
     SDL_UnlockMutex(m_DecoderLock);
 
+    // The Steam Controller (2026) driver sends input from its own reader threads: nothing may
+    // enter moonlight-common-c while the connection is stopped and restarted. Resumed only after
+    // a successful reconnect; otherwise the session ends and the input handler shuts it down.
+    m_InputHandler->suspendSteamControllers();
+
     // Stop the dead connection
     LiStopConnection();
 
@@ -2437,6 +2442,13 @@ bool Session::tryReconnect(bool settingsChange)
             case SDL_JOYDEVICEADDED:
             case SDL_JOYDEVICEREMOVED:
                 deferredEvents.append(ev);
+                break;
+            case SDL_USEREVENT:
+                // A Steam Controller (2026) link came or went: the input handler must see it
+                // afterwards, or its slot stays on a dead link generation.
+                if (ev.user.code == SDL_CODE_STEAM_CONTROLLER_LINK) {
+                    deferredEvents.append(ev);
+                }
                 break;
             default:
                 break;
@@ -2526,6 +2538,10 @@ bool Session::tryReconnect(bool settingsChange)
     }
 
     if (reconnected) {
+        // Steam Controller (2026) slots are announced to the new host session. The deferred
+        // link events pushed above are handled after this, in the main loop.
+        m_InputHandler->resumeSteamControllers();
+
         // moonlight-common-c has already called drSetup() with the new video
         // format. Recreate the decoder through the normal reset path.
         SDL_Event resetEvent = {};

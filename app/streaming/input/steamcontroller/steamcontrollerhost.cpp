@@ -28,6 +28,7 @@ struct Entry {
 struct Registry {
     std::mutex mutex;
     bool alive = false;
+    bool suspended = false;       // no host connection to send to (auto-reconnect in progress)
     bool suppressed = false;      // window unfocused with background gamepad input off
     uint16_t mask = 0;
     std::vector<Entry> entries;   // announced links
@@ -67,6 +68,7 @@ SteamControllerHost::SteamControllerHost()
     Registry& r = registry();
     std::lock_guard<std::mutex> lock(r.mutex);
     r.alive = true;
+    r.suspended = false;
     r.suppressed = false;   // a new session starts from the focus notifications it receives
 }
 
@@ -105,6 +107,8 @@ void SteamControllerHost::announce(uint8_t controllerNumber, const std::shared_p
         entry.generation = generation;
         entry.number = controllerNumber;
         r.entries.push_back(entry);
+        // No connection: the slot is registered and resume()'s caller announces it again.
+        if (r.suspended) return;
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                     "Sending controller arrival: player %d type %u caps 0x%x buttons 0x%x (Steam Controller %s, mask 0x%x)",
                     controllerNumber, LI_CTYPE_STEAM, capabilities, supported, link->name().c_str(), r.mask);
@@ -123,7 +127,7 @@ void SteamControllerHost::retire(const std::shared_ptr<SteamControllerLink>& lin
     std::lock_guard<std::mutex> lock(r.mutex);
     r.entries.erase(std::remove_if(r.entries.begin(), r.entries.end(), [&](const Entry& e) { return e.link == link; }), r.entries.end());
     r.mask = newMask;
-    if (!r.alive) return;
+    if (!r.alive || r.suspended) return;
     LiSendMultiControllerEvent(controllerNumber, newMask, 0, 0, 0, 0, 0, 0, 0);
 }
 
@@ -223,7 +227,7 @@ void SteamControllerHost::notifyWindowFocus(bool focused, bool backgroundGamepad
     std::lock_guard<std::mutex> lock(r.mutex);
     if (r.suppressed == suppress) return;
     r.suppressed = suppress;
-    if (!r.alive) return;
+    if (!r.alive || r.suspended) return;
     for (const Entry& e : r.entries) {
         if (suppress) {
             // A button, stick or finger held across the focus change must not stay down on the
@@ -250,6 +254,20 @@ void SteamControllerHost::notifyWindowFocus(bool focused, bool backgroundGamepad
             e.link->requestInputReset();
         }
     }
+}
+
+void SteamControllerHost::suspend()
+{
+    Registry& r = registry();
+    std::lock_guard<std::mutex> lock(r.mutex);
+    r.suspended = true;
+}
+
+void SteamControllerHost::resume()
+{
+    Registry& r = registry();
+    std::lock_guard<std::mutex> lock(r.mutex);
+    r.suspended = false;
 }
 
 bool SteamControllerHost::inputSuppressed()
@@ -282,7 +300,7 @@ void SteamControllerHost::linkState(SteamControllerLink& link, int generation, i
     e->haveState = true;
     e->buttonFlags = buttonFlags; e->lt = lt; e->rt = rt;
     e->lsX = lsX; e->lsY = lsY; e->rsX = rsX; e->rsY = rsY;
-    if (r.suppressed) return;
+    if (r.suppressed || r.suspended) return;
     LiSendMultiControllerEvent((short)e->number, (short)r.mask, buttonFlags, lt, rt, lsX, lsY, rsX, rsY);
 }
 
@@ -292,7 +310,7 @@ void SteamControllerHost::linkTouch(SteamControllerLink& link, int generation, u
     Registry& r = registry();
     std::lock_guard<std::mutex> lock(r.mutex);
     int number = r.alive ? r.numberFor(link, generation) : -1;
-    if (number < 0 || r.suppressed) return;
+    if (number < 0 || r.suppressed || r.suspended) return;
     LiSendControllerTouchEvent2((uint8_t)number, eventType, touchpadIndex, pointerId, x, y, pressure);
 }
 
@@ -303,7 +321,7 @@ void SteamControllerHost::linkMotion(SteamControllerLink& link, int generation, 
     Entry* e = r.alive ? r.find(link, generation) : nullptr;
     if (e == nullptr) return;
     if (motionType == LI_MOTION_TYPE_GYRO) e->gyroSeen = true;
-    if (r.suppressed) return;
+    if (r.suppressed || r.suspended) return;
     LiSendControllerMotionEvent((uint8_t)e->number, motionType, x, y, z);
 }
 
@@ -312,7 +330,7 @@ void SteamControllerHost::linkBattery(SteamControllerLink& link, int generation,
     Registry& r = registry();
     std::lock_guard<std::mutex> lock(r.mutex);
     int number = r.alive ? r.numberFor(link, generation) : -1;
-    if (number < 0) return;
+    if (number < 0 || r.suspended) return;
     LiSendControllerBatteryEvent((uint8_t)number, state, percent);
 }
 
@@ -321,7 +339,7 @@ void SteamControllerHost::linkAttributes(SteamControllerLink& link, int generati
     Registry& r = registry();
     std::lock_guard<std::mutex> lock(r.mutex);
     int number = r.alive ? r.numberFor(link, generation) : -1;
-    if (number < 0) return;
+    if (number < 0 || r.suspended) return;
     LI_STEAM_CONTROLLER_ATTRIBUTES li = attributes.toLi();
     int err = LiSendSteamControllerAttributesEvent((uint8_t)number, &li);
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Steam Controller %s: firmware attributes sent for player %d (valid mask 0x%02x, rc %d)",

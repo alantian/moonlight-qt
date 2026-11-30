@@ -120,6 +120,12 @@ public:
     // SDL_CODE_STEAM_CONTROLLER_LINK: a Steam Controller (2026) link came or went (main thread).
     void handleSteamControllerEvent(SDL_UserEvent* event);
 
+    // Around LiStopConnection()/LiStartConnection() of an auto-reconnect or stream settings
+    // change: the Steam Controller (2026) driver threads send nothing to the host in between,
+    // and resume announces every Steam slot to the new host session again.
+    void suspendSteamControllers();
+    void resumeSteamControllers();
+
     void sendText(QString& string);
 
     void rumble(uint16_t controllerNumber, uint16_t lowFreqMotor, uint16_t highFreqMotor);

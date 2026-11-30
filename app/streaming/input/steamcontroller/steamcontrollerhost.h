@@ -37,6 +37,13 @@ public:
     // Session end: nothing is sent to the host from now on (before the runner's threads stop).
     void shutdown();
 
+    // The host connection is being stopped and restarted (auto-reconnect, stream settings
+    // change): between suspend() and resume() nothing is sent to it. Every LiSend* of the bridge
+    // runs under the registry mutex, so suspend() returns only once no driver thread is inside
+    // moonlight-common-c. Links stay registered; after resume() the caller announces them again.
+    static void suspend();
+    static void resume();
+
     static void unpackEvent(const void* data1, const void* data2, int& linkId, int& generation, int& kind);
 
     // ----- host callbacks (any thread) -----
