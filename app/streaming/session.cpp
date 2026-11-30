@@ -2457,6 +2457,14 @@ bool Session::tryReconnect(bool settingsChange)
                 if (ev.user.code == SDL_CODE_STEAM_CONTROLLER_LINK) {
                     deferredEvents.append(ev);
                 }
+                // Controller feedback requests of the new host session (motion event rates,
+                // LED, adaptive triggers; the last owns a heap report) are applied afterwards,
+                // after the controllers have been announced to it again.
+                else if (ev.user.code == SDL_CODE_GAMECONTROLLER_SET_MOTION_EVENT_STATE ||
+                         ev.user.code == SDL_CODE_GAMECONTROLLER_SET_CONTROLLER_LED ||
+                         ev.user.code == SDL_CODE_GAMECONTROLLER_SET_ADAPTIVE_TRIGGERS) {
+                    deferredEvents.append(ev);
+                }
                 break;
             default:
                 break;
@@ -2546,6 +2554,13 @@ bool Session::tryReconnect(bool settingsChange)
     }
 
     if (reconnected) {
+        // The new host session knows no controllers: announce the SDL gamepads again (arrival,
+        // then state and battery) before any of their input reaches it, or the host would
+        // allocate a generic pad on the first state packet and lose the controller type,
+        // touchpad, motion, battery and haptics. SDL pads first, as at stream start, so the
+        // host keeps the same player 1 in single-controller mode.
+        m_InputHandler->reannounceControllers();
+
         // Steam Controller (2026) slots are announced to the new host session. The deferred
         // link events pushed above are handled after this, in the main loop.
         m_InputHandler->resumeSteamControllers();
