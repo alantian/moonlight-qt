@@ -40,6 +40,7 @@ Contents:
 - [Video Super Resolution](#video-super-resolution)
 - [DualSense haptics and speaker audio](#dualsense-haptics-and-speaker-audio)
 - [Rumble feel and intensity](#rumble-feel-and-intensity)
+- [Steam Controller (2026)](#steam-controller-2026)
 - [Spatial audio (macOS)](#spatial-audio-macos)
 - [Auto-reconnect](#auto-reconnect)
 - [Deep links](#deep-links)
@@ -322,6 +323,52 @@ Both settings are in **Settings > Gamepad Settings**.
   the original strength, and 0% turns rumble off. It scales both controller and trigger rumble. It
   does not change native DualSense haptics.
 
+## Steam Controller (2026)
+
+**Hosts:** Vibeshine only for the full controller. Other hosts see a standard controller.
+
+Moonlight can drive a 2026 Steam Controller itself, so a Vibeshine host sees a real Steam Controller:
+both trackpads, gyro, grip buttons and grip sensors, battery, and Steam's own haptics. Other
+controllers are not affected.
+
+1. Connect the controller to the computer that runs Moonlight. All three ways work: the USB cable,
+   the wireless puck, or Bluetooth LE (pair it in the system's Bluetooth settings first).
+2. Close Steam on that computer, or turn Steam Input off for the controller. Steam and Moonlight
+   cannot both use it.
+3. On Linux only, add the udev rule from
+   [docs/steam_controller.md](docs/steam_controller.md#before-the-first-stream), then unplug and
+   replug the controller. Windows and macOS need nothing.
+4. Tick **Settings > Gamepad Settings > Drive a Steam Controller (2026) directly (USB, wireless puck
+   or Bluetooth LE)**. It is off by default.
+
+The same group has the options that start with **Steam Controller:** (gyro and accelerometer,
+trackpads as DualShock touchpad halves, grip buttons, rumble hold limit, stretch sticks to a full
+circle) and three for Bluetooth LE haptics. The defaults are fine to start with.
+
+**Leaving the stream from the controller.** Hold **Start + Select + L1 + R1** (Menu + View + L1 + R1
+on the Steam Controller). This is the same on Windows, Linux and macOS. It also cancels a reconnect
+that is in progress.
+
+**What does not work from a Steam Controller driven this way.** These work with other controllers:
+
+- The [gamepad stream menu](#gamepad-stream-menu) cannot be opened or moved through with it. Use
+  another controller for the menu. While the menu is open, the Steam Controller's input is paused.
+- The gamepad combos for the [stats overlay and frametime graph](#stats-overlay-and-frametime-graph).
+  Use the keyboard shortcuts.
+- **Swap A/B and X/Y gamepad buttons** and **Enable mouse control with gamepads by holding the
+  'Start' button**.
+- "Controller B to cancel" on the reconnect screen. Use the quit combo above, or Esc.
+- With **Force gamepad #1 always connected** ticked, do not use another gamepad at the same time.
+  Both act as player 1 and overwrite each other.
+
+**If Moonlight crashes or is killed during a stream,** the controller stays without its
+keyboard-and-mouse mode on the desktop. Unplug and replug it (cable or puck), switch it off and on,
+or start Steam. After a normal end of the stream Moonlight restores it.
+
+Do not start a controller firmware update from Steam while streaming. Update with the controller
+connected to a computer that runs Steam. More detail, including log lines, is in
+[docs/steam_controller.md](docs/steam_controller.md).
+
 ## Spatial audio (macOS)
 
 **Hosts:** any host. The setting is shown on macOS only and needs an Apple silicon Mac.
@@ -424,5 +471,6 @@ These options are added to Moonlight's `stream` command, for example
 | `--vrr` / `--no-vrr` | Turn [VRR frame pacing](#vrr-frame-pacing) on or off. |
 | `--vrr-smooth-frame-timing` / `--no-vrr-smooth-frame-timing` | Turn **Reduce judder** on or off. |
 | `--video-super-resolution` / `--no-video-super-resolution` | Turn [Video Super Resolution](#video-super-resolution) on or off. |
+| `--steam-controller` / `--no-steam-controller` | Turn the [Steam Controller (2026)](#steam-controller-2026) driver on or off. Its options have `--steam-controller-…` switches too, listed in [docs/steam_controller.md](docs/steam_controller.md#preferences-settings-gamepad-settings). |
 | `--auto-reconnect` / `--no-auto-reconnect` | Turn [auto-reconnect](#auto-reconnect) on or off. |
 | `--debug` | Turn [debug logging](#debug-logging-and-log-export) on for this run. It works with every command. |

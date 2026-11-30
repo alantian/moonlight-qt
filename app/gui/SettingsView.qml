@@ -3098,6 +3098,349 @@ Flickable {
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Scales controller and trigger rumble after Rumble feel. 100% is original strength; 0% turns it off. Does not change native DualSense haptics.")
                 }
+
+                CheckBox {
+                    id: steamControllerCheck
+                    hoverEnabled: true
+                    width: parent.width
+                    text: qsTr("Drive a Steam Controller (2026) directly (USB, wireless puck or Bluetooth LE)")
+                    font.pointSize: 12
+                    checked: StreamingPreferences.steamControllerDriver
+                    onCheckedChanged: {
+                        StreamingPreferences.steamControllerDriver = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 10000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Announces a Steam Controller (2026) on a USB cable, the wireless puck or Bluetooth LE to the host as a Steam Controller with both trackpads, gyro, grip sensors, battery and Steam haptics, and relays its firmware attributes. Hosts without Steam Controller support see a standard controller. Other controllers are not affected.") + " " +
+                                  qsTr("A client PC running Steam owns the controller first; close Steam or stop Steam Input for it.") + "\n\n" +
+                                  qsTr("NEVER start a controller firmware update from Steam while streaming. The update would target the virtual controller on the host, not the real controller; it cannot succeed and may leave Steam confused. Update firmware with the controller connected directly to a PC running Steam.")
+                }
+
+                CheckBox {
+                    id: steamControllerMotionCheck
+                    hoverEnabled: true
+                    width: parent.width
+                    enabled: steamControllerCheck.checked
+                    text: qsTr("Steam Controller: gyro and accelerometer")
+                    font.pointSize: 12
+                    checked: StreamingPreferences.steamControllerMotion
+                    onCheckedChanged: {
+                        StreamingPreferences.steamControllerMotion = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Asks the firmware for the raw IMU and advertises motion to the host; the host decides when it wants the reports.")
+                }
+
+                CheckBox {
+                    id: steamControllerSplitPadsCheck
+                    hoverEnabled: true
+                    width: parent.width
+                    enabled: steamControllerCheck.checked
+                    text: qsTr("Steam Controller: trackpads as DualShock touchpad halves")
+                    font.pointSize: 12
+                    checked: StreamingPreferences.steamControllerSplitPads
+                    onCheckedChanged: {
+                        StreamingPreferences.steamControllerSplitPads = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Sends the left pad as finger 0 in the left half and the right pad as finger 1 in the right half of one touchpad, which a DualShock 4 emulation splits back.") + " " +
+                                  qsTr("Turn it off only for a host that understands two touchpads.")
+                }
+
+                Label {
+                    width: parent.width
+                    text: qsTr("Steam Controller: grip buttons (L4 L5 R4 R5)")
+                    font.pointSize: 12
+                    wrapMode: Text.Wrap
+                    enabled: steamControllerCheck.checked
+                }
+
+                AutoResizingComboBox {
+                    id: steamControllerGripsComboBox
+                    enabled: steamControllerCheck.checked
+                    textRole: "text"
+
+                    // ignore setting the index at first, and actually set it when the component is loaded
+                    Component.onCompleted: {
+                        var saved_grips = StreamingPreferences.steamControllerGrips
+                        currentIndex = 0
+                        for (var i = 0; i < steamControllerGripsListModel.count; i++) {
+                            var el_grips = steamControllerGripsListModel.get(i).val;
+                            if (saved_grips === el_grips) {
+                                currentIndex = i
+                                break
+                            }
+                        }
+                        activated(currentIndex)
+                    }
+
+                    model: ListModel {
+                        id: steamControllerGripsListModel
+                        ListElement {
+                            text: qsTr("Paddles 1–4 (Xbox Elite style)")
+                            val: StreamingPreferences.SCG_PADDLES
+                        }
+                        ListElement {
+                            text: qsTr("DualShock extras: L4 Share, R4 touchpad click, L5 L3, R5 R3")
+                            val: StreamingPreferences.SCG_DS4
+                        }
+                        ListElement {
+                            text: qsTr("Off")
+                            val: StreamingPreferences.SCG_OFF
+                        }
+                    }
+
+                    // ::onActivated must be used, as it only listens for when the index is changed by a human
+                    onActivated: {
+                        StreamingPreferences.steamControllerGrips = steamControllerGripsListModel.get(currentIndex).val
+                    }
+                }
+
+                Label {
+                    width: parent.width
+                    text: qsTr("Steam Controller: rumble hold limit")
+                    font.pointSize: 12
+                    wrapMode: Text.Wrap
+                    enabled: steamControllerCheck.checked
+                }
+
+                AutoResizingComboBox {
+                    id: steamControllerRumbleHoldComboBox
+                    enabled: steamControllerCheck.checked
+                    textRole: "text"
+
+                    Component.onCompleted: {
+                        var saved_hold = StreamingPreferences.steamControllerRumbleHold
+                        currentIndex = 1
+                        for (var i = 0; i < steamControllerRumbleHoldListModel.count; i++) {
+                            if (saved_hold === steamControllerRumbleHoldListModel.get(i).val) {
+                                currentIndex = i
+                                break
+                            }
+                        }
+                        activated(currentIndex)
+                    }
+
+                    model: ListModel {
+                        id: steamControllerRumbleHoldListModel
+                        ListElement {
+                            text: qsTr("0.25 s")
+                            val: 250
+                        }
+                        ListElement {
+                            text: qsTr("0.5 s (default)")
+                            val: 500
+                        }
+                        ListElement {
+                            text: qsTr("1 s")
+                            val: 1000
+                        }
+                        ListElement {
+                            text: qsTr("2 s")
+                            val: 2000
+                        }
+                        ListElement {
+                            text: qsTr("Until the host says stop")
+                            val: 0
+                        }
+                    }
+
+                    onActivated: {
+                        StreamingPreferences.steamControllerRumbleHold = steamControllerRumbleHoldListModel.get(currentIndex).val
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("A rumble from the host is refreshed on the controller every 40 ms until this time passes, then the motors stop; choose \"Until the host says stop\" only when the host reliably sends a stop.")
+                }
+
+                CheckBox {
+                    id: steamControllerStickStretchCheck
+                    hoverEnabled: true
+                    width: parent.width
+                    enabled: steamControllerCheck.checked
+                    text: qsTr("Steam Controller: stretch sticks to a full circle")
+                    font.pointSize: 12
+                    checked: StreamingPreferences.steamControllerStickStretch
+                    onCheckedChanged: {
+                        StreamingPreferences.steamControllerStickStretch = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Divides each stick axis by the largest deflection seen this session and clamps to the unit circle. Off by default: Steam's own calibration expects the controller's native range.")
+                }
+
+                Label {
+                    width: parent.width
+                    text: qsTr("Steam Controller over Bluetooth LE: pad click boost")
+                    font.pointSize: 12
+                    wrapMode: Text.Wrap
+                    enabled: steamControllerCheck.checked
+                }
+
+                AutoResizingComboBox {
+                    id: steamControllerHapticBoostComboBox
+                    enabled: steamControllerCheck.checked
+                    textRole: "text"
+
+                    Component.onCompleted: {
+                        var saved_boost = StreamingPreferences.steamControllerHapticBoost
+                        currentIndex = 0
+                        for (var i = 0; i < steamControllerHapticBoostListModel.count; i++) {
+                            if (saved_boost === steamControllerHapticBoostListModel.get(i).val) {
+                                currentIndex = i
+                                break
+                            }
+                        }
+                        activated(currentIndex)
+                    }
+
+                    model: ListModel {
+                        id: steamControllerHapticBoostListModel
+                        ListElement {
+                            text: qsTr("As the host sends it (default)")
+                            val: 0
+                        }
+                        ListElement {
+                            text: qsTr("+6 dB")
+                            val: 6
+                        }
+                        ListElement {
+                            text: qsTr("+12 dB")
+                            val: 12
+                        }
+                        ListElement {
+                            text: qsTr("+20 dB (everything at the ceiling)")
+                            val: 20
+                        }
+                    }
+
+                    onActivated: {
+                        StreamingPreferences.steamControllerHapticBoost = steamControllerHapticBoostListModel.get(currentIndex).val
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Bluetooth LE only: added to the gain of Steam's trackpad tick and click commands, clamped to the firmware's +6 dB ceiling. USB and puck links are not affected.")
+                }
+
+                Label {
+                    width: parent.width
+                    text: qsTr("Steam Controller over Bluetooth LE: pad slide pulse length")
+                    font.pointSize: 12
+                    wrapMode: Text.Wrap
+                    enabled: steamControllerCheck.checked
+                }
+
+                AutoResizingComboBox {
+                    id: steamControllerHapticPulseScaleComboBox
+                    enabled: steamControllerCheck.checked
+                    textRole: "text"
+
+                    Component.onCompleted: {
+                        var saved_scale = StreamingPreferences.steamControllerHapticPulseScale
+                        currentIndex = 0
+                        for (var i = 0; i < steamControllerHapticPulseScaleListModel.count; i++) {
+                            if (saved_scale === steamControllerHapticPulseScaleListModel.get(i).val) {
+                                currentIndex = i
+                                break
+                            }
+                        }
+                        activated(currentIndex)
+                    }
+
+                    model: ListModel {
+                        id: steamControllerHapticPulseScaleListModel
+                        ListElement {
+                            text: qsTr("As the host sends it (default)")
+                            val: 100
+                        }
+                        ListElement {
+                            text: qsTr("1.5x")
+                            val: 150
+                        }
+                        ListElement {
+                            text: qsTr("2x")
+                            val: 200
+                        }
+                        ListElement {
+                            text: qsTr("3x")
+                            val: 300
+                        }
+                    }
+
+                    onActivated: {
+                        StreamingPreferences.steamControllerHapticPulseScale = steamControllerHapticPulseScaleListModel.get(currentIndex).val
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Bluetooth LE only: Steam's slide texture is 400 us pulses with no gain field, so this lengthens their on-time instead. Stops are untouched.")
+                }
+
+                Label {
+                    width: parent.width
+                    text: qsTr("Steam Controller over Bluetooth LE: haptic master gain (experimental)")
+                    font.pointSize: 12
+                    wrapMode: Text.Wrap
+                    enabled: steamControllerCheck.checked
+                }
+
+                AutoResizingComboBox {
+                    id: steamControllerHapticMasterGainComboBox
+                    enabled: steamControllerCheck.checked
+                    textRole: "text"
+
+                    Component.onCompleted: {
+                        var saved_gain = StreamingPreferences.steamControllerHapticMasterGain
+                        currentIndex = 0
+                        for (var i = 0; i < steamControllerHapticMasterGainListModel.count; i++) {
+                            if (saved_gain === steamControllerHapticMasterGainListModel.get(i).val) {
+                                currentIndex = i
+                                break
+                            }
+                        }
+                        activated(currentIndex)
+                    }
+
+                    model: ListModel {
+                        id: steamControllerHapticMasterGainListModel
+                        ListElement {
+                            text: qsTr("Firmware default (default)")
+                            val: 0
+                        }
+                        ListElement {
+                            text: qsTr("+6 dB")
+                            val: 6
+                        }
+                        ListElement {
+                            text: qsTr("+12 dB")
+                            val: 12
+                        }
+                    }
+
+                    onActivated: {
+                        StreamingPreferences.steamControllerHapticMasterGain = steamControllerHapticMasterGainListModel.get(currentIndex).val
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Bluetooth LE only: written as the firmware's haptic master gain setting (76) with the link's own settings and cleared at stream end. Steam never writes it; if the firmware honours it, everything gets stronger and the two knobs above are unnecessary.")
+                }
             }
         }
 

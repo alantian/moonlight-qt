@@ -166,6 +166,14 @@ public:
         VDM_NEVER,  // virtualDisplay=0
     };
     Q_ENUM(VirtualDisplayMode);
+    // What the Steam Controller (2026)'s four grip buttons become on the host
+    enum SteamControllerGrips
+    {
+        SCG_PADDLES,   // Xbox Elite paddles 1-4 (R4, L4, R5, L5)
+        SCG_DS4,       // DualShock extras: L4 Share, R4 touchpad click, L5 L3, R5 R3
+        SCG_OFF,
+    };
+    Q_ENUM(SteamControllerGrips);
 
     Q_PROPERTY(int width MEMBER width NOTIFY displayModeChanged)
     Q_PROPERTY(int height MEMBER height NOTIFY displayModeChanged)
@@ -230,6 +238,15 @@ public:
     Q_PROPERTY(bool keepAwake MEMBER keepAwake NOTIFY keepAwakeChanged)
     Q_PROPERTY(bool autoReconnect MEMBER autoReconnect NOTIFY autoReconnectChanged)
     Q_PROPERTY(CaptureSysKeysMode captureSysKeysMode MEMBER captureSysKeysMode NOTIFY captureSysKeysModeChanged)
+    Q_PROPERTY(bool steamControllerDriver MEMBER steamControllerDriver NOTIFY steamControllerChanged)
+    Q_PROPERTY(bool steamControllerMotion MEMBER steamControllerMotion NOTIFY steamControllerChanged)
+    Q_PROPERTY(bool steamControllerSplitPads MEMBER steamControllerSplitPads NOTIFY steamControllerChanged)
+    Q_PROPERTY(SteamControllerGrips steamControllerGrips MEMBER steamControllerGrips NOTIFY steamControllerChanged)
+    Q_PROPERTY(int steamControllerRumbleHold MEMBER steamControllerRumbleHold NOTIFY steamControllerChanged)
+    Q_PROPERTY(bool steamControllerStickStretch MEMBER steamControllerStickStretch NOTIFY steamControllerChanged)
+    Q_PROPERTY(int steamControllerHapticBoost MEMBER steamControllerHapticBoost NOTIFY steamControllerChanged)
+    Q_PROPERTY(int steamControllerHapticPulseScale MEMBER steamControllerHapticPulseScale NOTIFY steamControllerChanged)
+    Q_PROPERTY(int steamControllerHapticMasterGain MEMBER steamControllerHapticMasterGain NOTIFY steamControllerChanged)
     Q_PROPERTY(Language language MEMBER language NOTIFY languageChanged);
     Q_PROPERTY(bool requestHostVrr MEMBER requestHostVrr NOTIFY requestHostVrrChanged)
     Q_PROPERTY(QString clientName MEMBER clientName NOTIFY clientNameChanged)
@@ -325,6 +342,17 @@ public:
     QString clientName;
     VirtualDisplayMode virtualDisplayMode;
     int virtualDisplayScale;
+    // Steam Controller (2026) over USB cable / wireless puck (app/streaming/input/steamcontroller)
+    bool steamControllerDriver;
+    bool steamControllerMotion;
+    bool steamControllerSplitPads;
+    SteamControllerGrips steamControllerGrips;
+    int steamControllerRumbleHold;   // ms a host rumble is held without a refresh; 0 = unlimited
+    bool steamControllerStickStretch;
+    // Bluetooth LE links only (the Android BLE driver's haptic knobs); the USB/puck path ignores them
+    int steamControllerHapticBoost;       // dB added to Steam's 0x82 tick/click gain byte (0, 6, 12, 20)
+    int steamControllerHapticPulseScale;  // percent of the 0x81 pulse on-time (100, 150, 200, 300)
+    int steamControllerHapticMasterGain;  // dB written as setting 76 in the link settings (0 = not written, 6, 12)
 
 private:
     VrrTimingOptions m_VrrTimingOptions = VrrTimingOptions::preset(1);
@@ -380,6 +408,7 @@ signals:
     void reverseScrollDirectionChanged();
     void swapFaceButtonsChanged();
     void captureSysKeysModeChanged();
+    void steamControllerChanged();
     void keepAwakeChanged();
     void autoReconnectChanged();
     void languageChanged();
