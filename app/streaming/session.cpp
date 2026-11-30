@@ -191,6 +191,22 @@ void Session::clStageFailed(int stage, int errorCode)
                     "confirm PyroWave (DESCRIBE markers). Choose another video codec for this host.");
     }
 
+    // Vibeshine answers RTSP 503 (Service Unavailable) when the host refuses to start
+    // the stream, e.g. a startup request was canceled or expired while waiting for
+    // lifecycle ownership. The RTSP server answered, so a client-side port test cannot
+    // explain this refusal and would wrongly suggest a firewall problem. Stock
+    // Sunshine/GFE don't send 503 here, so their path is unchanged.
+    if (stage == STAGE_RTSP_HANDSHAKE && errorCode == 503) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "RTSP handshake refused with 503; the host could not start the stream");
+        if (!s_ActiveSession->m_SuppressConnectionErrorDialog) {
+            emit s_ActiveSession->displayLaunchError(
+                tr("The host could not start the stream (RTSP 503).") + "\n\n" +
+                tr("Check the host's streaming logs for the cause."));
+        }
+        return;
+    }
+
     // Perform the port test now, while we're on the async connection thread and not blocking the UI.
     unsigned int portFlags = LiGetPortFlagsFromStage(stage);
     s_ActiveSession->m_PortTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
