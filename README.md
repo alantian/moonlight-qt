@@ -54,6 +54,7 @@ How to turn on and use these features (settings, shortcuts per operating system,
 **Controllers**
 - DualSense waveform haptics and speaker audio (off by default) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt); audio device opened only while the host sends haptics. Windows, Linux and macOS (USB via CoreAudio, Bluetooth via IOHID; macOS untested on hardware yet) ([how to use](adds-doc.md#dualsense-haptics-and-speaker-audio))
 - Controller rumble intensity (0–200 %) and a "Haptic" rumble feel (default: rumble exactly as the host sends it) — ported from [Delos](https://github.com/DELOS-STREAM/DELOS-android) via the Android fork ([how to use](adds-doc.md#rumble-feel-and-intensity))
+- Steam Controller (2026) driven directly over USB, the wireless puck or Bluetooth LE: trackpads, gyro, grip sensors, Steam haptics relay, firmware attributes (off by default; full controller on Vibeshine hosts, a standard controller elsewhere) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt) (jlobue10) ([how to use](adds-doc.md#steam-controller-2026))
 
 **Audio**
 - macOS spatial audio for 5.1/7.1 streams on headphones and built-in speakers via a native CoreAudio renderer (Settings > Audio Settings > "Spatial audio (surround on headphones and built-in speakers)", off by default) — from [andygrundman/moonlight-qt](https://github.com/andygrundman/moonlight-qt) ([how to use](adds-doc.md#spatial-audio-macos))
