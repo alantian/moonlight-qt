@@ -19,6 +19,9 @@
 
 #include <cwchar>
 #include <limits>
+#include <QByteArray>
+
+#include <algorithm>
 
 using Microsoft::WRL::ComPtr;
 

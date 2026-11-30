@@ -8,8 +8,6 @@
 #include "utils.h"
 
 #include <QtGlobal>
-#include <QDir>
-#include <QGuiApplication>
 
 SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, int streamHeight)
     : m_MultiController(prefs.multiController),

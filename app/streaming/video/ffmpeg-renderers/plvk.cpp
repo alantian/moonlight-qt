@@ -31,6 +31,7 @@ extern "C" {
 #include <vector>
 #include <set>
 #include <thread>
+#include <string.h>
 
 #ifndef VK_KHR_video_decode_av1
 #define VK_KHR_VIDEO_DECODE_AV1_EXTENSION_NAME "VK_KHR_video_decode_av1"

@@ -5,6 +5,9 @@
 #include <QImageWriter>
 #include <QCryptographicHash>
 #include <QFileInfo>
+#include <QFile>
+#include <QImage>
+#include <QRunnable>
 
 BoxArtManager::BoxArtManager(QObject *parent) :
     QObject(parent),

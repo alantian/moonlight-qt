@@ -7,6 +7,10 @@
 #include <algorithm>
 #include <array>
 
+#include <QString>
+
+#include <string.h>
+
 using namespace Overlay;
 
 namespace {

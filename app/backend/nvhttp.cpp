@@ -1,8 +1,10 @@
+#include "nvhttp.h"
 #include "nvcomputer.h"
 #include "poweractions.h"
 #include "pyrowaveudpprobe.h"
 #include <Limelight.h>
 
+#include <QCoreApplication>
 #include <QDebug>
 #include <QUuid>
 #include <QUrl>
@@ -11,7 +13,6 @@
 #include <QTimer>
 #include <QElapsedTimer>
 #include <QXmlStreamReader>
-#include <QSslKey>
 #include <QImageReader>
 #include <QtEndian>
 #include <QNetworkProxy>
@@ -19,6 +20,9 @@
 #include <stdexcept>
 #include <QRandomGenerator>
 #include <climits>
+#include <QTextStream>
+
+#include <string.h>
 
 #define FAST_FAIL_TIMEOUT_MS 2000
 #define REQUEST_TIMEOUT_MS 5000

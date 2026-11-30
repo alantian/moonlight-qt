@@ -12,6 +12,11 @@
 #include "streaming/session.h"
 #include "diagnostics/gputrace.h"
 
+#include <QMap>
+
+#include <stdio.h>
+#include <string.h>
+
 #include <h264_stream.h>
 
 #include <algorithm>

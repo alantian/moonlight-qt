@@ -7,6 +7,8 @@
 #include "streaming/session.h"
 #include "streaming/vrrratepolicy.h"
 
+#include <utility>
+
 #ifdef Q_OS_WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>

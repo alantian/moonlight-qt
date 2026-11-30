@@ -2,7 +2,9 @@
 
 #include <functional>
 #include <memory>
+#include <QByteArray>
 #include <QQueue>
+#include <QSet>
 #include <set>
 
 #include "../bandwidth.h"

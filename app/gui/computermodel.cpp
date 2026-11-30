@@ -1,6 +1,7 @@
 #include "computermodel.h"
 #include "onlinecomputerentries.h"
 
+#include <QRunnable>
 #include <QThreadPool>
 
 ComputerModel::ComputerModel(QObject* object)

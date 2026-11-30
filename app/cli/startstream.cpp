@@ -4,9 +4,10 @@
 #include "streaming/session.h"
 #include "backend/nvcomputer.h"
 
-#include <QCoreApplication>
 #include <QTimer>
 #include <QReadLocker>
+
+#include <utility>
 
 #define COMPUTER_SEEK_TIMEOUT 30000
 #define APP_SEEK_TIMEOUT 10000
