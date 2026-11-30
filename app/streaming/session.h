@@ -248,6 +248,8 @@ private:
 
     void emitLaunchWarning(QString text);
 
+    bool pyroWaveDecodable(SDL_Window* testWindow);
+
     bool populateDecoderProperties(SDL_Window* window);
 
     void snapshotPresentationSettings(SDL_Window* window);
@@ -370,6 +372,7 @@ private:
     std::unique_ptr<DiagnosticCapture> m_DiagnosticCapture;
     bool m_IsFullScreen;
     bool m_HevcPacingAlternative = false;
+    bool m_PyroWaveSdrFallback = false; // HDR on, but only 8-bit PyroWave decodes: SDR stream
     SupportedVideoFormatList m_SupportedVideoFormats; // Sorted in order of descending priority
     STREAM_CONFIGURATION m_StreamConfig;
     DECODER_RENDERER_CALLBACKS m_VideoCallbacks;
