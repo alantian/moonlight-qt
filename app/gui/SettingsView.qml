@@ -899,6 +899,16 @@ Flickable {
                 }
 
                 Label {
+                    objectName: "pyroWaveLowBitrateWarning"
+                    width: parent.width
+                    visible: slider.pyroWave && slider.value < 200000
+                    font.pointSize: 9
+                    wrapMode: Text.Wrap
+                    color: "#ffb74d"
+                    text: qsTr("PyroWave needs at least 200 Mbps; below that the picture loses detail.")
+                }
+
+                Label {
                     width: parent.width
                     visible: slider.activeFocus
                     font.pointSize: 9
@@ -2372,6 +2382,22 @@ Flickable {
                             text: "200%"
                             val: 200
                         }
+                        ListElement {
+                            text: "225%"
+                            val: 225
+                        }
+                        ListElement {
+                            text: "250%"
+                            val: 250
+                        }
+                        ListElement {
+                            text: "275%"
+                            val: 275
+                        }
+                        ListElement {
+                            text: "300%"
+                            val: 300
+                        }
                     }
                     // ::onActivated must be used, as it only listens for when the index is changed by a human
                     onActivated : {
@@ -2406,6 +2432,22 @@ Flickable {
                     ToolTip.timeout: 5000
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Name this device reports to the host when starting a stream. Hosts that support it (Vibeshine, Apollo) use it to identify the session and its virtual display. Leave empty to use this device's hostname.")
+                }
+
+                CheckBox {
+                    id: autoReconnectCheck
+                    width: parent.width
+                    text: qsTr("Reconnect automatically if the connection drops")
+                    font.pointSize: 12
+                    checked: StreamingPreferences.autoReconnect
+                    onCheckedChanged: {
+                        StreamingPreferences.autoReconnect = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("If the network connection to the host is lost mid-stream, retry resuming the game a few times before giving up. Quitting the stream or the host ending it never triggers a reconnect.")
                 }
             }
         }
@@ -2718,22 +2760,6 @@ Flickable {
                     ToolTip.timeout: 5000
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Prevents the screensaver from starting or the display from going to sleep while streaming.")
-                }
-
-                CheckBox {
-                    id: autoReconnectCheck
-                    width: parent.width
-                    text: qsTr("Reconnect automatically if the connection drops")
-                    font.pointSize: 12
-                    checked: StreamingPreferences.autoReconnect
-                    onCheckedChanged: {
-                        StreamingPreferences.autoReconnect = checked
-                    }
-
-                    ToolTip.delay: 1000
-                    ToolTip.timeout: 5000
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("If the network connection to the host is lost mid-stream, retry resuming the game a few times before giving up. Quitting the stream or the host ending it never triggers a reconnect.")
                 }
             }
         }

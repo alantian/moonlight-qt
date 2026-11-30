@@ -260,7 +260,7 @@ void StreamingPreferences::reload()
     swapMouseButtons = settings.value(SER_SWAPMOUSEBUTTONS, false).toBool();
     muteOnFocusLoss = settings.value(SER_MUTEONFOCUSLOSS, false).toBool();
     backgroundGamepad = settings.value(SER_BACKGROUNDGAMEPAD, false).toBool();
-    dualSenseHaptics = settings.value(SER_DUALSENSEHAPTICS, true).toBool();
+    dualSenseHaptics = settings.value(SER_DUALSENSEHAPTICS, false).toBool();
     rumbleFeel = settings.value(SER_RUMBLEFEEL, RumbleShaper::FEEL_ORIGINAL).toString();
     if (rumbleFeel != QLatin1String(RumbleShaper::FEEL_HAPTIC)) {
         rumbleFeel = RumbleShaper::FEEL_ORIGINAL;
@@ -277,6 +277,10 @@ void StreamingPreferences::reload()
     virtualDisplayMode = static_cast<VirtualDisplayMode>(settings.value(SER_VIRTUALDISPLAY,
                                                          static_cast<int>(VirtualDisplayMode::VDM_AUTO)).toInt());
     virtualDisplayScale = settings.value(SER_VIRTUALDISPLAYSCALE, 100).toInt();
+    // Host display scale: 50-300% in 25% steps. Anything else (hand-edited config) falls back to 100%.
+    if (virtualDisplayScale < 50 || virtualDisplayScale > 300 || virtualDisplayScale % 25 != 0) {
+        virtualDisplayScale = 100;
+    }
     captureSysKeysMode = static_cast<CaptureSysKeysMode>(settings.value(SER_CAPTURESYSKEYS,
                                                          static_cast<int>(CaptureSysKeysMode::CSK_OFF)).toInt());
     audioConfig = static_cast<AudioConfig>(settings.value(SER_AUDIOCFG,

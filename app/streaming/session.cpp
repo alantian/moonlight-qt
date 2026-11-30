@@ -1507,6 +1507,11 @@ bool Session::validateLaunch(SDL_Window* testWindow)
             m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_PYROWAVE);
         }
         else {
+            // Owner decision 2026-11-30, same threshold and wording on all clients
+            if (m_StreamConfig.bitrate < 200000) {
+                emitLaunchWarning(tr("PyroWave is set to %1 Mbps. It needs at least 200 Mbps; below that the picture loses detail.")
+                                  .arg(m_StreamConfig.bitrate / 1000));
+            }
             const int hostLinkMbps = int(m_Computer->pyrowaveHostLinkMbps);
             if (hostLinkMbps > 0 && m_StreamConfig.bitrate > hostLinkMbps * 1000) {
                 emitLaunchWarning(tr("PyroWave is set to %1 Mbps, but the host's %2 Mbps wired link carries at most %3 Mbps including FEC and headers. Lower the bitrate or run calibration.")
