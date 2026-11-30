@@ -59,7 +59,7 @@ All three settings are in **Settings > Host Settings** and apply to the next str
   - **Never** asks the host to stream its existing display.
 - **Host display scale** sets the resolution of the host's display as a percentage of the stream
   resolution. The stream itself keeps the resolution you chose. The choices are
-  **100% (Default)**, listed first, then 50%, 75%, 125%, 150%, 175% and 200%. For example, with a 1080p stream and 150%, the host
+  **100% (Default)**, listed first, then 50% to 300% in steps of 25%. For example, with a 1080p stream and 150%, the host
   renders a larger desktop and you see smaller text and more room.
 - **Client name** is the name this device reports to the host when a stream starts. The host uses it
   to identify the session and its virtual display. Leave the field empty to use this computer's
@@ -142,6 +142,11 @@ streaming**, or toggle it during a stream:
 
 This fork adds these lines to the overlay when the information is available:
 
+- **Bitrate** is the video data received over the last moment, in Mbps, without error-correction
+  overhead. It is shown on every host, under the "Video stream" line.
+- **PyroWave frames with missing packets: n/m** appears on PyroWave streams: n of the last m received
+  frames arrived with packets that could not be recovered. It should stay at 0; if it does not, see
+  [PyroWave codec](#pyrowave-codec).
 - **Glass to Glass Latency (estimate)** is the time from capture on the host to display on your
   screen, with the median, the 95th percentile and an uncertainty bound. It appears when the host
   sends capture timing or when [VRR frame pacing](#vrr-frame-pacing) is active.
@@ -169,10 +174,17 @@ covers troubleshooting and the other clients.
 2. Open **Settings > Basic Settings > Video codec** and choose **PyroWave (wired LAN, experimental)**.
    If the entry is missing, wait until the host shows as online on the Computers page and open Settings again.
 3. The **Video bitrate** slider now ranges from 5 to 3000 Mbps and moves to a default that suits
-   PyroWave at your resolution and frame rate. Raise or lower it to fit your network. If you had set
-   the bitrate by hand, it is kept; click **Use Default** to get the PyroWave default.
+   PyroWave at your resolution and frame rate; the default is never below 200 Mbps. Raise or lower
+   it to fit your network. If you had set the bitrate by hand, it is kept but raised to at least
+   200 Mbps; click **Use Default** to get the PyroWave default. When you choose another codec
+   again, the bitrate returns to the default for that codec.
 4. Run [PyroWave link calibration](#pyrowave-link-calibration) once to find settings that your
    network and this computer can keep up with.
+
+PyroWave needs at least 200 Mbps. If you lower the slider below that, an orange hint appears under
+it: "PyroWave needs at least 200 Mbps; below that the picture loses detail." Starting a stream then
+also shows the warning "PyroWave is set to N Mbps. It needs at least 200 Mbps; below that the
+picture loses detail." The stream still starts.
 
 These settings appear under the bitrate slider while PyroWave is selected:
 
@@ -289,8 +301,9 @@ when **Video decoder** is set to **Force software decoding**.
 **Hosts:** Vibeshine only. Other hosts fall back to normal rumble.
 
 The setting is **Settings > Gamepad Settings > Native DualSense haptics and speaker audio (Vibeshine
-hosts)**. It is on by default, so there is normally nothing to change. Untick it to get normal rumble
-on every host.
+hosts)**. It is off by default; tick it to use it. While it is off you get normal rumble on every
+host. If you used an earlier version of this fork, where it was on by default, the update turns it
+off once; tick it again and it stays on.
 
 Connect a DualSense or DualSense Edge controller to the computer that runs Moonlight, over USB or
 Bluetooth, before you start the stream. Games on the host that support DualSense haptics then play
@@ -326,7 +339,7 @@ two-channel USB audio devices.
 
 **Hosts:** any host.
 
-The setting is **Settings > UI Settings > Reconnect automatically if the connection drops**. It is on
+The setting is **Settings > Host Settings > Reconnect automatically if the connection drops**. It is on
 by default. Untick it to return to the stock behaviour, where a lost connection ends the stream with
 an error.
 
