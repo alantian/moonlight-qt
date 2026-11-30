@@ -661,10 +661,14 @@ public:
     {
         connect(this, &PendingQuitTask::quitAppFailed,
                 computerManager, &ComputerManager::quitAppCompleted);
+        connect(this, &PendingQuitTask::computerStateChanged,
+                computerManager, &ComputerManager::handleComputerStateChanged);
     }
 
 signals:
     void quitAppFailed(QString error);
+
+    void computerStateChanged(NvComputer* computer);
 
 private:
     void run()
@@ -675,6 +679,15 @@ private:
             if (m_Computer->currentGameId != 0) {
                 http.quitApp();
             }
+
+            // quitApp() has confirmed that no game is running anymore. Update
+            // the computer now rather than waiting for the next poll, which may
+            // never come if polling has been stopped (as in the CLI quit path).
+            {
+                QWriteLocker lock(&m_Computer->lock);
+                m_Computer->currentGameId = 0;
+            }
+            emit computerStateChanged(m_Computer);
         } catch (const GfeHttpResponseException& e) {
             {
                 QWriteLocker lock(&m_Computer->lock);
