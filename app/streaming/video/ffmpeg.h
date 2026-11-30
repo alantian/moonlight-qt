@@ -131,6 +131,8 @@ private:
 
     void decoderThreadProc();
 
+    void submitPulledDecodeUnit(VIDEO_FRAME_HANDLE handle, PDECODE_UNIT du);
+
     static int decoderThreadProcThunk(void* context);
 
     AVPacket* m_Pkt;
