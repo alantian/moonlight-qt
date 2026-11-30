@@ -1,0 +1,45 @@
+# Shared PyroWave stack (alantian/moonlight-pyrowave submodule at moonlight-pyrowave):
+# - drift check: the submodule must point at a commit on moonlight-pyrowave vibe (on vibe: error,
+#   on other branches: warning, since feat branches may test an unmerged shared-repo commit)
+# - test vectors: the shared repo's own tests/run.sh (framing, LZ4, policy vectors, codec tree hash).
+#   The v1 codec corpus needs a real GPU and gates pin bumps in the shared repo (PW_CORPUS=0 here).
+# Policy: alantian/moonlight-workspace docs/WORKFLOW.md "PyroWave sync".
+name: PyroWave
+permissions:
+  contents: read
+
+on:
+  push:
+  workflow_dispatch:
+
+concurrency:
+  group: pyrowave-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pyrowave:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PW: moonlight-pyrowave
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check out moonlight-pyrowave (full history)
+        run: git submodule update --init -- "$PW"
+
+      - name: Drift check (submodule commit is on moonlight-pyrowave vibe)
+        shell: bash
+        run: |
+          sha=$(git rev-parse "HEAD:$PW")
+          git -C "$PW" fetch -q origin vibe
+          if git -C "$PW" merge-base --is-ancestor "$sha" FETCH_HEAD; then
+            echo "ok: $PW $sha is on moonlight-pyrowave vibe"
+          elif [ "$GITHUB_REF" = refs/heads/vibe ]; then
+            echo "::error::$PW points at $sha, which is not on alantian/moonlight-pyrowave vibe"; exit 1
+          else
+            echo "::warning::$PW points at $sha, not (yet) on moonlight-pyrowave vibe: merge the shared-repo branch before this one"
+          fi
+
+      - name: Test vectors
+        run: PW_CORPUS=0 "$PW/tests/run.sh"
