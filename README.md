@@ -21,13 +21,13 @@ curl -fsSL https://raw.githubusercontent.com/alantian/moonlight-qt/vibe/scripts/
 How to turn on and use these features (settings, shortcuts per operating system, gamepad combinations, command-line options): **[adds-doc.md](adds-doc.md)**.
 
 **Vibeshine host features**
-- Launch options: virtual display (Auto/Always/Never) and scale factor (sent only to hosts that support them), client name ([how to use](adds-doc.md#host-launch-options))
+- Launch options: "Use a virtual display on the host" (Automatic (host decides) / Always / Never) and "Host display scale" (sent only to hosts that support them), client name ([how to use](adds-doc.md#host-launch-options))
 - Request VRR from host — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt) ([how to use](adds-doc.md#request-vrr-from-host))
 - Host warnings shown in-stream — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
 - PlayStation controller hint (`psmap`) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
 - Sleep host from the PC tile menu (sleep request from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)) ([how to use](adds-doc.md#sleep-host))
 - Runtime bitrate change with Ctrl+Alt+Shift+Up/Down (above 500 Mbps on hosts that allow it) ([how to use](adds-doc.md#change-the-bitrate-while-streaming))
-- Gamepad stream menu (Select+L1+R1+A, drawn in the status overlay): Increase / Decrease / Set Bitrate and Resolution... / Frame Rate... (reconnects with the new values for this stream only; from kiyor/moonlight-ios via our iOS client) on Vibeshine hosts that advertise runtime bitrate, Disconnect and Quit App on every host — same items and gating as the Android and iOS stream menus ([how to use](adds-doc.md#gamepad-stream-menu))
+- Gamepad stream menu (Select+L1+R1+A, drawn in the status overlay): Increase / Decrease / Set Bitrate and Resolution... / Frame Rate... (reconnects with the new values for this stream only; from kiyor/moonlight-ios via our iOS client) on Vibeshine hosts that advertise runtime bitrate, Disconnect and Quit App and Exit Moonlight on every host — same items and gating as the Android and iOS stream menus ([how to use](adds-doc.md#gamepad-stream-menu))
 - Host CPU/GPU/encoder metrics and frame-limiter info in the stats overlay ([how to use](adds-doc.md#stats-overlay-and-frametime-graph))
 - Remote Monitor / Remote Input tiles with clear labels, no quit prompt, extra-monitor support
 - Box-art cache keyed on the host's art version
@@ -54,7 +54,7 @@ How to turn on and use these features (settings, shortcuts per operating system,
 - Controller rumble intensity (0–200 %) and a "Haptic" rumble feel (default: rumble exactly as the host sends it) — ported from [Delos](https://github.com/DELOS-STREAM/DELOS-android) via the Android fork ([how to use](adds-doc.md#rumble-feel-and-intensity))
 
 **Audio**
-- macOS spatial audio for 5.1/7.1 streams on headphones and built-in speakers via a native CoreAudio renderer (Settings > Spatial audio, off by default) — from [andygrundman/moonlight-qt](https://github.com/andygrundman/moonlight-qt) ([how to use](adds-doc.md#spatial-audio-macos))
+- macOS spatial audio for 5.1/7.1 streams on headphones and built-in speakers via a native CoreAudio renderer (Settings > Audio Settings > "Spatial audio (surround on headphones and built-in speakers)", off by default) — from [andygrundman/moonlight-qt](https://github.com/andygrundman/moonlight-qt) ([how to use](adds-doc.md#spatial-audio-macos))
 
 **Connection**
 - Auto-reconnect after a dropped stream, with fresh input-encryption keys per attempt — from [qiin2333/moonlight-qt](https://github.com/qiin2333/moonlight-qt) ([how to use](adds-doc.md#auto-reconnect))

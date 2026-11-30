@@ -58,8 +58,8 @@ All three settings are in **Settings > Host Settings** and apply to the next str
   - **Always** asks the host to create a virtual display for the stream.
   - **Never** asks the host to stream its existing display.
 - **Host display scale** sets the resolution of the host's display as a percentage of the stream
-  resolution. The stream itself keeps the resolution you chose. The choices are 50%, 75%,
-  **100% (Default)**, 125%, 150%, 175% and 200%. For example, with a 1080p stream and 150%, the host
+  resolution. The stream itself keeps the resolution you chose. The choices are
+  **100% (Default)**, listed first, then 50%, 75%, 125%, 150%, 175% and 200%. For example, with a 1080p stream and 150%, the host
   renders a larger desktop and you see smaller text and more room.
 - **Client name** is the name this device reports to the host when a stream starts. The host uses it
   to identify the session and its virtual display. Leave the field empty to use this computer's
@@ -78,7 +78,7 @@ active for a stream.
 
 ## Sleep Host
 
-**Hosts:** Vibeshine only. The menu item appears only for hosts that report that they can be put to sleep.
+**Hosts:** Vibeshine only. The menu item appears only while the host is online and paired and allows this client to put it to sleep.
 
 1. On the Computers page, open the menu of the PC tile: right-click the tile, press and hold it on a
    touchscreen, press the Menu key, or press X on a gamepad.
@@ -108,7 +108,7 @@ use the [gamepad stream menu](#gamepad-stream-menu).
 
 ## Gamepad stream menu
 
-**Hosts:** any host for Disconnect and Quit. The bitrate, resolution and frame rate items need a Vibeshine host.
+**Hosts:** any host for Disconnect and Quit. The bitrate, resolution and frame rate items need a Vibeshine host; the resolution and frame rate items are not offered in Remote Monitor / Remote Input sessions.
 
 While streaming, hold **Select + L1 + R1 + A** on the gamepad. The menu is drawn as text over the
 stream. While it is open, the gamepad controls only the menu and nothing is sent to the host.
@@ -119,14 +119,14 @@ stream. While it is open, the gamepad controls only the menu and nothing is sent
   [keyboard shortcut](#change-the-bitrate-while-streaming). The menu stays open, so you can press A several times.
 - **Set Bitrate...** opens a list of fixed values from 5 Mbps up to the host's limit.
 - **Resolution...** offers 1280x720, 1920x1080, 2560x1440, 3840x2160 and your display's native size.
-- **Frame Rate...** offers 30, 60, 90 and 120 FPS, up to your display's refresh rate.
+- **Frame Rate...** offers 30, 60, 90 and 120 FPS, up to your display's refresh rate (60 FPS is always offered).
 - **Disconnect** ends the stream and leaves the app running on the host.
 - **Quit App and Exit Moonlight** closes the app on the host and exits Moonlight.
 - **Cancel** closes the menu.
 
 Choosing a resolution or a frame rate reconnects the stream with the new value. This takes a moment
 and applies to the current stream only; your saved settings do not change. The menu opens with
-Cancel selected, so pressing A twice by accident does not disconnect you.
+Cancel selected, or with Increase Bitrate on a Vibeshine host, so pressing A by accident never disconnects you.
 
 ## Stats overlay and frametime graph
 
@@ -147,7 +147,8 @@ This fork adds these lines to the overlay when the information is available:
   sends capture timing or when [VRR frame pacing](#vrr-frame-pacing) is active.
 - **Host CPU usage** and **Host GPU** (load, encoder load, temperature and video memory) appear on
   Vibeshine hosts that have hardware metrics enabled.
-- **Host frame limiter** appears when the host reports that a frame limiter is active.
+- **Host frame limiter** shows the host's frame limiter setting (On with its limit, On for virtual
+  displays, or Off) on hosts that report it.
 
 The **frametime graph** shows planned, submitted and displayed frame intervals during a stream that
 uses VRR frame pacing, so you can see where a stutter starts. To show it from the start of every
@@ -156,7 +157,8 @@ stream, tick **Settings > Advanced Settings > Show frametime graph while streami
 ## PyroWave codec
 
 **Hosts:** Vibeshine with PyroWave enabled. If you select PyroWave and the host does not support it,
-the stream falls back to H.264.
+the stream falls back to a standard codec (H.264, or HEVC/AV1 with HDR) and Moonlight says so before
+the stream starts.
 
 PyroWave is a very low latency codec that needs a wired network with several hundred Mbps to spare.
 It runs on Windows, Linux and macOS. The shared
@@ -167,7 +169,8 @@ covers troubleshooting and the other clients.
 2. Open **Settings > Basic Settings > Video codec** and choose **PyroWave (wired LAN, experimental)**.
    If the entry is missing, wait until the host shows as online on the Computers page and open Settings again.
 3. The **Video bitrate** slider now ranges from 5 to 3000 Mbps and moves to a default that suits
-   PyroWave at your resolution and frame rate. Raise or lower it to fit your network.
+   PyroWave at your resolution and frame rate. Raise or lower it to fit your network. If you had set
+   the bitrate by hand, it is kept; click **Use Default** to get the PyroWave default.
 4. Run [PyroWave link calibration](#pyrowave-link-calibration) once to find settings that your
    network and this computer can keep up with.
 
@@ -199,14 +202,14 @@ format and bitrate that work together.
 
 1. Select the PyroWave codec as described [above](#pyrowave-codec).
 2. Click **Calibrate PyroWave…** under the bitrate slider in **Settings > Basic Settings**.
-3. **Step 1 of 2, Connection & quality.** Pick the **Host**. Then choose a quality target:
+3. The dialog opens on **1 of 2 · Connection & quality**. Pick the **Host**. Then choose a quality target:
    - **Minimum** uses half of the codec developer's recommended bitrate and the least bandwidth.
    - **Recommended** uses the developer's recommended bitrate for each format. This is the default.
    - **Moderate** aims for 60% of the link speed, and never less than Recommended.
    - **Maximum** finds the highest bitrate that the connection and this computer can sustain.
 4. Click **Test bandwidth** and wait for the result. **Stop test** ends a running test. If you
    change the host or the target afterwards, test again.
-5. Click **Test decoder →**. **Step 2 of 2, Decoder stress test** decodes test frames on this
+5. Click **Test decoder →**. The **2 of 2 · Decoder stress test** page decodes test frames on this
    computer at your frame rate for every resolution and format.
 6. Read the table. Each row is a resolution and each cell is a format (4:4:4 or 4:2:0, HDR or SDR)
    with its bitrate and a coloured result:
@@ -218,7 +221,7 @@ format and bitrate that work together.
    - **Reduced quality** or **Low quality** means the bitrate is below the developer's recommendation.
    - **No HDR display** means this computer cannot show HDR, so the cell cannot be selected.
 
-   Hover over a cell for the measured details, or tick **About results** for an explanation of the colours.
+   Hover over a cell for the measured details, or click **About results** for an explanation of the colours.
 7. Click the cell you want. Moonlight then sets the codec to PyroWave and sets the resolution,
    **Enable YUV 4:4:4**, **Enable HDR**, the video bitrate and the packet speed to the tested values.
 
@@ -246,8 +249,9 @@ rate is not above the stream's frame rate, Moonlight uses its normal frame pacin
 More settings appear once **VRR** is ticked:
 
 - **Ultra Low Latency VRR** is off by default. On Windows 11 and on SteamOS 3.10 or later in Gaming
-  Mode it saves about two frames of latency. It caps the frame rate slightly below the refresh rate,
-  for example 116 FPS on a 120 Hz display.
+  Mode it saves about two frames of latency and caps the frame rate slightly below the refresh rate
+  (116 FPS on a 120 Hz display). On other systems it gives no latency benefit and still caps the
+  stream at five-sixths of the refresh rate (100 FPS on 120 Hz), so leave it off there.
 - **VRR timing > Preset** offers **Low Latency**, **Balanced** (the default), **Smooth** and
   **Custom**. Low Latency keeps the buffer smallest and Smooth keeps timing steadiest. The four values
   below the preset (buffer allowance, timing target, history window and frame interval tolerance)
@@ -340,13 +344,17 @@ A link of this form starts a stream from a browser, a launcher or a script:
 moonlight://stream?host=<host>&app=<app name>
 ```
 
-- `host` is the PC's name as shown in Moonlight, its address, or its UUID.
+- `host` is the PC's name as shown in Moonlight, its address, or its UUID. A name works only if it
+  consists of letters, digits, dots and hyphens (no spaces); otherwise use the address or the UUID.
+  If two paired PCs share the name, use the UUID.
 - `app` is the app's name as shown in Moonlight. Encode spaces as `%20`, for example
   `moonlight://stream?host=gaming-pc&app=Steam%20Big%20Picture`.
 
 Moonlight opens and asks "A link wants to start streaming … from host …. Start streaming?". The stream
-starts only after you choose **Yes**. A link can never pair a host, quit a running app or pass other
-options. A link that is malformed or names a host that is not paired does not start a stream;
+starts only after you choose **Yes**. A link can never pair a host or pass other
+options, and it never quits a running app on its own. If another app is already running on the host,
+Moonlight asks before quitting it. On macOS, quit Moonlight first; a link opened while it is already
+running is ignored. A link that is malformed or names a host that is not paired does not start a stream;
 Moonlight shows an error and closes.
 
 The link type is registered by the Windows installer, by the macOS app once it has been opened, and
@@ -399,7 +407,7 @@ These options are added to Moonlight's `stream` command, for example
 
 | Option | Effect |
 |---|---|
-| `--video-codec PyroWave` | Use the [PyroWave codec](#pyrowave-codec). Without `--bitrate`, a PyroWave default bitrate is used. |
+| `--video-codec PyroWave` | Use the [PyroWave codec](#pyrowave-codec). Without `--bitrate`, a PyroWave default bitrate is used unless PyroWave is already your saved codec. |
 | `--vrr` / `--no-vrr` | Turn [VRR frame pacing](#vrr-frame-pacing) on or off. |
 | `--vrr-smooth-frame-timing` / `--no-vrr-smooth-frame-timing` | Turn **Reduce judder** on or off. |
 | `--video-super-resolution` / `--no-video-super-resolution` | Turn [Video Super Resolution](#video-super-resolution) on or off. |
