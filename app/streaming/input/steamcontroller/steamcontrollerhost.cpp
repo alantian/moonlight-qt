@@ -16,6 +16,10 @@ struct Entry {
     std::shared_ptr<SteamControllerLink> link;
     int generation = 0;
     uint8_t number = 0;
+    // The arrival for this slot went to the current host connection. Cleared by suspend(): only
+    // announce() opens a slot again, so nothing can precede the arrival on a new host session
+    // (the host would allocate a generic pad on the first packet and reject the arrival).
+    bool announced = false;
     // The last state the link reported under this announcement, replayed when input resumes.
     bool haveState = false;
     int buttonFlags = 0;
@@ -27,8 +31,8 @@ struct Entry {
     bool quitComboHeld = false;
 };
 
-// The buttons SDL pads report in GamepadState::buttons (low word of the button flags).
-const int STANDARD_BUTTONS = 0xFFFF;
+// Set while the controller is merely held; not buttons (Limelight.h).
+const int HOLD_SENSE_FLAGS = LEFT_GRIP_TOUCH_FLAG | RIGHT_GRIP_TOUCH_FLAG | LEFT_STICK_TOUCH_FLAG | RIGHT_STICK_TOUCH_FLAG;
 const int QUIT_COMBO = PLAY_FLAG | BACK_FLAG | LB_FLAG | RB_FLAG;
 
 struct Registry {
@@ -45,12 +49,20 @@ struct Registry {
     // Under mutex: the controller number this link's generation is announced as, or -1.
     int numberFor(const SteamControllerLink& link, int generation) const {
         for (const Entry& e : entries) {
-            if (e.link.get() == &link && e.generation == generation) return e.number;
+            if (e.announced && e.link.get() == &link && e.generation == generation) return e.number;
         }
         return -1;
     }
     // Under mutex: the announcement of this link's generation, or null.
     Entry* find(const SteamControllerLink& link, int generation) {
+        for (Entry& e : entries) {
+            if (e.announced && e.link.get() == &link && e.generation == generation) return &e;
+        }
+        return nullptr;
+    }
+    // Under mutex: this link's generation whether or not it is announced to the current
+    // connection (its last state and the quit combo are tracked across a reconnect).
+    Entry* findRegistered(const SteamControllerLink& link, int generation) {
         for (Entry& e : entries) {
             if (e.link.get() == &link && e.generation == generation) return &e;
         }
@@ -59,7 +71,7 @@ struct Registry {
     // Under mutex: the link announced as this controller number (the first in single-controller mode).
     Entry entryFor(uint16_t number) const {
         for (const Entry& e : entries) {
-            if (e.number == number) return e;
+            if (e.announced && e.number == number) return e;
         }
         return {};
     }
@@ -118,6 +130,7 @@ void SteamControllerHost::announce(uint8_t controllerNumber, const std::shared_p
         entry.link = link;
         entry.generation = generation;
         entry.number = controllerNumber;
+        entry.announced = !r.suspended;
         r.entries.push_back(entry);
         // No connection: the slot is registered and resume()'s caller announces it again.
         if (r.suspended) return;
@@ -239,6 +252,7 @@ static void applySuppression(Registry& r, bool suppress)
     r.suppressed = suppress;
     if (!r.alive || r.suspended) return;
     for (const Entry& e : r.entries) {
+        if (!e.announced) continue;
         if (suppress) {
             // A button, stick or finger held across the focus change must not stay down on the
             // host: neutral state, and every touch of both pads cancelled.
@@ -294,6 +308,8 @@ void SteamControllerHost::suspend()
     Registry& r = registry();
     std::lock_guard<std::mutex> lock(r.mutex);
     r.suspended = true;
+    // Every slot has to be announced to the next connection before it sends anything.
+    for (Entry& e : r.entries) e.announced = false;
 }
 
 void SteamControllerHost::resume()
@@ -327,7 +343,7 @@ void SteamControllerHost::linkState(SteamControllerLink& link, int generation, i
 {
     Registry& r = registry();
     std::lock_guard<std::mutex> lock(r.mutex);
-    Entry* e = r.alive ? r.find(link, generation) : nullptr;
+    Entry* e = r.alive ? r.findRegistered(link, generation) : nullptr;
     if (e == nullptr) return;
     // Remembered even while held back, so a focus regain resumes from the current state.
     e->haveState = true;
@@ -335,11 +351,12 @@ void SteamControllerHost::linkState(SteamControllerLink& link, int generation, i
     e->lsX = lsX; e->lsY = lsY; e->rsX = rsX; e->rsY = rsY;
     if (r.suppressed) return;
 
-    // Start+Select+L1+R1 leaves the stream, as for SDL pads (gamepad.cpp). Only the standard
-    // buttons count: grip sense, stick touch and pad touch bits are set just by holding the
-    // controller. SDL_PushEvent() is thread safe; once per press of the combo. During a
-    // reconnect (suspended) the same event cancels it, and nothing is sent to the host.
-    const bool combo = r.quitCombo && (buttonFlags & STANDARD_BUTTONS) == QUIT_COMBO;
+    // Start+Select+L1+R1 leaves the stream, as for SDL pads (gamepad.cpp): exactly these four
+    // buttons, so a paddle, pad click or any other button held with them does not quit. Only the
+    // grip sense and stick touch bits are ignored: they are set just by holding the controller.
+    // SDL_PushEvent() is thread safe; once per press of the combo. During a reconnect (suspended,
+    // or resumed but not announced yet) the same event cancels it, and nothing is sent to the host.
+    const bool combo = r.quitCombo && (buttonFlags & ~HOLD_SENSE_FLAGS) == QUIT_COMBO;
     if (combo) {
         if (!e->quitComboHeld) {
             e->quitComboHeld = true;
@@ -348,14 +365,14 @@ void SteamControllerHost::linkState(SteamControllerLink& link, int generation, i
             event.type = SDL_QUIT;
             SDL_PushEvent(&event);
             // Clear buttons down on this gamepad
-            if (!r.suspended) {
+            if (e->announced) {
                 LiSendMultiControllerEvent((short)e->number, (short)r.mask, 0, 0, 0, 0, 0, 0, 0);
             }
         }
         return;
     }
     e->quitComboHeld = false;
-    if (r.suspended) return;
+    if (!e->announced) return;
     LiSendMultiControllerEvent((short)e->number, (short)r.mask, buttonFlags, lt, rt, lsX, lsY, rsX, rsY);
 }
 

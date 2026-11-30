@@ -1067,9 +1067,21 @@ static void testHostReconnectMenuAndQuit()
           "while the connection is suspended nothing is sent: no state, touch, motion, focus replay or arrival");
     auto effect = pulse(0, 1);
     SteamControllerHost::clSteamHaptic(0, (uint8_t)effect.size(), effect.data());
-    check(link->queuedOutputs() == 1 && link->connected(), "the link and its registration survive the suspension");
+    check(link->queuedOutputs() == 0 && !SteamControllerHost::rumble(0, 100, 200) && link->connected(),
+          "host feedback has no slot to go to while suspended; the link itself stays connected");
     SteamControllerHost::resume();
     check(g_HostStates.empty() && g_HostArrivals == 0, "resume() itself sends nothing");
+    // The host allocates a generic pad on the first packet of an unknown controller number and
+    // then rejects the arrival: between resume() and announce() the slot must stay silent.
+    input(*link, imu(0x45));
+    input(*link, a);
+    input(*link, b);
+    SteamControllerHost::notifyWindowFocus(false, false);
+    SteamControllerHost::notifyWindowFocus(true, false);
+    SteamControllerHost::clSteamHaptic(0, (uint8_t)effect.size(), effect.data());
+    check(g_HostStates.empty() && g_HostTouches.empty() && g_HostMotions == 0 && g_HostArrivals == 0 && link->queuedOutputs() == 0
+          && !SteamControllerHost::rumble(0, 100, 200),
+          "between resume() and announce() the slot sends nothing and takes no host feedback: the arrival comes first");
     host.announce(0, link, link->generation());
     check(g_HostArrivals == 1, "announcing again after resume() sends the arrival to the new host session");
     g_HostStates.clear();
@@ -1112,6 +1124,23 @@ static void testHostReconnectMenuAndQuit()
     check(quitEvents() == 2, "the combo pressed again quits again");
     input(*link, a);
 
+    // Exactly the four buttons, as for SDL pads: a grip paddle (R4, bit 7) or a pad click (bit 22
+    // region is touch; the left pad click is bit 26) held with them is not the combo.
+    auto comboWith = [&](int extraBit) {
+        std::vector<uint8_t> r = combo(1500);
+        uint32_t buttons = (uint32_t)r[2] | ((uint32_t)r[3] << 8) | ((uint32_t)r[4] << 16) | ((uint32_t)r[5] << 24);
+        buttons |= 1u << extraBit;
+        for (int i = 0; i < 4; i++) r[i + 2] = (uint8_t)(buttons >> (8 * i));
+        return r;
+    };
+    sdlPushedEvents().clear(); g_HostStates.clear();
+    input(*link, comboWith(7));
+    check(quitEvents() == 0 && g_HostStates.size() == 1 && (g_HostStates[0].flags & PADDLE1_FLAG) != 0,
+          "the four buttons plus a paddle are ordinary input, not the quit combo");
+    input(*link, comboWith(0));
+    check(quitEvents() == 0 && (g_HostStates.back().flags & A_FLAG) != 0, "the four buttons plus A are ordinary input");
+    input(*link, a);
+
     // During a reconnect the combo still pushes SDL_QUIT (it cancels the reconnect) but sends nothing.
     SteamControllerHost::suspend();
     sdlPushedEvents().clear(); g_HostStates.clear();
@@ -1119,6 +1148,12 @@ static void testHostReconnectMenuAndQuit()
     check(quitEvents() == 1 && g_HostStates.empty(), "during a reconnect the combo pushes SDL_QUIT and sends nothing to the host");
     SteamControllerHost::resume();
     input(*link, a);
+    check(g_HostStates.empty(), "after the second reconnect the slot is silent again until it is announced");
+    host.announce(0, link, link->generation());
+    g_HostStates.clear();
+    input(*link, b);
+    input(*link, a);
+    check(!g_HostStates.empty(), "and sends again once announced");
 
     // NO_GAMEPAD_QUIT=1: the combo is ordinary input.
     SteamControllerHost::setQuitComboEnabled(false);

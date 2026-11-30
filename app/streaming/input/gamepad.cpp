@@ -1407,12 +1407,24 @@ void SdlInputHandler::resumeSteamControllers()
     }
     SteamControllerHost::resume();
 
+    // Focus changes during the reconnect never reached notifyFocusLost()/notifyFocusGained()
+    // (the reconnect loop pumps the events itself): take the window's current state, or input
+    // would stay held back (or flow from an unfocused window) until the next focus change.
+    // No slot is announced yet, so this sends nothing.
+    if (m_Window != nullptr) {
+        SteamControllerHost::notifyWindowFocus((SDL_GetWindowFlags(m_Window) & SDL_WINDOW_INPUT_FOCUS) != 0,
+                                               m_BackgroundGamepad);
+    }
+
     // The new host session knows no controllers: arrival (LI_CTYPE_STEAM and capabilities),
-    // input reset, attributes and battery again for every Steam slot. A link that went away
-    // meanwhile is retired by its deferred removal event, which follows.
+    // input reset, attributes and battery again for every Steam slot. Until its announce() a
+    // slot sends nothing, so the arrival is the first packet the host sees for it. A link that
+    // went away (or reconnected as a newer generation) meanwhile gets no arrival: its deferred
+    // removal event, which follows, retires the slot.
     for (int i = 0; i < MAX_GAMEPADS; i++) {
-        if (m_SteamLinks[i]) {
-            m_SteamHost->announce((uint8_t)m_GamepadState[i].index, m_SteamLinks[i], m_SteamLinkGeneration[i]);
+        const std::shared_ptr<SteamControllerLink>& link = m_SteamLinks[i];
+        if (link && link->connected() && link->generation() == m_SteamLinkGeneration[i]) {
+            m_SteamHost->announce((uint8_t)m_GamepadState[i].index, link, m_SteamLinkGeneration[i]);
         }
     }
 #endif
