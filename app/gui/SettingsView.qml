@@ -827,6 +827,7 @@ Flickable {
 
                     Slider {
                         id: slider
+                        objectName: "bitrateSlider"
 
                         readonly property bool pyroWave: StreamingPreferences.videoCodecConfig === StreamingPreferences.VCC_FORCE_PYROWAVE
 
@@ -942,7 +943,27 @@ Flickable {
                             if (tableKbps[index] === shownKbps) return
                             storeNotch(index)
                         }
+                        // One notch from the shown value: the next notch strictly above/below
+                        // it, also when the shown value lies between two notches
+                        function step(up) {
+                            var index = up ? tableKbps.length - 1 : 0
+                            for (var i = 0; i < tableKbps.length; i++) {
+                                var k = up ? i : tableKbps.length - 1 - i
+                                if (up ? tableKbps[k] > shownKbps : tableKbps[k] < shownKbps) {
+                                    index = k
+                                    break
+                                }
+                            }
+                            if (tableKbps[index] === shownKbps) return
+                            storeNotch(index)
+                        }
                         Keys.onPressed: function(event) {
+                            var mirrored = slider.mirrored
+                            if (event.key === Qt.Key_Right || event.key === Qt.Key_Left) {
+                                step((event.key === Qt.Key_Right) !== mirrored)
+                                event.accepted = true
+                                return
+                            }
                             if (event.key !== Qt.Key_PageUp && event.key !== Qt.Key_PageDown) return
                             var amount = (event.modifiers & Qt.ControlModifier) ? triggerJumpKbps : shoulderJumpKbps
                             jump(event.key === Qt.Key_PageUp ? amount : -amount)
@@ -1007,8 +1028,8 @@ Flickable {
                     font.pointSize: 9
                     wrapMode: Text.Wrap
                     text: (Qt.platform.os === "osx" ?
-                               qsTr("←/→ one step · PgUp/PgDn or LB/RB %1 Mbps · Command+PgUp/PgDn or LT/RT %2 Mbps") :
-                               qsTr("←/→ one step · PgUp/PgDn or LB/RB %1 Mbps · Ctrl+PgUp/PgDn or LT/RT %2 Mbps"))
+                               qsTr("←/→ one step · PgUp/PgDn or LB/RB at least %1 Mbps · Command+PgUp/PgDn or LT/RT at least %2 Mbps") :
+                               qsTr("←/→ one step · PgUp/PgDn or LB/RB at least %1 Mbps · Ctrl+PgUp/PgDn or LT/RT at least %2 Mbps"))
                         .arg(slider.shoulderJumpKbps / 1000).arg(slider.triggerJumpKbps / 1000)
                 }
 
@@ -3678,10 +3699,11 @@ Flickable {
                     font.pointSize: 12
 
                     checked: StreamingPreferences.unlockBitrate
+                    // The slider's range no longer depends on it: never touch the bitrate here
                     onCheckedChanged: {
-                        StreamingPreferences.unlockBitrate = checked
-                        StreamingPreferences.bitrateKbps = Math.min(StreamingPreferences.bitrateKbps, slider.to)
-                        slider.showBitrate(StreamingPreferences.bitrateKbps)
+                        if (StreamingPreferences.unlockBitrate != checked) {
+                            StreamingPreferences.unlockBitrate = checked
+                        }
                     }
 
                     ToolTip.delay: 1000

@@ -178,7 +178,8 @@ covers troubleshooting and the other clients.
 1. Add and pair a host that supports PyroWave. Until Moonlight has seen such a host, the codec is not offered.
 2. Open **Settings > Basic Settings > Video codec** and choose **PyroWave (wired LAN, experimental)**.
    If the entry is missing, wait until the host shows as online on the Computers page and open Settings again.
-3. The **Video bitrate** slider now ranges from 5 to 3000 Mbps in 5 Mbps steps and moves to a default that suits
+3. The **Video bitrate** slider now ranges from 5 to 3000 Mbps (in steps that grow with the bitrate, see
+   [Video bitrate range](#video-bitrate-range)) and moves to a default that suits
    PyroWave at your resolution and frame rate; the default is never below 200 Mbps. Raise or lower
    it to fit your network. If you had set the bitrate by hand, it is kept but raised to at least
    200 Mbps; click **Use Default** to get the PyroWave default. When you choose another codec
