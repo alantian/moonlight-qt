@@ -3385,7 +3385,6 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
     }
 
     m_BwTracker.AddBytes(du->fullLength);
-    m_ActiveWndVideoStats.receivedBytes += du->fullLength;
 
     // Observe every delivered PyroWave frame before stale-frame shedding or
     // decoding. Missing detail can shimmer without dropping a whole frame.
@@ -3465,6 +3464,7 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
 
     m_ActiveWndVideoStats.totalReassemblyTimeUs += du->enqueueTimeUs - du->receiveTimeUs;
     m_ActiveWndVideoStats.receivedFrames++;
+    m_ActiveWndVideoStats.receivedBytes += du->fullLength;
     m_ActiveWndVideoStats.totalFrames++;
     if (lostPackets != 0) {
         m_ActiveWndVideoStats.pyroWaveMissingPacketFrames++;
