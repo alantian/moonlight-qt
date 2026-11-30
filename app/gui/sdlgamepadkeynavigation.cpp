@@ -138,8 +138,15 @@ void SdlGamepadKeyNavigation::onPollingTimerFired()
             const quint64 buttonId = (quint64(quint32(event.cbutton.which)) << 8) |
                                       event.cbutton.button;
             if (type == QEvent::KeyRelease && m_PressedControllerKeys.contains(buttonId)) {
+                // Release a key pressed before navigation was turned off, so it isn't left held
                 const auto key = m_PressedControllerKeys.take(buttonId);
                 sendKey(type, key.first, key.second);
+                break;
+            }
+
+            // The gamepad stays open with navigation turned off (for the sensor
+            // listener), but its buttons do nothing in the UI
+            if (!m_Prefs->uiGamepadNavigation) {
                 break;
             }
             const auto sendControllerKey = [&](Qt::Key key,
@@ -248,7 +255,15 @@ void SdlGamepadKeyNavigation::onPollingTimerFired()
     }
 
     // Dispatch at most one trigger per poll; handlers can change controller ownership.
+    // Triggers adjust focused controls (bitrate jumps), so they are navigation too: with it
+    // off, a pull only counts as held, so turning navigation back on doesn't fire it.
+    if (!m_Prefs->uiGamepadNavigation) {
+        suppressHeldTriggers();
+    }
     for (auto* gc : std::as_const(m_Gamepads)) {
+        if (!m_Prefs->uiGamepadNavigation) {
+            break;
+        }
         const auto id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(gc));
         for (auto axis : {SDL_CONTROLLER_AXIS_TRIGGERLEFT, SDL_CONTROLLER_AXIS_TRIGGERRIGHT}) {
             const QPair<SDL_JoystickID, int> trigger(id, int(axis));
@@ -267,6 +282,10 @@ void SdlGamepadKeyNavigation::onPollingTimerFired()
 
     // Handle analog sticks by polling
     for (auto gc : std::as_const(m_Gamepads)) {
+        if (!m_Prefs->uiGamepadNavigation) {
+            break;
+        }
+
         short leftX = SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_LEFTX);
         short leftY = SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_LEFTY);
         if (SDL_GetTicks() - m_LastAxisNavigationEventTime < AXIS_NAVIGATION_REPEAT_DELAY) {

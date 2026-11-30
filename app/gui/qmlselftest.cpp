@@ -192,6 +192,43 @@ int QmlSelfTest::run(QQmlApplicationEngine& engine)
         prefs->setProperty("videoCodecConfig", oldCodec);
     }
 
+    // 2c. "Navigate the UI with a gamepad" (uiGamepadNavigation) shows the stored value and
+    //     writes the preference when toggled.
+    {
+        warnings.clear();
+        StreamingPreferences* prefs = StreamingPreferences::get(&engine);
+        const QVariant oldNav = prefs->property("uiGamepadNavigation");
+        prefs->setProperty("uiGamepadNavigation", false);
+
+        QQmlComponent component(&engine, QUrl(QStringLiteral("qrc:/gui/SettingsView.qml")), QQmlComponent::PreferSynchronous);
+        waitForComponent(component);
+        std::unique_ptr<QObject> object(component.isReady() ? component.create() : nullptr);
+        pump(200);
+        QObject* check = object ? object->findChild<QObject*>(QStringLiteral("uiGamepadNavigationCheck")) : nullptr;
+        const bool shownOff = check && !check->property("checked").toBool();
+        if (check) {
+            check->setProperty("checked", true);
+        }
+        const bool storedOn = prefs->property("uiGamepadNavigation").toBool();
+        if (check) {
+            check->setProperty("checked", false);
+        }
+        const bool storedOff = !prefs->property("uiGamepadNavigation").toBool();
+        object.reset();
+        pump(50);
+        if (!check || !shownOff || !storedOn || !storedOff) {
+            printLine(QStringLiteral("FAIL gamepad UI navigation setting (checkbox %1, shown off %2, on stored %3, off stored %4)")
+                          .arg(check ? QStringLiteral("found") : QStringLiteral("missing"))
+                          .arg(shownOff).arg(storedOn).arg(storedOff));
+            failures++;
+        }
+        else {
+            printLine(QStringLiteral("PASS gamepad UI navigation setting (uigamepadnav shown and stored)"));
+        }
+
+        prefs->setProperty("uiGamepadNavigation", oldNav);
+    }
+
     // 3. Load main.qml with SettingsView as the initial page, exactly as the
     //    app pushes it, without polling hosts or checking for updates.
     {
