@@ -2538,18 +2538,9 @@ void Session::applyPendingStreamSettings()
 {
     int fps = m_PendingStreamFps;
 
-    // Same rules initialize() applies to the frame rate under VRR
+    // Same rules initialize() applies to the frame rate under VRR (Ultra Low
+    // Latency only recommends a rate in Settings; it never caps a chosen one)
     if (m_PresentationSettings.enableVrr) {
-        if (m_PresentationSettings.refreshRate > 0 && m_Preferences->ultraLowLatencyVrr) {
-            const int limit = VrrRatePolicy::ultraLowLatencyMaxFps(
-                m_PresentationSettings.refreshRate, m_PresentationSettings.ultraLowLatencyVrr);
-            if (limit > 0 && fps > limit) {
-                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                            "Ultra Low Latency VRR: requested %d FPS, cap %d FPS",
-                            fps, limit);
-                fps = limit;
-            }
-        }
         if (!VrrRatePolicy::hasAdaptiveHeadroom(fps, m_PresentationSettings.refreshRate)) {
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                         "VRR disabled for this session: %d FPS exceeds the display maximum of %d Hz; falling back to fixed pacing",

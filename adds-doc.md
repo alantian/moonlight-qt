@@ -272,10 +272,17 @@ rate is not above the stream's frame rate, Moonlight uses its normal frame pacin
 
 More settings appear once **VRR** is ticked:
 
-- **Ultra Low Latency VRR** is off by default. On Windows 11, SteamOS 3.10+ Gaming Mode, and Wayland
-  desktops whose Vulkan driver supports it, it saves about two frames of latency and caps the frame rate slightly below the refresh rate
-  (116 FPS on a 120 Hz display). On other systems, or when the display doesn't qualify, it has no
-  effect: the stream uses standard VRR at your chosen frame rate.
+- **Ultra Low Latency VRR** is off by default. It uses scheduled low-latency presentation on
+  Windows 11, on an external Mac VRR display in native fullscreen with the Metal renderer (**Renderer** set
+  to **Automatic (Recommended)** or **Metal**), on SteamOS 3.10 or later (Desktop Mode also needs compositor commit
+  timing), and on Linux Wayland displays that support scheduled Vulkan presentation. Ticking it
+  switches the frame rate from the display's refresh rate to a rate just below it (116 FPS on a
+  120 Hz display, listed as "116 FPS (Ultra Low Latency)"); unticking it switches back. A custom
+  frame rate you entered is kept as it is, and any frame rate you pick is used as chosen. If the
+  system or display doesn't qualify, Moonlight shows a warning when the stream starts and uses
+  standard VRR at your chosen frame rate. On a Mac, the stream window goes to native fullscreen on
+  that display; if you move it to another display during the stream, Moonlight keeps the frame rate
+  and switches to normal frame pacing.
 - **VRR timing > Preset** offers **Low Latency**, **Balanced** (the default), **Smooth** and
   **Custom**. Low Latency keeps the buffer smallest and Smooth keeps timing steadiest. The four values
   below the preset (buffer allowance, timing target, history window and frame interval tolerance)

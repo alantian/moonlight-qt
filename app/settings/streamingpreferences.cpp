@@ -668,6 +668,12 @@ int StreamingPreferences::fpsAfterVrrToggle(int refreshHz, bool enabled) const
     return VrrRatePolicy::rateAfterVrrToggle(fps, refreshHz, enabled);
 }
 
+int StreamingPreferences::ultraLowLatencyRecommendedFps(int refreshHz) const
+{
+    // Below 60 Hz there is no recommendation (as rateAfterVrrToggle)
+    return refreshHz >= 60 ? VrrRatePolicy::vrrRateForRefresh(refreshHz) : 0;
+}
+
 int StreamingPreferences::getDefaultBitrate(int width, int height, int fps, bool yuv444)
 {
     // Don't scale bitrate linearly beyond 60 FPS. It's definitely not a linear

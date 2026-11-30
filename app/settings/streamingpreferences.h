@@ -262,6 +262,8 @@ public:
     // Return the available presets and any saved custom rate.
     Q_INVOKABLE QVariantList getFpsChoices(const QVariantList& refreshRates, int fpsLimit = 0) const;
     Q_INVOKABLE int fpsAfterVrrToggle(int refreshHz, bool enabled) const;
+    // Rate Ultra Low Latency VRR recommends for a display (116 FPS at 120 Hz)
+    Q_INVOKABLE int ultraLowLatencyRecommendedFps(int refreshHz) const;
 
     // Name sent to the host as clientName on launch/resume
     // (custom name if set, otherwise this device's hostname)

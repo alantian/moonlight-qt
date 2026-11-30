@@ -605,18 +605,66 @@ Flickable {
                             return indexToAdd
                         }
 
-                        function reinitialize() {
-                            // Add native refresh rate for all attached displays
-                            var done = false
-                            for (var displayIndex = 0; !done; displayIndex++) {
-                                var refreshRate = SystemProperties.getRefreshRate(displayIndex);
+                        function ultraLowLatencyActive() {
+                            return StreamingPreferences.enableVrr && StreamingPreferences.enableVsync &&
+                                   StreamingPreferences.ultraLowLatencyVrr
+                        }
+
+                        function getRefreshRates() {
+                            var refreshRates = []
+                            for (var displayIndex = 0; ; displayIndex++) {
+                                var refreshRate = SystemProperties.getRefreshRate(displayIndex)
                                 if (refreshRate === 0) {
                                     // Exceeded max count of displays
-                                    done = true
                                     break
                                 }
+                                refreshRates.push(refreshRate)
+                            }
+                            return refreshRates
+                        }
 
-                                addRefreshRateOrdered(fpsListModel, refreshRate, qsTr("%1 FPS").arg(refreshRate), false)
+                        // Ultra Low Latency VRR recommends a rate just below the fastest
+                        // display's refresh (116 FPS at 120 Hz) when it is turned on, and
+                        // restores the refresh rate when it is turned off. Explicit custom
+                        // rates are never changed.
+                        function applyUltraLowLatencyRecommendation(enabled) {
+                            if (!StreamingPreferences.customFps) {
+                                var fastestRefresh = Math.max.apply(null, getRefreshRates())
+                                if (isFinite(fastestRefresh) && fastestRefresh > 0) {
+                                    var targetFps = StreamingPreferences.fpsAfterVrrToggle(fastestRefresh, enabled)
+                                    if (targetFps !== StreamingPreferences.fps) {
+                                        StreamingPreferences.fps = targetFps
+                                        if (StreamingPreferences.autoAdjustBitrate) {
+                                            StreamingPreferences.bitrateKbps = slider.defaultBitrate()
+                                            slider.showBitrate(StreamingPreferences.bitrateKbps)
+                                        }
+                                    }
+                                }
+                            }
+                            reinitialize()
+                        }
+
+                        function reinitialize() {
+                            // Rebuild from the fixed presets, so the Ultra Low Latency
+                            // entries follow the current settings
+                            fpsListModel.clear()
+                            fpsListModel.append({ "text": qsTr("30 FPS"), "video_fps": "30", "is_custom": false })
+                            fpsListModel.append({ "text": qsTr("60 FPS"), "video_fps": "60", "is_custom": false })
+
+                            // Add native refresh rate for all attached displays
+                            var refreshRates = getRefreshRates()
+                            for (var r = 0; r < refreshRates.length; r++) {
+                                addRefreshRateOrdered(fpsListModel, refreshRates[r], qsTr("%1 FPS").arg(refreshRates[r]), false)
+                            }
+
+                            // Add the recommended Ultra Low Latency rate for each display
+                            if (ultraLowLatencyActive()) {
+                                for (var u = 0; u < refreshRates.length; u++) {
+                                    var ullFps = StreamingPreferences.ultraLowLatencyRecommendedFps(refreshRates[u])
+                                    if (ullFps > 0) {
+                                        addRefreshRateOrdered(fpsListModel, ullFps, qsTr("%1 FPS (Ultra Low Latency)").arg(ullFps), false)
+                                    }
+                                }
                             }
 
                             var saved_fps = StreamingPreferences.fps
@@ -1999,7 +2047,12 @@ Flickable {
                         enabled: StreamingPreferences.enableVsync
                         checked: StreamingPreferences.enableVrr
                         onToggled: {
+                            var ullWasActive = fpsComboBox.ultraLowLatencyActive()
                             StreamingPreferences.enableVrr = checked
+                            if (StreamingPreferences.ultraLowLatencyVrr &&
+                                    ullWasActive !== fpsComboBox.ultraLowLatencyActive()) {
+                                fpsComboBox.applyUltraLowLatencyRecommendation(fpsComboBox.ultraLowLatencyActive())
+                            }
                         }
 
                         ToolTip.delay: 1000
@@ -2021,7 +2074,10 @@ Flickable {
                     visible: StreamingPreferences.enableVrr
                     enabled: StreamingPreferences.enableVsync && StreamingPreferences.enableVrr
                     checked: StreamingPreferences.ultraLowLatencyVrr
-                    onToggled: StreamingPreferences.ultraLowLatencyVrr = checked
+                    onToggled: {
+                        StreamingPreferences.ultraLowLatencyVrr = checked
+                        fpsComboBox.applyUltraLowLatencyRecommendation(fpsComboBox.ultraLowLatencyActive())
+                    }
 
                     ToolTip.delay: 1000
                     ToolTip.timeout: 10000
