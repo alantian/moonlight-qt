@@ -34,6 +34,26 @@ The driver runs only while a stream is active. Between streams the controller is
 mode (keyboard/mouse emulation), so it keeps working on the desktop and in Moonlight's menus. At
 stream end the driver stops the motors and both pad engines and switches lizard mode back on.
 
+### What the driver path does not do
+
+The driver sends its reports to the host itself, so the gamepad features Moonlight applies to SDL
+controllers do not all apply to a Steam Controller driven this way:
+
+| Feature | With the driver |
+|---|---|
+| Quit combo Start+Select+L1+R1 (Menu+View+L1+R1) | works (also cancels a reconnect in progress); off with `NO_GAMEPAD_QUIT=1` as for other pads |
+| Auto-reconnect / in-stream resolution change | the controller is announced to the new host session again |
+| In-stream menu | cannot be opened or navigated from the Steam Controller (use another pad, the keyboard shortcut or the mouse); while it is open the Steam Controller's input is held back |
+| Stats / frametime graph gamepad combos (Select+L1+R1+X / +Y) | not available; they reach the host as ordinary buttons |
+| "Swap A/B and X/Y gamepad buttons" | not applied |
+| Mouse emulation (long-press Start) | not available |
+| "Press controller B to cancel" in the reconnect overlay | B does nothing; use the quit combo or Esc |
+
+If Moonlight crashes or is killed during a stream, lizard mode is **not** restored: the driver
+disables the firmware's Steam watchdog (setting 71) so the link settings survive between
+keep-alives, and nothing switches keyboard/mouse emulation back on. Unplug and replug the
+controller (cable or puck), power-cycle it, or start Steam.
+
 ## Before the first stream
 
 **A client PC running Steam owns the controller first.** Steam opens the same vendor HID
@@ -172,7 +192,9 @@ Steam confused. Update firmware with the controller connected directly to a PC r
 Steam slots share the sixteen player slots and the gamepad mask with SDL controllers, so the host
 sees one mask. In multi-controller mode a Steam controller takes the next free slot; in
 single-controller mode it is player 1 like every other pad, but its input is not merged with
-other pads (as in the Android client).
+other pads (as in the Android client): with an SDL pad connected at the same time, both send
+complete states for player 1 and overwrite each other. Use one controller at a time in
+single-controller mode, or turn multi-controller mode on.
 
 ## Host side
 
