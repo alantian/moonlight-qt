@@ -3122,7 +3122,7 @@ Flickable {
 
                 Label {
                     width: parent.width
-                    text: qsTr("Steam Controller: grip buttons")
+                    text: qsTr("Steam Controller: grip buttons (L4 L5 R4 R5)")
                     font.pointSize: 12
                     wrapMode: Text.Wrap
                     enabled: steamControllerCheck.checked
@@ -3150,11 +3150,11 @@ Flickable {
                     model: ListModel {
                         id: steamControllerGripsListModel
                         ListElement {
-                            text: qsTr("Paddles 1-4 (Xbox Elite style)")
+                            text: qsTr("Paddles 1–4 (Xbox Elite style)")
                             val: StreamingPreferences.SCG_PADDLES
                         }
                         ListElement {
-                            text: qsTr("DualShock extras (Share, touchpad click, L3, R3)")
+                            text: qsTr("DualShock extras: L4 Share, R4 touchpad click, L5 L3, R5 R3")
                             val: StreamingPreferences.SCG_DS4
                         }
                         ListElement {
@@ -3171,7 +3171,7 @@ Flickable {
 
                 Label {
                     width: parent.width
-                    text: qsTr("Steam Controller: hold host rumble for")
+                    text: qsTr("Steam Controller: rumble hold limit")
                     font.pointSize: 12
                     wrapMode: Text.Wrap
                     enabled: steamControllerCheck.checked
@@ -3197,23 +3197,23 @@ Flickable {
                     model: ListModel {
                         id: steamControllerRumbleHoldListModel
                         ListElement {
-                            text: qsTr("250 ms")
+                            text: qsTr("0.25 s")
                             val: 250
                         }
                         ListElement {
-                            text: qsTr("500 ms (default)")
+                            text: qsTr("0.5 s (default)")
                             val: 500
                         }
                         ListElement {
-                            text: qsTr("1 second")
+                            text: qsTr("1 s")
                             val: 1000
                         }
                         ListElement {
-                            text: qsTr("2 seconds")
+                            text: qsTr("2 s")
                             val: 2000
                         }
                         ListElement {
-                            text: qsTr("Unlimited (the host sends the stop)")
+                            text: qsTr("Until the host says stop")
                             val: 0
                         }
                     }
@@ -3225,7 +3225,7 @@ Flickable {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 5000
                     ToolTip.visible: hovered
-                    ToolTip.text: qsTr("A rumble from the host is refreshed on the controller every 40 ms until this time passes, then the motors stop; choose Unlimited only when the host reliably sends a stop.")
+                    ToolTip.text: qsTr("A rumble from the host is refreshed on the controller every 40 ms until this time passes, then the motors stop; choose \"Until the host says stop\" only when the host reliably sends a stop.")
                 }
 
                 CheckBox {
@@ -3233,7 +3233,7 @@ Flickable {
                     hoverEnabled: true
                     width: parent.width
                     enabled: steamControllerCheck.checked
-                    text: qsTr("Steam Controller: stretch the sticks to the rim")
+                    text: qsTr("Steam Controller: stretch sticks to a full circle")
                     font.pointSize: 12
                     checked: StreamingPreferences.steamControllerStickStretch
                     onCheckedChanged: {
@@ -3274,7 +3274,7 @@ Flickable {
                     model: ListModel {
                         id: steamControllerHapticBoostListModel
                         ListElement {
-                            text: qsTr("Off (as Steam sends it)")
+                            text: qsTr("As the host sends it (default)")
                             val: 0
                         }
                         ListElement {
@@ -3329,19 +3329,19 @@ Flickable {
                     model: ListModel {
                         id: steamControllerHapticPulseScaleListModel
                         ListElement {
-                            text: qsTr("100% (as Steam sends it)")
+                            text: qsTr("As the host sends it (default)")
                             val: 100
                         }
                         ListElement {
-                            text: qsTr("150%")
+                            text: qsTr("1.5x")
                             val: 150
                         }
                         ListElement {
-                            text: qsTr("200%")
+                            text: qsTr("2x")
                             val: 200
                         }
                         ListElement {
-                            text: qsTr("300%")
+                            text: qsTr("3x")
                             val: 300
                         }
                     }
@@ -3358,7 +3358,7 @@ Flickable {
 
                 Label {
                     width: parent.width
-                    text: qsTr("Steam Controller over Bluetooth LE: haptic master gain")
+                    text: qsTr("Steam Controller over Bluetooth LE: haptic master gain (experimental)")
                     font.pointSize: 12
                     wrapMode: Text.Wrap
                     enabled: steamControllerCheck.checked
@@ -3384,7 +3384,7 @@ Flickable {
                     model: ListModel {
                         id: steamControllerHapticMasterGainListModel
                         ListElement {
-                            text: qsTr("Off (not written)")
+                            text: qsTr("Firmware default (default)")
                             val: 0
                         }
                         ListElement {

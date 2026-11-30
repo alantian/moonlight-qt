@@ -70,12 +70,12 @@ through SDL's hidapi, over USB and over Bluetooth LE alike.
 | Drive a Steam Controller (2026) directly (USB, wireless puck or Bluetooth LE) | off (opt-in) | `steamcontrollerdriver`, `--steam-controller` / `--no-steam-controller` |
 | Gyro and accelerometer | on | `steamcontrollermotion`, `--[no-]steam-controller-motion` |
 | Trackpads as DualShock touchpad halves | on | `steamcontrollersplitpads`, `--[no-]steam-controller-split-pads` |
-| Grip buttons: paddles / DualShock extras / off | paddles | `steamcontrollergrips` (0/1/2), `--steam-controller-grips paddles|ds4|off` |
-| Hold host rumble for 250 ms / 500 ms / 1 s / 2 s / unlimited | 500 ms | `steamcontrollerrumblehold` (ms, 0 = unlimited), `--steam-controller-rumble-hold <ms>` |
-| Stretch the sticks to the rim | off | `steamcontrollerstickstretch`, `--[no-]steam-controller-stick-stretch` |
-| Over Bluetooth LE: pad click boost (off / +6 / +12 / +20 dB) | off | `steamcontrollerhapticboost` (dB), `--steam-controller-haptic-boost <dB>` |
-| Over Bluetooth LE: pad slide pulse length (100 / 150 / 200 / 300 %) | 100 % | `steamcontrollerhapticpulsescale` (percent), `--steam-controller-haptic-pulse-scale <percent>` |
-| Over Bluetooth LE: haptic master gain (off / +6 / +12 dB) | off | `steamcontrollerhapticmastergain` (dB, 0 = not written), `--steam-controller-haptic-master-gain <dB>` |
+| Grip buttons (L4 L5 R4 R5): paddles / DualShock extras / off | paddles | `steamcontrollergrips` (0/1/2), `--steam-controller-grips paddles|ds4|off` |
+| Rumble hold limit: 0.25 s / 0.5 s / 1 s / 2 s / until the host says stop | 0.5 s | `steamcontrollerrumblehold` (ms, 0 = unlimited), `--steam-controller-rumble-hold <ms>` |
+| Stretch sticks to a full circle | off | `steamcontrollerstickstretch`, `--[no-]steam-controller-stick-stretch` |
+| Over Bluetooth LE: pad click boost (as the host sends it / +6 / +12 / +20 dB) | as sent | `steamcontrollerhapticboost` (dB), `--steam-controller-haptic-boost <dB>` |
+| Over Bluetooth LE: pad slide pulse length (as the host sends it / 1.5x / 2x / 3x) | as sent | `steamcontrollerhapticpulsescale` (percent), `--steam-controller-haptic-pulse-scale <percent>` |
+| Over Bluetooth LE: haptic master gain (experimental; firmware default / +6 / +12 dB) | firmware default | `steamcontrollerhapticmastergain` (dB, 0 = not written), `--steam-controller-haptic-master-gain <dB>` |
 
 - Split pads sends the left pad as finger 0 in the left half and the right pad as finger 1 in the
   right half of touchpad 0, which a DualShock 4 emulation splits back into "left pad"/"right pad".
