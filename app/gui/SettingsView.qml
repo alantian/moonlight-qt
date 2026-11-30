@@ -772,7 +772,7 @@ Flickable {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 8000
                     ToolTip.visible: hovered && slider.pyroWave
-                    ToolTip.text: qsTr("PyroWave is a GPU wavelet codec. It needs a wired connection with hundreds of Mbps to spare and a host with PyroWave support; other hosts fall back to H.264. On Linux, GPU readback and upload may limit frame rate.")
+                    ToolTip.text: qsTr("PyroWave is a GPU wavelet codec. It needs a wired connection with hundreds of Mbps to spare and a host with PyroWave support; other hosts fall back to H.264, or to HEVC or AV1 when HDR is on. On Linux, GPU readback and upload may limit frame rate.")
                 }
 
                 CheckBox {
@@ -814,7 +814,9 @@ Flickable {
                     width: parent.width
                     id: bitrateDesc
                     text: qsTr("Lower the bitrate on slower connections. Raise the bitrate to increase image quality.") + "\n" +
-                          qsTr("On hosts that support it (Vibeshine), use Ctrl+Alt+Shift+Up/Down or the gamepad stream menu (Select+L1+R1+A) to change the bitrate while streaming.")
+                          (Qt.platform.os === "osx" ?
+                               qsTr("On hosts that support it (Vibeshine), use Control+Option+Shift+Up/Down or the gamepad stream menu (Select+L1+R1+A) to change the bitrate while streaming.") :
+                               qsTr("On hosts that support it (Vibeshine), use Ctrl+Alt+Shift+Up/Down or the gamepad stream menu (Select+L1+R1+A) to change the bitrate while streaming."))
                     font.pointSize: 9
                     wrapMode: Text.Wrap
                 }
@@ -856,7 +858,8 @@ Flickable {
 
                         // Coarse editing (Nonary 5f403602): ←/→ keep the fine
                         // step; PgUp/PgDn or LB/RB jump 10 Mbps, Ctrl+PgUp/PgDn
-                        // or LT/RT jump 100 Mbps.
+                        // (Command on macOS: Qt maps it to ControlModifier) or
+                        // LT/RT jump 100 Mbps.
                         readonly property int shoulderJumpKbps: 10000
                         readonly property int triggerJumpKbps: 100000
                         function jump(amount) {
@@ -927,7 +930,9 @@ Flickable {
                     visible: slider.activeFocus
                     font.pointSize: 9
                     wrapMode: Text.Wrap
-                    text: qsTr("←/→ %1 Mbps · PgUp/PgDn or LB/RB %2 Mbps · Ctrl+PgUp/PgDn or LT/RT %3 Mbps")
+                    text: (Qt.platform.os === "osx" ?
+                               qsTr("←/→ %1 Mbps · PgUp/PgDn or LB/RB %2 Mbps · Command+PgUp/PgDn or LT/RT %3 Mbps") :
+                               qsTr("←/→ %1 Mbps · PgUp/PgDn or LB/RB %2 Mbps · Ctrl+PgUp/PgDn or LT/RT %3 Mbps"))
                         .arg(slider.stepSize / 1000).arg(slider.shoulderJumpKbps / 1000).arg(slider.triggerJumpKbps / 1000)
                 }
 
@@ -1924,8 +1929,8 @@ Flickable {
                     ToolTip.timeout: 10000
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("On supported systems, saves about 2 frames of presentation latency on average compared with standard VRR.") + "\n\n" +
-                                  qsTr("Uses low-latency presentation on supported Windows 11 systems and SteamOS 3.10 or later in Gaming Mode. Your VRR timing profile still controls Moonlight's adaptive buffer.") + "\n\n" +
-                                  qsTr("Caps a 120 Hz display at 116 FPS when supported. Other setups use five-sixths of the refresh rate and keep their configured buffer.")
+                                  qsTr("Uses low-latency presentation on supported Windows 11 systems, SteamOS 3.10 or later in Gaming Mode, and Wayland desktops whose Vulkan driver supports it. Your VRR timing profile still controls Moonlight's adaptive buffer.") + "\n\n" +
+                                  qsTr("Caps a 120 Hz display at 116 FPS when supported. If low-latency presentation is unavailable, standard VRR and the configured buffer are used, with no frame rate cap.")
                 }
 
                 VrrTimingSettings {
@@ -2813,7 +2818,9 @@ Flickable {
                     ToolTip.timeout: 10000
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("This enables seamless mouse control without capturing the client's mouse cursor. It is ideal for remote desktop usage but will not work in most games.") + " " +
-                                  qsTr("You can toggle this while streaming using Ctrl+Alt+Shift+M.") + "\n\n" +
+                                  (Qt.platform.os == "osx" ?
+                                       qsTr("You can toggle this while streaming using Control+Option+Shift+M.") :
+                                       qsTr("You can toggle this while streaming using Ctrl+Alt+Shift+M.")) + "\n\n" +
                                   qsTr("NOTE: Due to a bug in GeForce Experience, this option may not work properly if your host PC has multiple monitors.")
                 }
 
@@ -3653,7 +3660,9 @@ Flickable {
                     ToolTip.timeout: 5000
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Display real-time stream performance information while streaming.") + "\n\n" +
-                                  qsTr("You can toggle it at any time while streaming using Ctrl+Alt+Shift+S or Select+L1+R1+X.") + "\n\n" +
+                                  (Qt.platform.os == "osx" ?
+                                       qsTr("You can toggle it at any time while streaming using Control+Option+Shift+S or Select+L1+R1+X.") :
+                                       qsTr("You can toggle it at any time while streaming using Ctrl+Alt+Shift+S or Select+L1+R1+X.")) + "\n\n" +
                                   qsTr("Vibeshine hosts with hardware metrics enabled also report their CPU/GPU/encoder load here.") + "\n\n" +
                                   qsTr("The performance overlay is not supported on Steam Link or Raspberry Pi.")
                 }
@@ -3672,7 +3681,9 @@ Flickable {
                     ToolTip.timeout: 10000
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Shows planned, submitted and displayed frame intervals in separate lanes during VRR streaming, so you can see where a stutter starts. Variation under 1 ms is drawn flat.") + "\n\n" +
-                                  qsTr("You can toggle it at any time while streaming using Ctrl+Alt+Shift+F or Select+L1+R1+Y (Triangle).")
+                                  (Qt.platform.os === "osx" ?
+                                       qsTr("You can toggle it at any time while streaming using Control+Option+Shift+F or Select+L1+R1+Y (Triangle).") :
+                                       qsTr("You can toggle it at any time while streaming using Ctrl+Alt+Shift+F or Select+L1+R1+Y (Triangle)."))
                 }
             }
         }

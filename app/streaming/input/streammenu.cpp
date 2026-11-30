@@ -142,7 +142,9 @@ void SdlInputHandler::openStreamMenu()
 
     m_StreamMenuOpen = true;
     m_StreamMenuPage = StreamMenuPage::Main;
-    // Start on Cancel, so a repeated combo or a double-tap of A never disconnects
+    // Start on Cancel, so a repeated combo or a double-tap of A never disconnects.
+    // On runtime-bitrate hosts the untouched default moves to Increase Bitrate
+    // (see renderStreamMenu()), which is equally harmless.
     m_StreamMenuSelectedItem = StreamMenuItem::Cancel;
     m_StreamMenuSelectedValue = 0;
     m_StreamMenuSelectionTouched = false;
