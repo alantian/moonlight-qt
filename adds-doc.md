@@ -281,8 +281,9 @@ More settings appear once **VRR** is ticked:
   frame rate you entered is kept as it is, and any frame rate you pick is used as chosen. If the
   system or display doesn't qualify, Moonlight shows a warning when the stream starts and uses
   standard VRR at your chosen frame rate. On a Mac, the stream window goes to native fullscreen on
-  that display; if you move it to another display during the stream, Moonlight keeps the frame rate
-  and switches to normal frame pacing.
+  that display; if you leave fullscreen or move it to another display during the stream, Moonlight
+  keeps the frame rate and switches to normal frame pacing for the rest of the stream. Turning
+  **V-Sync** or **VRR** off switches the frame rate back like unticking Ultra Low Latency VRR.
 - **VRR timing > Preset** offers **Low Latency**, **Balanced** (the default), **Smooth** and
   **Custom**. Low Latency keeps the buffer smallest and Smooth keeps timing steadiest. The four values
   below the preset (buffer allowance, timing target, history window and frame interval tolerance)

@@ -2014,7 +2014,13 @@ Flickable {
                         font.pointSize:  12
                         checked: StreamingPreferences.enableVsync
                         onCheckedChanged: {
+                            var ullWasActive = fpsComboBox.ultraLowLatencyActive()
                             StreamingPreferences.enableVsync = checked
+                            // Ultra Low Latency VRR needs V-Sync: keep its frame rate
+                            // recommendation in step, as the VRR checkbox does
+                            if (ullWasActive !== fpsComboBox.ultraLowLatencyActive()) {
+                                fpsComboBox.applyUltraLowLatencyRecommendation(fpsComboBox.ultraLowLatencyActive())
+                            }
                         }
 
                         ToolTip.delay: 1000
