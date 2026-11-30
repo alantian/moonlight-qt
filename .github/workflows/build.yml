@@ -36,6 +36,21 @@ jobs:
             -pthread -o build-tst_steamcontroller
           ./build-tst_steamcontroller
 
+  # moonlight:// link parser rules (host/app validation); the host vectors are shared with
+  # the Android and iOS clients.
+  test-deeplink:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Test the moonlight:// link parser
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qt6-base-dev qt6-base-dev-tools
+          mkdir build-tst_deeplink && cd build-tst_deeplink
+          /usr/lib/qt6/bin/qmake ../tests/deeplink/deeplink.pro
+          make -j"$(nproc)"
+          ./tst_deeplinkparser
+
   setup:
     runs-on: ubuntu-latest
     outputs:

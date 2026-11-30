@@ -423,11 +423,13 @@ A link of this form starts a stream from a browser, a launcher or a script:
 moonlight://stream?host=<host>&app=<app name>
 ```
 
-- `host` is the PC's name as shown in Moonlight, its address, or its UUID. A name works only if it
-  starts with a letter or digit and contains only the letters A-Z, digits, dots, hyphens and
-  underscores (no spaces, no accented or other letters); otherwise use the address or the UUID. A link with any other name fails with
-  "Invalid moonlight:// link", followed by this rule.
-  If two paired PCs share the name, use the UUID.
+- `host` is the PC's name as shown in Moonlight, its address, or its UUID. A name may have up to 64
+  characters, including spaces and accented or other letters, but no control characters and none of
+  `/ \ ? # @`. It must match the name of a paired PC exactly (upper/lower case does not matter). Encode
+  spaces and other special characters with `%`, for example `host=Gaming%20PC`, or `host=B%C3%BCro`
+  for "Büro". A link that breaks this rule fails with "Invalid moonlight:// link", followed by the
+  rule. If two paired PCs share the name, Moonlight says "More than one paired computer matches …";
+  use the UUID instead.
 - `app` is the app's name as shown in Moonlight. Encode spaces as `%20`, for example
   `moonlight://stream?host=gaming-pc&app=Steam%20Big%20Picture`.
 

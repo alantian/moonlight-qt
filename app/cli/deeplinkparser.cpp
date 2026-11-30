@@ -8,15 +8,35 @@
 
 namespace {
 
-// Host names, IPv4/IPv6 literals (optionally bracketed, with zone id) and
-// UUIDs only. Notably no leading '-', whitespace or shell/option syntax.
-// PC names with spaces or non-ASCII letters are rejected on purpose (same
-// rule as the Android and iOS clients); such PCs are linked by address or
-// UUID, which the error message and adds-doc.md explain.
+// The host is only ever matched against the locally paired PCs (UUID, then
+// name, then address; see ComputerSeeker::findPairedComputers) and passed after
+// "--", never contacted as a new address. Same rule on the Android and iOS
+// clients (DeepLinkParser.java, MainFrameViewController.m):
+//  - a paired PC's name: 1-64 characters (code points), no control characters
+//    (U+0000-U+001F, U+007F) and none of / \ ? # @ (spaces and non-ASCII are fine),
+//  - or, for long DNS names, the address rule: starts with a letter, digit or
+//    '[', then only letters, digits and . _ : % - [ ], up to 253 characters.
+bool isValidPcName(const QString& host)
+{
+    const auto codePoints = host.toUcs4();
+    if (codePoints.isEmpty() || codePoints.size() > 64) {
+        return false;
+    }
+    for (uint c : codePoints) {
+        if (c < 0x20 || c == 0x7F || c == '/' || c == '\\' || c == '?' || c == '#' || c == '@') {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool isValidHost(const QString& host)
 {
-    static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9\\[][A-Za-z0-9._:%\\-\\[\\]]*$"));
-    return !host.isEmpty() && host.size() <= 253 && re.match(host).hasMatch();
+    static const QRegularExpression addressRe(QStringLiteral("^[A-Za-z0-9\\[][A-Za-z0-9._:%\\-\\[\\]]*$"));
+    if (host.isEmpty() || host.size() > 253) {
+        return false;
+    }
+    return isValidPcName(host) || addressRe.match(host).hasMatch();
 }
 
 // App names are free text, but reject control characters and absurd lengths
