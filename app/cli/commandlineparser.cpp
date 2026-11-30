@@ -537,7 +537,12 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
     // 3000 Mbps for PyroWave, 2000 Mbps for the other codecs
     if (parser.isSet("bitrate")) {
         const int maxBitrateKbps = isPyroWave ? 3000000 : 2000000;
-        if (!inRange(preferences->bitrateKbps, 500, maxBitrateKbps)) {
+        if (!isPyroWave && preferences->bitrateKbps > maxBitrateKbps) {
+            // Sunshine/Vibeshine overflow an int bps value above ~2147 Mbps for these codecs
+            fprintf(stderr, "Warning: Bitrate is above the supported maximum for this codec (%d Kbps). The host may fail to start the stream!\n",
+                    maxBitrateKbps);
+        }
+        else if (!inRange(preferences->bitrateKbps, 500, maxBitrateKbps)) {
             fprintf(stderr, "Warning: Bitrate is out of the supported range (500 - %d Kbps). Performance may suffer!\n",
                     maxBitrateKbps);
         }
