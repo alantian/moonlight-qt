@@ -814,7 +814,9 @@ Flickable {
                     width: parent.width
                     id: bitrateDesc
                     text: qsTr("Lower the bitrate on slower connections. Raise the bitrate to increase image quality.") + "\n" +
-                          qsTr("On hosts that support it (Vibeshine), use Ctrl+Alt+Shift+Up/Down or the gamepad stream menu (Select+L1+R1+A) to change the bitrate while streaming.")
+                          (Qt.platform.os === "osx" ?
+                               qsTr("On hosts that support it (Vibeshine), use Control+Option+Shift+Up/Down or the gamepad stream menu (Select+L1+R1+A) to change the bitrate while streaming.") :
+                               qsTr("On hosts that support it (Vibeshine), use Ctrl+Alt+Shift+Up/Down or the gamepad stream menu (Select+L1+R1+A) to change the bitrate while streaming."))
                     font.pointSize: 9
                     wrapMode: Text.Wrap
                 }
@@ -856,7 +858,8 @@ Flickable {
 
                         // Coarse editing (Nonary 5f403602): ←/→ keep the fine
                         // step; PgUp/PgDn or LB/RB jump 10 Mbps, Ctrl+PgUp/PgDn
-                        // or LT/RT jump 100 Mbps.
+                        // (Command on macOS: Qt maps it to ControlModifier) or
+                        // LT/RT jump 100 Mbps.
                         readonly property int shoulderJumpKbps: 10000
                         readonly property int triggerJumpKbps: 100000
                         function jump(amount) {
@@ -927,7 +930,9 @@ Flickable {
                     visible: slider.activeFocus
                     font.pointSize: 9
                     wrapMode: Text.Wrap
-                    text: qsTr("←/→ %1 Mbps · PgUp/PgDn or LB/RB %2 Mbps · Ctrl+PgUp/PgDn or LT/RT %3 Mbps")
+                    text: (Qt.platform.os === "osx" ?
+                               qsTr("←/→ %1 Mbps · PgUp/PgDn or LB/RB %2 Mbps · Command+PgUp/PgDn or LT/RT %3 Mbps") :
+                               qsTr("←/→ %1 Mbps · PgUp/PgDn or LB/RB %2 Mbps · Ctrl+PgUp/PgDn or LT/RT %3 Mbps"))
                         .arg(slider.stepSize / 1000).arg(slider.shoulderJumpKbps / 1000).arg(slider.triggerJumpKbps / 1000)
                 }
 
@@ -3676,7 +3681,9 @@ Flickable {
                     ToolTip.timeout: 10000
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Shows planned, submitted and displayed frame intervals in separate lanes during VRR streaming, so you can see where a stutter starts. Variation under 1 ms is drawn flat.") + "\n\n" +
-                                  qsTr("You can toggle it at any time while streaming using Ctrl+Alt+Shift+F or Select+L1+R1+Y (Triangle).")
+                                  (Qt.platform.os === "osx" ?
+                                       qsTr("You can toggle it at any time while streaming using Control+Option+Shift+F or Select+L1+R1+Y (Triangle).") :
+                                       qsTr("You can toggle it at any time while streaming using Ctrl+Alt+Shift+F or Select+L1+R1+Y (Triangle)."))
                 }
             }
         }
