@@ -26,6 +26,8 @@ public:
     // Stops the threads, runs the stop sequence on every connected slot and closes the devices.
     ~SteamControllerRunner();
 
+    // False when SDL_hid_init() failed: there is no manager and manager() must not be called.
+    bool available() const { return m_Manager != nullptr; }
     SteamControllerManager& manager() { return *m_Manager; }
     // Hot-plug hint from the main thread (SDL joystick add/remove); the 2 s timer covers the rest.
     void requestRescan();

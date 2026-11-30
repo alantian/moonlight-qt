@@ -1423,7 +1423,8 @@ void SdlInputHandler::handleSteamControllerEvent(SDL_UserEvent* event)
 #if HAVE_STEAM_CONTROLLER_DRIVER
     int linkId, generation, kind;
     SteamControllerHost::unpackEvent(event->data1, event->data2, linkId, generation, kind);
-    if (m_SteamController == nullptr) {
+    if (m_SteamController == nullptr || !m_SteamController->available()) {
+        // No manager (SDL_hid_init() failed): no link can have sent this
         return;
     }
     if (kind == SteamControllerHost::LinkConnected) {
