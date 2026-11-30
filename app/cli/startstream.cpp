@@ -191,7 +191,7 @@ public:
     static QString invalidLinkMessage()
     {
         return QObject::tr("Invalid moonlight:// link. Only moonlight://stream?host=…&app=… links are supported.") + "\n\n" +
-               QObject::tr("The host must be the PC's address, its UUID, or a name made only of the letters A-Z, digits, dots, hyphens and underscores. For a PC whose name has spaces or other characters, use its address or UUID.");
+               QObject::tr("The host must be the PC's address, its UUID, or a name that starts with a letter or digit and contains only letters A-Z, digits, dots, hyphens and underscores. For a PC whose name has spaces or other characters, use its address or UUID.");
     }
 
     static QString streamActiveMessage()
