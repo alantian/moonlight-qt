@@ -10,6 +10,9 @@ namespace {
 
 // Host names, IPv4/IPv6 literals (optionally bracketed, with zone id) and
 // UUIDs only. Notably no leading '-', whitespace or shell/option syntax.
+// PC names with spaces or non-ASCII letters are rejected on purpose (same
+// rule as the Android and iOS clients); such PCs are linked by address or
+// UUID, which the error message and adds-doc.md explain.
 bool isValidHost(const QString& host)
 {
     static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9\\[][A-Za-z0-9._:%\\-\\[\\]]*$"));
