@@ -53,6 +53,7 @@
 
 #ifdef Q_OS_DARWIN
 #include <QFileOpenEvent>
+#include <QProcess>
 #include <QUrl>
 #include <QEvent>
 #endif
@@ -970,6 +971,37 @@ int main(int argc, char *argv[])
         if (!filter.m_Url.isEmpty()) {
             launchArgs = QStringList{ launchArgs.value(0), filter.m_Url };
         }
+    }
+
+    // A link opened while Moonlight is already running is delivered to this
+    // process as another QFileOpenEvent. Hand it to a new instance, which is
+    // what happens on Windows and Linux, so it gets the same validation and
+    // confirmation as a link that launched Moonlight. The URL is passed as a
+    // single argument (no shell) and starts with "moonlight:", so it can't be
+    // taken as an option.
+    {
+        class LateFileOpenEventFilter : public QObject
+        {
+        public:
+            using QObject::QObject;
+
+            bool eventFilter(QObject* obj, QEvent* event) override
+            {
+                if (event->type() == QEvent::FileOpen) {
+                    const QString url = static_cast<QFileOpenEvent*>(event)->url().toString();
+                    if (DeepLinkParser::isDeepLink(url)) {
+                        if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), { url })) {
+                            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                                        "Failed to start a new instance for a deeplink");
+                        }
+                        return true;
+                    }
+                }
+                return QObject::eventFilter(obj, event);
+            }
+        };
+
+        app.installEventFilter(new LateFileOpenEventFilter(&app));
     }
 #endif
 
