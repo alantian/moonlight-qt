@@ -12,6 +12,7 @@
 
 #include <Limelight.h>
 #include <cstdint>
+#include <string>
 
 #ifndef LI_CCAP_STEAM_ATTRIBUTES
 #error "moonlight-common-c without the Steam Controller extension: build against the pinned submodule (alantian/moonlight-common-c, branch vibe)"
@@ -177,6 +178,10 @@ enum LogLevel { LogDebug = 2, LogInfo = 3, LogWarn = 4 };
 typedef void (*LogFunction)(int level, const char* message);
 void setLogFunction(LogFunction fn);
 void logf(int level, const char* format, ...);
+// A HID device path for the log. Paths can embed identifiers (a Windows Bluetooth LE HID path
+// carries the controller's Bluetooth address as 12 hex digits): only a short plain basename
+// such as "hidraw3" is shown as is, anything else as "hid#" and a 32-bit hash of the path.
+std::string logPath(const std::string& path);
 // Monotonic milliseconds for the link timers (std::chrono::steady_clock).
 uint64_t nowMs();
 

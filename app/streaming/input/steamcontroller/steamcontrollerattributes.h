@@ -38,7 +38,7 @@ struct SteamControllerAttributes {
     // The stream-log line: what was read and will reach the host.
     // The stream log line. Without serials for the info-level line: the unit and board serials
     // identify the owner's controller and are logged separately at debug level.
-    std::string describe(bool withSerials = true) const;
+    std::string describe(bool withSerials = false) const;
     // "unit serial X, board serial Y" with X and Y reduced to [A-Za-z0-9_-] (anything else the
     // device supplied becomes '_', at most 32 characters) or "n/a", so the whole value is one
     // token that SERIAL_LOG_REDACTION_PATTERN matches. The stored strings (sent to the host) are

@@ -36,6 +36,25 @@ uint64_t SteamController::nowMs() {
     return (uint64_t)duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
+std::string SteamController::logPath(const std::string& path) {
+    const size_t cut = path.find_last_of("/\\");
+    const std::string base = cut == std::string::npos ? path : path.substr(cut + 1);
+    bool plain = !base.empty() && base.size() <= 16;
+    int hexRun = 0;
+    for (char c : base) {
+        const bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+        const bool ok = hex || (c >= 'g' && c <= 'z') || (c >= 'G' && c <= 'Z') || c == '_' || c == '-' || c == '.';
+        hexRun = hex ? hexRun + 1 : 0;
+        if (!ok || hexRun >= 8) plain = false;
+    }
+    if (plain) return base;
+    uint32_t hash = 2166136261u;   // FNV-1a
+    for (unsigned char c : path) { hash ^= c; hash *= 16777619u; }
+    char text[16];
+    snprintf(text, sizeof(text), "hid#%08x", hash);
+    return text;
+}
+
 void SteamController::logf(int level, const char* fmt, ...) {
     if (!s_LogFunction) return;
     char buffer[1024];

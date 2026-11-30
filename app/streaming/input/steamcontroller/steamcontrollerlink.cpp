@@ -813,7 +813,7 @@ void SteamControllerManager::rescan(uint64_t nowMs)
             std::unique_ptr<SteamHidDevice> device = m_Transport.open(info);
             if (!device) {
                 logf(LogWarn, "Steam Controller: cannot open %s (product 0x%04x, interface %d); check the hidraw permissions (udev rule) on Linux",
-                     info.path.c_str(), info.productId, info.interfaceNumber);
+                     logPath(info.path).c_str(), info.productId, info.interfaceNumber);
                 // Open can fail temporarily while another application releases
                 // the device or permissions settle. Retry at the next bounded
                 // rescan; only a failed collection probe is cached below.
@@ -835,12 +835,12 @@ void SteamControllerManager::rescan(uint64_t nowMs)
                                       info.interfaceNumber <= 0;
                     if (!keep) {
                         logf(LogInfo, "Steam Controller: %s (product 0x%04x, interface %d, usage page 0x%04x) did not answer a feature report 1 read; not the vendor collection, left alone until it is re-enumerated",
-                             info.path.c_str(), info.productId, info.interfaceNumber, info.usagePage);
+                             logPath(info.path).c_str(), info.productId, info.interfaceNumber, info.usagePage);
                         m_RejectedPaths.push_back(info.path);
                         continue;
                     }
                     logf(LogWarn, "Steam Controller: %s (product 0x%04x, usage page 0x%04x) did not answer a feature report 1 read; kept as the Bluetooth LE controller's only hidraw node",
-                         info.path.c_str(), info.productId, info.usagePage);
+                         logPath(info.path).c_str(), info.productId, info.usagePage);
                     how = "Bluetooth LE node, feature report 1 read unanswered";
                 }
                 else {
@@ -858,7 +858,7 @@ void SteamControllerManager::rescan(uint64_t nowMs)
             auto link = std::make_shared<SteamControllerLink>(s_NextId++, opened_info, std::move(device), m_Config, m_RumbleHoldMs, m_Listener, bleSlot);
             const char* bus = info.bus == SteamHidDeviceInfo::BusBluetooth ? ", bus bluetooth" : info.bus == SteamHidDeviceInfo::BusUsb ? ", bus usb" : "";
             logf(LogInfo, "Steam Controller: opened %s (product 0x%04x, interface %d, usage page 0x%04x%s; %s) as %s",
-                 info.path.c_str(), info.productId, info.interfaceNumber, info.usagePage, bus, how, link->name().c_str());
+                 logPath(info.path).c_str(), info.productId, info.interfaceNumber, info.usagePage, bus, how, link->name().c_str());
             m_Links.push_back(link);
             opened.push_back(link);
         }

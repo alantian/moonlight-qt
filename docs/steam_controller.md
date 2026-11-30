@@ -77,7 +77,7 @@ The Bluetooth rule cannot match `idVendor`/`idProduct`: a HID-over-GATT device i
 (`0005:28DE:1303.000N`) instead. Then `sudo udevadm control --reload-rules && sudo udevadm trigger`
 and replug (or re-pair) the device. If `steam-devices` / `game-devices-udev` or Valve's
 `60-steam-input.rules` is installed it may already cover `28DE` devices, including the Bluetooth
-node. A log line `Steam Controller: cannot open /dev/hidrawN ... check the hidraw permissions
+node. A log line `Steam Controller: cannot open hidrawN ... check the hidraw permissions
 (udev rule)` means the rule is missing.
 
 **Windows and macOS** need nothing: the vendor collection has no kernel service and is opened

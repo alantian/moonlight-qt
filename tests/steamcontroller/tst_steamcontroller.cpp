@@ -284,7 +284,7 @@ static void testAttributes()
     check(a.parseStringAttribute(unit.data(), (int)unit.size()) && a.unitSerial == "FXA9962403787", "0xAE tag 1 supplies the unit serial");
     check(a.validMask == (LI_SCATTR_FIRMWARE_BUILD_TIME | LI_SCATTR_BOOTLOADER_BUILD_TIME | LI_SCATTR_BOARD_REVISION | LI_SCATTR_CAPABILITIES | LI_SCATTR_BUILD_ID | LI_SCATTR_SERIALS),
           "the real unit's four replies set six valid bits (no radio or dongle build time)");
-    std::string d = a.describe();
+    std::string d = a.describe(true);
     check(d.find("firmware build 2026-07-07 23:04Z (0x6a4d85e3), bootloader 2025-09-23") == 0 && d.find("board rev 74") != std::string::npos
           && d.find("capabilities 0x0") != std::string::npos && d.find("build id 26e1f7ef1955") != std::string::npos
           && d.find("serial FXA9962403787 (board MXA2G623065D4)") != std::string::npos && d.find("radio fw n/a, dongle fw n/a") != std::string::npos,
@@ -335,7 +335,7 @@ static void testSerialLogRedaction()
     a.boardSerial.clear();
     a.validMask |= LI_SCATTR_SERIALS;
     check(a.describeSerials() == "unit serial " + std::string(32, 'Z') + ", board serial n/a", "a logged serial is capped at 32 characters; a missing one is n/a");
-    check(a.describe().find("serial " + std::string(32, 'Z') + ",") != std::string::npos && a.unitSerial.size() == 80,
+    check(a.describe(true).find("serial " + std::string(32, 'Z') + ",") != std::string::npos && a.unitSerial.size() == 80,
           "describe() uses the same safe form and the stored serial is untouched");
 
     const std::regex pattern(SteamControllerAttributes::SERIAL_LOG_REDACTION_PATTERN);
@@ -344,6 +344,18 @@ static void testSerialLogRedaction()
     check(redact("unit serial FX A9.96:24 \xc3\xa9, board serial n/a-123") == "unit serial REDACTED, board serial REDACTED",
           "the pattern masks a raw serial with spaces, dots, colons and non-ASCII to its delimiter, and one that begins with n/a");
     check(redact("unit serial n/a, board serial n/a") == "unit serial n/a, board serial n/a", "missing serials (n/a) are left as they are");
+    a.unitSerial = "FXA9962403787";
+    check(a.describe().find("FXA9962403787") == std::string::npos && a.describe().find(", serial read,") != std::string::npos,
+          "describe() leaves the serials out unless asked for them");
+
+    // Device paths: a plain short basename is shown, anything that can carry an identifier is hashed.
+    const std::string winBle = "\\\\?\\HID#{00001812-0000-1000-8000-00805f9b34fb}_Dev_VID&0228de_PID&1303_REV&0100_e4c1f2a3b4d5#9&2a1b3c4d&0&0004#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+    std::string safe = logPath(winBle);
+    check(safe.size() == 12 && safe.compare(0, 4, "hid#") == 0 && safe.find("e4c1f2a3b4d5") == std::string::npos && safe == logPath(winBle) && safe != logPath(winBle + "x"),
+          "a Windows Bluetooth LE HID path (it embeds the Bluetooth address) is logged as a stable short hash");
+    check(logPath("/dev/hidraw3") == "hidraw3" && logPath("puck/if5") == "if5", "a Linux hidraw node is logged by its basename");
+    check(logPath("DevSrvsID:4294969993").compare(0, 4, "hid#") == 0 && logPath("/dev/e4c1f2a3b4d5").compare(0, 4, "hid#") == 0 && logPath("").compare(0, 4, "hid#") == 0,
+          "a basename with other characters or a long hex run, and an empty path, are hashed");
     check(redact("x: unit serial n/a, board serial MXA2G623065D4") == "x: unit serial n/a, board serial REDACTED", "n/a next to a real serial masks only the serial");
 }
 
@@ -535,7 +547,7 @@ static void testLink()
           "a non-vendor collection is probed once with a feature report 1 read and refused; the 0xff00 path is taken without a probe");
     check(e.connected.empty() && io.state("puck/if5")->features.empty() && io.state("puck/if5")->writes.empty(),
           "an empty receiver creates no phantom gamepads and receives no controller writes");
-    check(logCount("opened puck/if5") == 1 && logLine("opened puck/if5").find("usage page 0xff00") != std::string::npos, "what was picked is logged");
+    check(logCount("opened if5") == 1 && logLine("opened if5").find("usage page 0xff00") != std::string::npos, "what was picked is logged");
     run(m);
     check(m.links().size() == 4 && opened == 4, "a second rescan does not reopen or duplicate links");
 
@@ -778,7 +790,7 @@ static void testWired()
     run(m);
     check(m.links().size() == 1 && m.links()[0]->info().path == "wired/hidraw3" && !m.links()[0]->isPuck() && m.links()[0]->name() == "USB slot 0",
           "a cable-connected unit (PID 0x1302) is found by probing when the usage page is not the vendor page");
-    check(logCount("cannot open wired/unknown") == 1 && logCount("udev") == 1, "a device that cannot be opened is logged with the permission hint");
+    check(logCount("cannot open unknown") == 1 && logCount("udev") == 1, "a device that cannot be opened is logged with the permission hint");
     auto ws = m.links()[0]; auto wi = io.state("wired/hidraw3");
     int probes = wi->gets;
     input(*ws, state(0x42)); run(m);
@@ -1288,8 +1300,8 @@ static void testBle()
     check(a->name() == "Bluetooth LE slot 0" && b->name() == "Bluetooth LE slot 1" && a->slot() == 0 && b->slot() == 1
           && strcmp(a->transportName(), "Bluetooth LE") == 0 && a->attributeTransport() == LI_SCATTR_TRANSPORT_BLE,
           "BLE links take the lowest free slot number, are named 'Bluetooth LE slot N' and report transport BLE");
-    check(has(logLine("opened ble/a/col3"), "(product 0x1303, interface -1, usage page 0xff00; usage page 0xff00) as Bluetooth LE slot 0")
-          && has(logLine("opened ble/b/hidraw7"), "accepted a feature report 1 read) as Bluetooth LE slot 1"),
+    check(has(logLine("opened col3"), "(product 0x1303, interface -1, usage page 0xff00; usage page 0xff00) as Bluetooth LE slot 0")
+          && has(logLine("opened hidraw7"), "accepted a feature report 1 read) as Bluetooth LE slot 1"),
           "the opened lines name the collection pick and the Bluetooth LE slot");
     check(a->capabilities() == (SteamControllerCore(cfg, nullptr).capabilities() | LI_CCAP_STEAM_SETTINGS)
           && (a->capabilities() & LI_CCAP_STEAM_SETTINGS) != 0 && (SteamControllerCore(cfg, nullptr).capabilities() & LI_CCAP_STEAM_SETTINGS) == 0,
@@ -1643,9 +1655,9 @@ static void testSamePathCollections()
     int bleOpens = 0;
     for (const auto& p : io.opened) if (p == "ble/hidraw13") bleOpens++;
     check(links.size() == 1 && links[0]->isBle() && bleOpens == 1
-          && has(logLine("opened ble/hidraw13"), "usage page 0xff00; usage page 0xff00) as Bluetooth LE slot 0"),
+          && has(logLine("opened hidraw13"), "usage page 0xff00; usage page 0xff00) as Bluetooth LE slot 0"),
           "a node listed once per collection is opened once, by its vendor collection entry, whatever is listed first");
-    check(!logLine("usb/mouse-only (product 0x1302, interface 0, usage page 0x0001) did not answer a feature report 1 read").empty()
+    check(!logLine(": mouse-only (product 0x1302, interface 0, usage page 0x0001) did not answer a feature report 1 read").empty()
           && io.state("usb/mouse-only")->gets == 1,
           "a probed path that does not answer is rejected with a log line and not probed again this pass");
     manager.service(SteamControllerManager::RESCAN_MS);
@@ -1666,7 +1678,7 @@ static void testSamePathCollections()
     SteamControllerManager manager2(io2, keepCfg, 500, &events2);
     run(manager2);
     check(manager2.links().size() == 1 && manager2.links()[0]->isBle()
-          && has(logLine("opened ble/hidraw14"), "Bluetooth LE node, feature report 1 read unanswered) as Bluetooth LE slot 0")
+          && has(logLine("opened hidraw14"), "Bluetooth LE node, feature report 1 read unanswered) as Bluetooth LE slot 0")
           && !logLine("kept as the Bluetooth LE controller's only hidraw node").empty(),
           "the keep policy keeps a Bluetooth LE node whose probe is unanswered, and says so");
     manager2.stop(0);
@@ -1681,7 +1693,7 @@ static void testSamePathCollections()
     SteamControllerManager manager3(io3, SteamControllerConfig{}, 500, &events3);
     run(manager3);
     check(manager3.links().empty()
-          && has(logLine("ble/hidraw15 (product 0x1303, interface -1, usage page 0x0001) did not answer"), "not the vendor collection, left alone until it is re-enumerated")
+          && has(logLine(": hidraw15 (product 0x1303, interface -1, usage page 0x0001) did not answer"), "not the vendor collection, left alone until it is re-enumerated")
           && logLine("kept as the Bluetooth LE controller's only hidraw node").empty(),
           "the default policy rejects the same unanswered Bluetooth LE node");
     manager3.stop(0);
@@ -1692,7 +1704,7 @@ static void testSamePathCollections()
     Events events4;
     SteamControllerManager manager4(io4, keepCfg, 500, &events4);
     run(manager4);
-    check(manager4.links().empty() && !logLine("usb/if0 (product 0x1302, interface 0, usage page 0x0001) did not answer").empty(),
+    check(manager4.links().empty() && !logLine(": if0 (product 0x1302, interface 0, usage page 0x0001) did not answer").empty(),
           "the keep policy applies to Bluetooth LE nodes only; an unanswered USB collection is still rejected");
     manager4.stop(0);
 }
