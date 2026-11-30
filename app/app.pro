@@ -247,6 +247,7 @@ HEADERS += \
     streaming/input/steamcontroller/steamcontrollerlink.h \
     streaming/input/rumbleroute.h \
     streaming/input/steamcontroller/steamcontrollerhost.h \
+    streaming/input/steamcontroller/steamcontrollerinput.h \
     streaming/input/steamcontroller/steamcontrollersdl.h \
     ../third-party/saxense/packet.h \
     SDL_compat.h \

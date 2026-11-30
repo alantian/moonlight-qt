@@ -364,21 +364,25 @@ The same group has the options that start with **Steam Controller:** (gyro and a
 trackpads as DualShock touchpad halves, grip buttons, rumble hold limit, stretch sticks to a full
 circle) and three for Bluetooth LE haptics. The defaults are fine to start with.
 
-**Leaving the stream from the controller.** Hold **Start + Select + L1 + R1** (Menu + View + L1 + R1
-on the Steam Controller). This is the same on Windows, Linux and macOS. It also cancels a reconnect
-that is in progress.
+**Moonlight's controller shortcuts work as with any other controller.** On the Steam Controller,
+Select is **View** and Start is **Menu**. This is the same on Windows, Linux and macOS.
 
-**What does not work from a Steam Controller driven this way.** These work with other controllers:
-
-- The [gamepad stream menu](#gamepad-stream-menu) cannot be opened or moved through with it. Use
-  another controller for the menu. While the menu is open, the Steam Controller's input is paused.
-- The gamepad combos for the [stats overlay and frametime graph](#stats-overlay-and-frametime-graph).
-  Use the keyboard shortcuts.
+- Leave the stream: hold **Menu + View + L1 + R1**.
+- The [gamepad stream menu](#gamepad-stream-menu): **View + L1 + R1 + A** opens and closes it; move
+  with the D-pad, **A** selects, **B** goes back. While the menu is open the game gets nothing from
+  the Steam Controller.
+- The [stats overlay and frametime graph](#stats-overlay-and-frametime-graph): **View + L1 + R1 + X**
+  and **View + L1 + R1 + Y**.
 - **Swap A/B and X/Y gamepad buttons** and **Enable mouse control with gamepads by holding the
-  'Start' button**.
-- "Controller B to cancel" on the reconnect screen. Use the quit combo above, or Esc.
-- With **Force gamepad #1 always connected** ticked, do not use another gamepad at the same time.
-  Both act as player 1 and overwrite each other.
+  'Start' button** (hold **Menu**) apply to it.
+- On the reconnect screen, **B** or **View** cancels the reconnect.
+
+Hold only the buttons of the shortcut. Resting your hands on the grips or touching the sticks is
+fine, but a grip button, a trackpad click or a fully pulled trigger held at the same time turns the
+shortcut into normal game input.
+
+With **Force gamepad #1 always connected** ticked, the Steam Controller and other gamepads all act
+as player 1 and their input is combined, as for any two gamepads.
 
 **If Moonlight crashes or is killed during a stream,** the controller stays without its
 keyboard-and-mouse mode on the desktop. Unplug and replug it (cable or puck), switch it off and on,

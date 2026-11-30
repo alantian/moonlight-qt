@@ -158,8 +158,9 @@ void SdlInputHandler::openStreamMenu()
         }
     }
 #if HAVE_STEAM_CONTROLLER_DRIVER
-    // The Steam Controller (2026) driver sends on its own threads: hold its input back as well
-    // (neutral state now, resynced on close). It does not drive the menu.
+    // The Steam Controller (2026) driver: neutral state and pad touches cancelled now, touch and
+    // motion held back until the menu closes. Its buttons drive the menu like an SDL pad's
+    // (SdlInputHandler::handleSteamControllerInput()).
     if (m_SteamHost != nullptr) {
         SteamControllerHost::notifyStreamMenu(true);
     }

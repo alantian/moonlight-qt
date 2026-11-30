@@ -16,4 +16,5 @@ HEADERS += ../../app/streaming/input/rumbleroute.h \
     ../../app/streaming/input/steamcontroller/steamcontrollerattributes.h \
     ../../app/streaming/input/steamcontroller/steamcontrollercore.h \
     ../../app/streaming/input/steamcontroller/steamcontrollerlink.h \
-    ../../app/streaming/input/steamcontroller/steamcontrollerhost.h
+    ../../app/streaming/input/steamcontroller/steamcontrollerhost.h \
+    ../../app/streaming/input/steamcontroller/steamcontrollerinput.h

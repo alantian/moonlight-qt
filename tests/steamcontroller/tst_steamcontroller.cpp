@@ -6,10 +6,14 @@
 #include "../../app/streaming/input/rumbleroute.h"
 #include "../../app/streaming/input/steamcontroller/steamcontrollerlink.h"
 #include "../../app/streaming/input/steamcontroller/steamcontrollerhost.h"
+#include "../../app/streaming/input/steamcontroller/steamcontrollerinput.h"
 #include "SDL_compat.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <functional>
+#include <future>
 #include <cstring>
 #include <map>
 #include <regex>
@@ -110,6 +114,7 @@ struct FakeState {
     bool failFeature = false;
     bool open = false;
     bool vendor = true;   // the vendor collection answers a bare GET_REPORT of feature 1; mouse/keyboard collections do not
+    std::function<void()> onProbe;   // runs inside the bare GET_REPORT (the manager's probe)
 
     static int queryKey(const uint8_t* b) { int t = b[1]; return t == 0x83 ? 0x83 : (t << 8) | b[3]; }
     // The wired unit's replies (libvirtualgamepad captures/sc26-steam-handshake.txt).
@@ -153,6 +158,7 @@ public:
     int getFeatureReport(uint8_t* buffer, int length) override {
         m_State->gets++;
         if (m_State->lastQuery < 0) {
+            if (m_State->onProbe) m_State->onProbe();
             if (!m_State->vendor || length < 3) return -1;
             buffer[0] = 1; buffer[1] = 0; buffer[2] = 0;
             return 3;
@@ -174,6 +180,7 @@ public:
     std::vector<std::string> opened;
     std::vector<std::string> unopenable;
     std::vector<std::string> probeFails;   // paths whose GET_REPORT fails (not the vendor collection)
+    int enumerations = 0;
 
     SteamHidDeviceInfo add(const std::string& path, uint16_t product, int iface, uint16_t usagePage) {
         SteamHidDeviceInfo info;
@@ -183,7 +190,7 @@ public:
         return info;
     }
     std::shared_ptr<FakeState> state(const std::string& path) { return states[path]; }
-    std::vector<SteamHidDeviceInfo> enumerate() override { return infos; }
+    std::vector<SteamHidDeviceInfo> enumerate() override { enumerations++; return infos; }
     std::unique_ptr<SteamHidDevice> open(const SteamHidDeviceInfo& info) override {
         for (const auto& u : unopenable) if (u == info.path) return nullptr;
         opened.push_back(info.path);
@@ -965,9 +972,36 @@ static std::shared_ptr<SteamControllerLink> byPath(SteamControllerManager& m, co
     throw std::runtime_error(std::string("no link for ") + path);
 }
 
+static int inputEvents()
+{
+    int n = 0;
+    for (uint32_t type : sdlPushedEvents()) if (type == SDL_USEREVENT) n++;
+    return n;
+}
+
+// The main thread's side of the bridge without SdlInputHandler's button logic: take what the
+// reader threads queued (SDL_CODE_STEAM_CONTROLLER_INPUT) and send every report as is, unless the
+// window is unfocused (then SdlInputHandler only tracks it). Returns the reports taken.
+static size_t mainThread()
+{
+    std::vector<SteamControllerHost::InputBatch> batches;
+    bool unfocused = false;
+    SteamControllerHost::takeInput(batches, unfocused);
+    size_t n = 0;
+    for (const auto& batch : batches) {
+        for (const auto& st : batch.states) {
+            n++;
+            if (!unfocused) {
+                SteamControllerHost::sendState(*batch.link, batch.generation, st.buttonFlags, st.lt, st.rt, st.lsX, st.lsY, st.rsX, st.rsY);
+            }
+        }
+    }
+    return n;
+}
+
 // Raw HID input follows the background gamepad preference like SDL's pads: with it off, focus
-// loss neutralizes every announced slot and holds input back until focus returns, when the last
-// state is replayed; with it on, nothing changes. Feedback and the link itself are untouched.
+// loss neutralizes every announced slot and holds input back until focus returns, when the link
+// resends its state; with it on, nothing changes. Feedback and the link itself are untouched.
 static void testHostFocusPolicy()
 {
     SteamControllerHost host;
@@ -982,22 +1016,25 @@ static void testHostFocusPolicy()
     b[2] ^= 0x02;   // B toggled: two distinct states to alternate
     input(*link, a);
     host.announce(0, link, link->generation());
+    mainThread();
 
     g_HostStates.clear(); g_HostTouches.clear(); g_HostMotions = 0;
     input(*link, b);
+    check(g_HostStates.empty(), "the reader thread sends no controller state itself (the main thread does)");
+    mainThread();
     check(g_HostStates.size() == 1 && g_HostStates[0].number == 0 && g_HostStates[0].flags != 0 && !SteamControllerHost::inputSuppressed(),
-          "with focus, a report reaches the host as a controller state");
-    const HostState focused = g_HostStates[0];
+          "with focus, a report reaches the host as a controller state through the main thread");
 
     // Background gamepad input on: focus loss changes nothing.
     g_HostStates.clear(); g_HostTouches.clear();
     SteamControllerHost::notifyWindowFocus(false, true);
     input(*link, a);
+    mainThread();
     check(g_HostStates.size() == 1 && g_HostStates[0].flags != 0 && !SteamControllerHost::inputSuppressed(),
           "focus loss with background gamepad input on neutralizes nothing and keeps forwarding input");
     SteamControllerHost::notifyWindowFocus(true, true);
 
-    // Background gamepad input off: neutralize on loss, hold, replay on regain.
+    // Background gamepad input off: neutralize on loss, hold, resend on regain.
     g_HostStates.clear(); g_HostTouches.clear(); g_HostMotions = 0;
     SteamControllerHost::notifyWindowFocus(false, false);
     bool neutral = g_HostStates.size() == 1 && g_HostStates[0].number == 0 && g_HostStates[0].mask == 1 && g_HostStates[0].flags == 0
@@ -1010,20 +1047,31 @@ static void testHostFocusPolicy()
     g_HostStates.clear(); g_HostTouches.clear(); g_HostMotions = 0;
     input(*link, imu(0x45));
     input(*link, b);
+    std::vector<SteamControllerHost::InputBatch> batches;
+    bool unfocused = false;
+    SteamControllerHost::takeInput(batches, unfocused);
+    check(unfocused && batches.size() == 1 && !batches[0].states.empty(),
+          "while unfocused the reports still reach the main thread, flagged unfocused (it only tracks the buttons)");
+    for (const auto& st : batches[0].states) {
+        SteamControllerHost::sendState(*batches[0].link, batches[0].generation, st.buttonFlags, st.lt, st.rt, st.lsX, st.lsY, st.rsX, st.rsY);
+    }
     check(g_HostStates.empty() && g_HostTouches.empty() && g_HostMotions == 0,
-          "while unfocused, state, pad touches and motion are held back");
+          "while unfocused, state (even when the main thread tries to send it), pad touches and motion are held back");
     auto effect = pulse(0, 1);
     SteamControllerHost::clSteamHaptic(0, (uint8_t)effect.size(), effect.data());
     check(link->queuedOutputs() == 1 && SteamControllerHost::rumble(0, 100, 200) && link->connected(),
           "host feedback and the link are not gated by focus");
     SteamControllerHost::notifyWindowFocus(true, false);
-    check(g_HostStates.size() == 1 && g_HostStates[0].flags == focused.flags && g_HostStates[0].lsX == focused.lsX
-          && g_HostStates[0].rt == focused.rt && !SteamControllerHost::inputSuppressed(),
-          "focus regained replays the last held state once");
+    check(g_HostStates.empty() && !SteamControllerHost::inputSuppressed(), "focus regained sends nothing by itself");
+    input(*link, b);   // unchanged
+    check(mainThread() == 1 && g_HostStates.size() == 1 && g_HostStates[0].flags != 0,
+          "focus regained: the link's next report resends its state even though it is unchanged, and it is sent");
     g_HostStates.clear();
     SteamControllerHost::notifyWindowFocus(true, false);
-    check(g_HostStates.empty(), "a repeated focus notification replays nothing");
+    input(*link, b);
+    check(mainThread() == 0 && g_HostStates.empty(), "a repeated focus notification resends nothing");
     input(*link, a);
+    mainThread();
     check(g_HostStates.size() == 1 && g_HostStates[0].flags != 0, "input flows again after focus returns");
 
     // A slot retired while unfocused still sends its final zeroed state; shutdown clears the policy.
@@ -1031,6 +1079,8 @@ static void testHostFocusPolicy()
     g_HostStates.clear();
     host.retire(link, 0, 0);
     check(g_HostStates.size() == 1 && g_HostStates[0].flags == 0 && g_HostStates[0].mask == 0, "retiring a slot while unfocused still zeroes it under the new mask");
+    input(*link, b);
+    check(mainThread() == 0, "a retired slot queues nothing");
     host.shutdown();
     SteamControllerHost::notifyWindowFocus(true, false);
     SteamControllerHost host2;
@@ -1039,18 +1089,10 @@ static void testHostFocusPolicy()
     link->stop(g_Now);
 }
 
-static int quitEvents()
-{
-    int n = 0;
-    for (uint32_t type : sdlPushedEvents()) if (type == SDL_QUIT) n++;
-    return n;
-}
-
 // The bridge around a host reconnect (nothing reaches moonlight-common-c between suspend() and
-// resume(), then the slot is announced again), with the in-stream menu open (held back like an
-// unfocused window), and the Start+Select+L1+R1 quit combo, which never reaches SdlInputHandler's
-// own combo handling because the reports are sent from the reader thread.
-static void testHostReconnectMenuAndQuit()
+// resume(), then the slot is announced again) and with the in-stream menu open (held back like an
+// unfocused window; the buttons still reach the main thread, which drives the menu with them).
+static void testHostReconnectAndMenu()
 {
     SteamControllerHost host;
     SteamControllerHost::setActiveGamepadMask(1);
@@ -1066,6 +1108,7 @@ static void testHostReconnectMenuAndQuit()
     g_HostArrivals = 0;
     host.announce(0, link, link->generation());
     check(g_HostArrivals == 1, "announcing a slot sends one arrival");
+    mainThread();
 
     // Reconnect: the connection is stopped and restarted between suspend() and resume().
     SteamControllerHost::suspend();
@@ -1075,6 +1118,7 @@ static void testHostReconnectMenuAndQuit()
     SteamControllerHost::notifyWindowFocus(false, false);
     SteamControllerHost::notifyWindowFocus(true, false);
     host.announce(0, link, link->generation());
+    mainThread();
     check(g_HostStates.empty() && g_HostTouches.empty() && g_HostMotions == 0 && g_HostArrivals == 0,
           "while the connection is suspended nothing is sent: no state, touch, motion, focus replay or arrival");
     auto effect = pulse(0, 1);
@@ -1088,6 +1132,7 @@ static void testHostReconnectMenuAndQuit()
     input(*link, imu(0x45));
     input(*link, a);
     input(*link, b);
+    mainThread();
     SteamControllerHost::notifyWindowFocus(false, false);
     SteamControllerHost::notifyWindowFocus(true, false);
     SteamControllerHost::clSteamHaptic(0, (uint8_t)effect.size(), effect.data());
@@ -1098,8 +1143,8 @@ static void testHostReconnectMenuAndQuit()
     check(g_HostArrivals == 1, "announcing again after resume() sends the arrival to the new host session");
     g_HostStates.clear();
     input(*link, a);
+    mainThread();
     check(g_HostStates.size() == 1 && g_HostStates[0].number == 0 && g_HostStates[0].flags != 0, "input flows again after the reconnect");
-    const HostState live = g_HostStates[0];
 
     // In-stream menu: held back like an unfocused window, independent of focus.
     g_HostStates.clear(); g_HostTouches.clear();
@@ -1111,78 +1156,149 @@ static void testHostReconnectMenuAndQuit()
     input(*link, a);
     SteamControllerHost::notifyWindowFocus(false, false);
     SteamControllerHost::notifyWindowFocus(true, false);
-    check(g_HostStates.empty() && SteamControllerHost::inputSuppressed(), "while the menu is open input is held back, also across a focus change");
+    std::vector<SteamControllerHost::InputBatch> batches;
+    bool unfocused = true;
+    SteamControllerHost::takeInput(batches, unfocused);
+    check(!unfocused && batches.size() == 1 && batches[0].states.size() == 2,
+          "while the menu is open the buttons still reach the main thread (they drive the menu)");
+    for (const auto& st : batches[0].states) {
+        SteamControllerHost::sendState(*batches[0].link, batches[0].generation, st.buttonFlags, st.lt, st.rt, st.lsX, st.lsY, st.rsX, st.rsY);
+    }
+    check(g_HostStates.empty() && SteamControllerHost::inputSuppressed(), "while the menu is open nothing reaches the host, also across a focus change");
     SteamControllerHost::notifyStreamMenu(false);
-    check(g_HostStates.size() == 1 && g_HostStates[0].flags == live.flags && !SteamControllerHost::inputSuppressed(),
-          "closing the menu replays the last held state once");
-
-    // Quit combo: Menu (6) + View (14) + RB (9) + LB (19); the stick and pad touch bits of
-    // state() stay set, as they are whenever the controller is held.
-    auto combo = [](int stick) {
-        std::vector<uint8_t> r = state(0x45);
-        uint32_t buttons = (1u << 6) | (1u << 14) | (1u << 9) | (1u << 19) | (1u << 20) | (1u << 21) | (1u << 25);
-        for (int i = 0; i < 4; i++) r[i + 2] = (uint8_t)(buttons >> (8 * i));
-        put16(r, 6, stick);
-        return r;
-    };
-    sdlPushedEvents().clear(); g_HostStates.clear();
-    input(*link, combo(1000));
-    check(quitEvents() == 1 && g_HostStates.size() == 1 && g_HostStates[0].flags == 0 && g_HostStates[0].lsX == 0,
-          "Start+Select+L1+R1 pushes SDL_QUIT and clears the buttons on the host instead of sending the combo");
-    input(*link, combo(2000));
-    check(quitEvents() == 1 && g_HostStates.size() == 1, "a held combo quits once and sends nothing more");
-    input(*link, a);
-    input(*link, combo(3000));
-    check(quitEvents() == 2, "the combo pressed again quits again");
-    input(*link, a);
-
-    // Exactly the four buttons, as for SDL pads: a grip paddle (R4, bit 7) or a pad click (bit 22
-    // region is touch; the left pad click is bit 26) held with them is not the combo.
-    auto comboWith = [&](int extraBit) {
-        std::vector<uint8_t> r = combo(1500);
-        uint32_t buttons = (uint32_t)r[2] | ((uint32_t)r[3] << 8) | ((uint32_t)r[4] << 16) | ((uint32_t)r[5] << 24);
-        buttons |= 1u << extraBit;
-        for (int i = 0; i < 4; i++) r[i + 2] = (uint8_t)(buttons >> (8 * i));
-        return r;
-    };
-    sdlPushedEvents().clear(); g_HostStates.clear();
-    input(*link, comboWith(7));
-    check(quitEvents() == 0 && g_HostStates.size() == 1 && (g_HostStates[0].flags & PADDLE1_FLAG) != 0,
-          "the four buttons plus a paddle are ordinary input, not the quit combo");
-    input(*link, comboWith(0));
-    check(quitEvents() == 0 && (g_HostStates.back().flags & A_FLAG) != 0, "the four buttons plus A are ordinary input");
-    input(*link, a);
-
-    // During a reconnect the combo still pushes SDL_QUIT (it cancels the reconnect) but sends nothing.
-    SteamControllerHost::suspend();
-    sdlPushedEvents().clear(); g_HostStates.clear();
-    input(*link, combo(1000));
-    check(quitEvents() == 1 && g_HostStates.empty(), "during a reconnect the combo pushes SDL_QUIT and sends nothing to the host");
-    SteamControllerHost::resume();
-    input(*link, a);
-    check(g_HostStates.empty(), "after the second reconnect the slot is silent again until it is announced");
-    host.announce(0, link, link->generation());
-    g_HostStates.clear();
+    check(g_HostStates.empty() && !SteamControllerHost::inputSuppressed(),
+          "closing the menu sends nothing by itself (as for SDL pads, the next input does)");
     input(*link, b);
-    input(*link, a);
-    check(!g_HostStates.empty(), "and sends again once announced");
-
-    // NO_GAMEPAD_QUIT=1: the combo is ordinary input.
-    SteamControllerHost::setQuitComboEnabled(false);
-    sdlPushedEvents().clear(); g_HostStates.clear();
-    input(*link, combo(1000));
-    check(quitEvents() == 0 && g_HostStates.size() == 1 && (g_HostStates[0].flags & 0xFFFF) == (PLAY_FLAG | BACK_FLAG | LB_FLAG | RB_FLAG),
-          "with the quit combo disabled the four buttons reach the host as input");
-
+    mainThread();
+    check(g_HostStates.size() == 1, "and input flows again");
     host.shutdown();
-    SteamControllerHost host2;
-    sdlPushedEvents().clear();
-    host2.announce(0, link, link->generation());
-    input(*link, a);
-    input(*link, combo(1000));
-    check(quitEvents() == 1, "a new session starts with the quit combo enabled and not suspended");
-    host2.shutdown();
     link->stop(g_Now);
+}
+
+// The reader threads queue state for the main thread: stick-only reports are coalesced, every
+// button change is kept in order, one wake-up event is outstanding per slot, and a full queue
+// keeps the newest state.
+static void testHostInputQueue()
+{
+    SteamControllerHost host;
+    SteamControllerHost::setActiveGamepadMask(1);
+    auto device = std::make_shared<FakeState>();
+    SteamHidDeviceInfo info;
+    info.productId = PRODUCT_PUCK;
+    info.interfaceNumber = 2;
+    auto link = std::make_shared<SteamControllerLink>(1005, info,
+        std::unique_ptr<SteamHidDevice>(new FakeDevice(device)), SteamControllerConfig{}, 500, &host);
+    std::vector<uint8_t> a = state(0x45);
+    input(*link, a);
+    host.announce(0, link, link->generation());
+    mainThread();
+
+    auto withStick = [&](uint32_t buttons, int stick) {
+        std::vector<uint8_t> r = state(0x45);
+        for (int i = 0; i < 4; i++) r[i + 2] = (uint8_t)(buttons >> (8 * i));
+        put16(r, 10, stick);   // left stick X
+        return r;
+    };
+    const uint32_t A = 1u << 0, B = 1u << 1;
+    sdlPushedEvents().clear();
+    input(*link, withStick(A, 100));
+    input(*link, withStick(A, 200));
+    input(*link, withStick(A, 300));
+    input(*link, withStick(A | B, 300));
+    input(*link, withStick(A, 300));
+    input(*link, withStick(A, 400));
+    check(inputEvents() == 1, "one wake-up event for a burst of reports");
+    std::vector<SteamControllerHost::InputBatch> batches;
+    bool unfocused = true;
+    SteamControllerHost::takeInput(batches, unfocused);
+    bool order = batches.size() == 1 && batches[0].states.size() == 3 && !unfocused
+                 && batches[0].states[0].buttonFlags == A_FLAG && batches[0].states[0].lsX == 300
+                 && batches[0].states[1].buttonFlags == (A_FLAG | B_FLAG)
+                 && batches[0].states[2].buttonFlags == A_FLAG && batches[0].states[2].lsX == 400
+                 && batches[0].generation == link->generation() && batches[0].link == link;
+    check(order, "stick-only reports are coalesced to the newest; a button pressed and released between two drains is kept");
+    sdlPushedEvents().clear();
+    input(*link, withStick(B, 0));
+    check(inputEvents() == 1, "after a drain the next report wakes the main thread again");
+    SteamControllerHost::takeInput(batches, unfocused);
+
+    sdlPushedEvents().clear();
+    for (int i = 0; i < (int)SteamControllerHost::MAX_QUEUED_STATES + 10; i++) {
+        input(*link, withStick(i % 2 ? A : B, i));
+    }
+    SteamControllerHost::takeInput(batches, unfocused);
+    const int last = (int)SteamControllerHost::MAX_QUEUED_STATES + 9;
+    check(batches.size() == 1 && batches[0].states.size() == SteamControllerHost::MAX_QUEUED_STATES
+          && batches[0].states.back().lsX == last && batches[0].states.back().buttonFlags == (last % 2 ? A_FLAG : B_FLAG),
+          "a full queue is bounded and keeps the newest state last");
+
+    // Suspended (reconnect): still queued, for the overlay's cancel, but sendState() sends nothing.
+    SteamControllerHost::suspend();
+    g_HostStates.clear();
+    input(*link, withStick(A, 0));
+    check(mainThread() == 1 && g_HostStates.empty(), "while suspended the main thread gets the reports but nothing is sent");
+    SteamControllerHost::resume();
+    input(*link, withStick(B, 0));
+    check(mainThread() == 1 && g_HostStates.empty(), "between resume() and announce() nothing is sent: the arrival comes first");
+    host.announce(0, link, link->generation());
+    input(*link, withStick(B, 5));
+    mainThread();
+    check(g_HostStates.size() == 1, "after the announcement the state is sent again");
+    host.shutdown();
+    std::vector<SteamControllerHost::InputBatch> none;
+    SteamControllerHost::takeInput(none, unfocused);
+    check(none.empty() && !SteamControllerHost::sendState(*link, link->generation(), 0, 0, 0, 0, 0, 0, 0),
+          "after shutdown nothing is queued or sent");
+    link->stop(g_Now);
+}
+
+// What SdlInputHandler does with a link's button masks (steamcontrollerinput.h): SDL button
+// transitions for its combo / menu / mouse emulation logic, hold-sense bits kept out of the
+// combos, the face button swap, and the reconnect overlay's cancel.
+static void testInputTransitions()
+{
+    using namespace SteamControllerInput;
+    // SdlInputHandler::k_ButtonMap (SDL_GameControllerButton order)
+    const int map[] = {
+        A_FLAG, B_FLAG, X_FLAG, Y_FLAG,
+        BACK_FLAG, SPECIAL_FLAG, PLAY_FLAG,
+        LS_CLK_FLAG, RS_CLK_FLAG,
+        LB_FLAG, RB_FLAG,
+        UP_FLAG, DOWN_FLAG, LEFT_FLAG, RIGHT_FLAG,
+        MISC_FLAG,
+        PADDLE1_FLAG, PADDLE2_FLAG, PADDLE3_FLAG, PADDLE4_FLAG,
+        TOUCHPAD_FLAG,
+    };
+    const int n = (int)(sizeof(map) / sizeof(map[0]));
+    const int held = LEFT_GRIP_TOUCH_FLAG | RIGHT_STICK_TOUCH_FLAG;
+
+    int unmapped = -1;
+    auto t = transitions(held, held | BACK_FLAG | LB_FLAG | RB_FLAG | A_FLAG, map, n, unmapped);
+    int down = 0;
+    for (auto& x : t) { if (x.pressed) down |= map[x.button]; }
+    check(t.size() == 4 && unmapped == 0 && down == (BACK_FLAG | LB_FLAG | RB_FLAG | A_FLAG) && map[t[0].button] == A_FLAG,
+          "the menu combo pressed in one report is four presses in button order; grip/stick touch bits are no buttons");
+    check(buttons(held | BACK_FLAG | LB_FLAG | RB_FLAG | A_FLAG) == (BACK_FLAG | LB_FLAG | RB_FLAG | A_FLAG) && holdSense(held | A_FLAG) == held,
+          "hold-sense bits are split from the buttons, so the exact-match combos work while the controller is held");
+
+    t = transitions(A_FLAG | DOWN_FLAG, B_FLAG | DOWN_FLAG, map, n, unmapped);
+    check(t.size() == 2 && !t[0].pressed && map[t[0].button] == A_FLAG && t[1].pressed && map[t[1].button] == B_FLAG,
+          "releases come before presses");
+    t = transitions(A_FLAG, A_FLAG | LEFT_PAD_CLICK_FLAG | RIGHT_TRIGGER_CLICK_FLAG, map, n, unmapped);
+    check(t.empty() && unmapped == (LEFT_PAD_CLICK_FLAG | RIGHT_TRIGGER_CLICK_FLAG),
+          "pad and trigger clicks have no SDL button: returned as plain flags, no transition");
+    t = transitions(A_FLAG | held, A_FLAG, map, n, unmapped);
+    check(t.empty() && unmapped == 0, "letting go of the grips is no button transition");
+
+    check(swapFaceFlags(A_FLAG | X_FLAG | LB_FLAG) == (B_FLAG | Y_FLAG | LB_FLAG) && swapFaceFlags(A_FLAG | B_FLAG) == (A_FLAG | B_FLAG)
+          && swapFaceFlags(swapFaceFlags(Y_FLAG | PADDLE1_FLAG)) == (Y_FLAG | PADDLE1_FLAG),
+          "Swap A/B and X/Y on a whole mask");
+
+    check(reconnectCancelPressed(0, B_FLAG) && reconnectCancelPressed(A_FLAG, A_FLAG | BACK_FLAG)
+          && reconnectCancelPressed(0, PLAY_FLAG | BACK_FLAG | LB_FLAG | RB_FLAG),
+          "B, Back (and so the quit combo) pressed cancel a reconnect");
+    check(!reconnectCancelPressed(B_FLAG, B_FLAG) && !reconnectCancelPressed(B_FLAG, 0) && !reconnectCancelPressed(0, A_FLAG | X_FLAG),
+          "a B held from before, a release or other buttons do not");
 }
 
 // Focus transitions and the pads/IMU: a finger held across the change (or set down while
@@ -1245,8 +1361,10 @@ static void testHostFocusTouchAndMotion()
         check(downsOn(0, 0) == 1 && downsOn(rightPad, rightPointer) == 1 && moves() == 0,
               "focus regained re-establishes a finger held across the change with a fresh DOWN, not a MOVE");
         check(gyros(false) == 1 && gyros(true) == 0, "focus regained resends the current gyro sample even though it is unchanged");
-        check(g_HostStates.size() == 2 && g_HostStates[0].flags != 0 && g_HostStates[1].flags != 0,
-              "the held state is replayed at once and resent by the next report");
+        check(g_HostStates.empty(), "the state is not sent from the reader thread");
+        mainThread();
+        check(g_HostStates.size() == 1 && g_HostStates[0].flags != 0,
+              "the next report resends the held state, which the main thread sends");
 
         // Contact begun while unfocused.
         g_Now += 20;
@@ -1709,6 +1827,47 @@ static void testSamePathCollections()
     manager4.stop(0);
 }
 
+// The scan (enumerate, open, probe) runs without the manager mutex, so the main thread's find()
+// never waits on a blocking Bluetooth LE GET_REPORT, and is separate from serviceLinks() (haptic
+// output), which applies its result.
+static void testScanOutsideMutex()
+{
+    FakeTransport io;
+    io.add("ble/hidraw0", PRODUCT_BLE, -1, 0x0001);   // not on the vendor usage page: probed
+    Events e;
+    SteamControllerManager m(io, SteamControllerConfig{}, 500, &e);
+    bool lookupReturned = false;
+    io.state("ble/hidraw0")->onProbe = [&] {
+        // The main thread looks a link up while the probe blocks.
+        std::future<void> lookup = std::async(std::launch::async, [&] { (void)m.links(); (void)m.find(1); });
+        lookupReturned = lookup.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+        lookup.wait();
+    };
+    const uint64_t due = m.scan(0);
+    check(lookupReturned, "find()/links() return while the scan's feature report probe is in progress (no manager mutex held)");
+    check(m.links().empty() && due == (uint64_t)SteamControllerManager::RESCAN_MS && io.enumerations == 1 && io.state("ble/hidraw0")->open,
+          "scan() enumerates, opens and probes, but creates no link itself");
+    m.serviceLinks(0);
+    check(m.links().size() == 1 && io.state("ble/hidraw0")->gets == 1, "serviceLinks() makes the scanned device a link without probing it again");
+    m.serviceLinks(1);
+    check(io.enumerations == 1, "serviceLinks() never enumerates");
+    check(m.scan(1) == (uint64_t)SteamControllerManager::RESCAN_MS && io.enumerations == 1, "scan() waits for the rescan interval");
+    m.requestRescan();
+    m.scan(2);
+    check(io.enumerations == 2 && m.links().size() == 1, "a requested rescan enumerates at once and reopens nothing");
+    m.serviceLinks(2);
+    m.stop(2);
+
+    // A scan result that is never applied: its devices close with the manager.
+    FakeTransport io2;
+    io2.add("usb/if0", PRODUCT_WIRED, 0, VENDOR_USAGE_PAGE);
+    SteamControllerManager m2(io2, SteamControllerConfig{}, 500, &e);
+    m2.scan(0);
+    check(io2.state("usb/if0")->open, "the scanned device is open until it is applied");
+    m2.stop(0);
+    check(!io2.state("usb/if0")->open && m2.links().empty(), "stop() closes a scanned device that never became a link");
+}
+
 int main()
 {
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -1725,7 +1884,10 @@ int main()
         testRumbleRoute();
         testHostFocusPolicy();
         testHostFocusTouchAndMotion();
-        testHostReconnectMenuAndQuit();
+        testHostReconnectAndMenu();
+        testHostInputQueue();
+        testInputTransitions();
+        testScanOutsideMutex();
         testBle();
         testBleHapticKnobs();
         testReconnectOutputSchedule();
