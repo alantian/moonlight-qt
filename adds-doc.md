@@ -178,7 +178,8 @@ covers troubleshooting and the other clients.
 1. Add and pair a host that supports PyroWave. Until Moonlight has seen such a host, the codec is not offered.
 2. Open **Settings > Basic Settings > Video codec** and choose **PyroWave (wired LAN, experimental)**.
    If the entry is missing, wait until the host shows as online on the Computers page and open Settings again.
-3. The **Video bitrate** slider now ranges from 5 to 3000 Mbps in 5 Mbps steps and moves to a default that suits
+3. The **Video bitrate** slider now ranges from 5 to 3000 Mbps (in steps that grow with the bitrate, see
+   [Video bitrate range](#video-bitrate-range)) and moves to a default that suits
    PyroWave at your resolution and frame rate; the default is never below 200 Mbps. Raise or lower
    it to fit your network. If you had set the bitrate by hand, it is kept but raised to at least
    200 Mbps; click **Use Default** to get the PyroWave default. When you choose another codec
@@ -447,6 +448,14 @@ HEVC and AV1, and from 5 to 3000 Mbps with PyroWave. The upstream **Unlock bitra
 is gone; it is no longer needed. The default for your resolution and frame rate is unchanged; click
 **Use Default** to return to it. The `--bitrate` command-line option warns outside the same range.
 
+The slider moves in steps that grow with the bitrate, so it stays precise where most streams are:
+0.5 Mbps up to 3 Mbps, 1 Mbps up to 10 Mbps, then 12, 15, 18, 20, 25, 30 Mbps, 10 Mbps up to 80 Mbps,
+then 100, 120, 150 Mbps, 50 Mbps up to 500 Mbps, 100 Mbps up to 1000 Mbps and 250 Mbps up to
+2000 Mbps (2500 and 3000 Mbps with PyroWave). Android and iOS use the same steps. For the keyboard
+and gamepad keys, see [Coarse bitrate steps in Settings](#coarse-bitrate-steps-in-settings). A bitrate
+between two steps (the default, the `--bitrate` option or **Calibrate
+PyroWave…**) is shown and kept exactly until you move the slider.
+
 Why 2000 Mbps: above about 2100 Mbps, Sunshine and Vibeshine hosts can't set up an H.264, HEVC or
 AV1 encoder, so the stream may fail to start. PyroWave has no such limit on the host.
 
@@ -462,9 +471,13 @@ A line under the slider lists the steps while it is selected.
 
 | Step | Windows and Linux | macOS | Gamepad |
 |---|---|---|---|
-| Fine (0.5 Mbps, or 5 Mbps with PyroWave) | Left / Right arrow | Left / Right arrow | D-pad left / right |
-| 10 Mbps | Page Up / Page Down | Page Up / Page Down (Fn + Up / Down arrow) | LB / RB |
-| 100 Mbps | Ctrl + Page Up / Page Down | Command + Page Up / Page Down (Fn + Command + Up / Down arrow) | LT / RT |
+| One step of the slider | Left / Right arrow | Left / Right arrow | D-pad left / right |
+| At least 10 Mbps | Page Up / Page Down | Page Up / Page Down (Fn + Up / Down arrow) | LB / RB |
+| At least 100 Mbps | Ctrl + Page Up / Page Down | Command + Page Up / Page Down (Fn + Command + Up / Down arrow) | LT / RT |
+
+The slider's steps grow with the bitrate (see [Video bitrate range](#video-bitrate-range)). The
+10 Mbps and 100 Mbps keys move to the nearest step at least that far away, so above 500 Mbps, where
+the steps are 100 Mbps or more, each press moves one step.
 
 ## Debug logging and log export
 

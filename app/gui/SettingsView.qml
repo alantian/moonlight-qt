@@ -303,7 +303,7 @@ Flickable {
 
                                 if (StreamingPreferences.autoAdjustBitrate) {
                                     StreamingPreferences.bitrateKbps = slider.defaultBitrate();
-                                    slider.value = StreamingPreferences.bitrateKbps
+                                    slider.showBitrate(StreamingPreferences.bitrateKbps)
                                 }
                             }
 
@@ -468,7 +468,7 @@ Flickable {
 
                                 if (StreamingPreferences.autoAdjustBitrate) {
                                     StreamingPreferences.bitrateKbps = slider.defaultBitrate();
-                                    slider.value = StreamingPreferences.bitrateKbps
+                                    slider.showBitrate(StreamingPreferences.bitrateKbps)
                                 }
                             }
 
@@ -760,11 +760,11 @@ Flickable {
                                 else {
                                     StreamingPreferences.bitrateKbps = Math.max(StreamingPreferences.bitrateKbps, 200000)
                                 }
-                                slider.value = StreamingPreferences.bitrateKbps
+                                slider.showBitrate(StreamingPreferences.bitrateKbps)
                             }
-                            else if (StreamingPreferences.bitrateKbps > slider.to) {
-                                StreamingPreferences.bitrateKbps = slider.to
-                                slider.value = StreamingPreferences.bitrateKbps
+                            else if (StreamingPreferences.bitrateKbps > slider.maxKbps) {
+                                StreamingPreferences.bitrateKbps = slider.maxKbps
+                                slider.showBitrate(StreamingPreferences.bitrateKbps)
                             }
                         }
                     }
@@ -788,7 +788,7 @@ Flickable {
                             StreamingPreferences.enableYUV444 = checked
                             if (StreamingPreferences.autoAdjustBitrate) {
                                 StreamingPreferences.bitrateKbps = slider.defaultBitrate();
-                                slider.value = StreamingPreferences.bitrateKbps
+                                slider.showBitrate(StreamingPreferences.bitrateKbps)
                             }
                         }
                     }
@@ -827,6 +827,7 @@ Flickable {
 
                     Slider {
                         id: slider
+                        objectName: "bitrateSlider"
 
                         readonly property bool pyroWave: StreamingPreferences.videoCodecConfig === StreamingPreferences.VCC_FORCE_PYROWAVE
 
@@ -845,31 +846,124 @@ Flickable {
                                                                           StreamingPreferences.enableYUV444)
                         }
 
-                        value: StreamingPreferences.bitrateKbps
-
-                        stepSize: pyroWave ? 5000 : 500
-                        from : pyroWave ? 5000 : 500
+                        // Stepped slider (same notches on Android and iOS): the slider
+                        // moves over an index into a bitrate table, fine steps at low
+                        // bitrates and coarser above, so touch and pointer precision
+                        // stays useful at the common 10-80 Mbps. The setting stays plain
+                        // kbps: a stored value that isn't a notch (a default, the CLI, a
+                        // calibration) is shown exactly, with the handle on the nearest
+                        // notch, and is only replaced when the user moves the slider.
                         // No client-side cap beyond what hosts can encode (owner
                         // decision 10): Sunshine/Vibeshine convert a stock codec's
                         // bitrate to bps in an int, which overflows above ~2147 Mbps,
                         // so stock codecs stop at 2000 Mbps. unlockBitrate is kept
                         // only as a stored key for upstream merges.
-                        to: pyroWave ? 3000000 : 2000000
+                        readonly property var stockTableKbps: [
+                            500, 1000, 1500, 2000, 2500, 3000, 4000, 5000, 6000, 7000, 8000, 9000,
+                            10000, 12000, 15000, 18000, 20000, 25000, 30000, 40000, 50000, 60000,
+                            70000, 80000, 100000, 120000, 150000, 200000, 250000, 300000, 350000,
+                            400000, 450000, 500000, 600000, 700000, 800000, 900000, 1000000,
+                            1250000, 1500000, 1750000, 2000000
+                        ]
+                        // PyroWave: 5-3000 Mbps, the same notches where the ranges overlap
+                        readonly property var pyroWaveTableKbps: [
+                            5000, 6000, 7000, 8000, 9000, 10000, 12000, 15000, 18000, 20000, 25000,
+                            30000, 40000, 50000, 60000, 70000, 80000, 100000, 120000, 150000,
+                            200000, 250000, 300000, 350000, 400000, 450000, 500000, 600000, 700000,
+                            800000, 900000, 1000000, 1250000, 1500000, 1750000, 2000000, 2500000,
+                            3000000
+                        ]
+                        readonly property var tableKbps: pyroWave ? pyroWaveTableKbps : stockTableKbps
+                        readonly property int maxKbps: tableKbps[tableKbps.length - 1]
 
-                        // Coarse editing (Nonary 5f403602): ←/→ keep the fine
-                        // step; PgUp/PgDn or LB/RB jump 10 Mbps, Ctrl+PgUp/PgDn
-                        // (Command on macOS: Qt maps it to ControlModifier) or
-                        // LT/RT jump 100 Mbps.
+                        // The bitrate the label shows: the stored value, or the notch
+                        // the user moved to
+                        property int shownKbps: StreamingPreferences.bitrateKbps
+
+                        // Index of the notch nearest to kbps (ties go to the lower one)
+                        function nearestIndex(kbps) {
+                            var best = 0
+                            for (var i = 1; i < tableKbps.length; i++) {
+                                if (Math.abs(tableKbps[i] - kbps) < Math.abs(tableKbps[best] - kbps)) {
+                                    best = i
+                                }
+                            }
+                            return best
+                        }
+
+                        // Shows a bitrate that was set by code (not stored here)
+                        function showBitrate(kbps) {
+                            shownKbps = kbps
+                            value = nearestIndex(kbps)
+                        }
+
+                        function storeNotch(index) {
+                            value = index
+                            shownKbps = tableKbps[index]
+                            StreamingPreferences.bitrateKbps = shownKbps
+                            StreamingPreferences.autoAdjustBitrate = false
+                        }
+
+                        value: nearestIndex(StreamingPreferences.bitrateKbps)
+                        // Switching codec swaps the table: keep the handle on the shown
+                        // value (later, once `to` follows the new table)
+                        onTableKbpsChanged: Qt.callLater(function() { slider.value = slider.nearestIndex(slider.shownKbps) })
+
+                        stepSize: 1
+                        from: 0
+                        to: tableKbps.length - 1
+
+                        // Coarse editing (Nonary 5f403602): ←/→ move one notch;
+                        // PgUp/PgDn or LB/RB jump to the nearest notch at least
+                        // 10 Mbps away, Ctrl+PgUp/PgDn (Command on macOS: Qt maps it
+                        // to ControlModifier) or LT/RT at least 100 Mbps away.
                         readonly property int shoulderJumpKbps: 10000
                         readonly property int triggerJumpKbps: 100000
                         function jump(amount) {
-                            var target = Math.max(from, Math.min(to, value + amount))
-                            if (target === value) return
-                            value = target
-                            StreamingPreferences.bitrateKbps = target
-                            StreamingPreferences.autoAdjustBitrate = false
+                            var target = shownKbps + amount
+                            var index
+                            if (amount > 0) {
+                                index = tableKbps.length - 1
+                                for (var i = 0; i < tableKbps.length; i++) {
+                                    if (tableKbps[i] >= target) {
+                                        index = i
+                                        break
+                                    }
+                                }
+                            }
+                            else {
+                                index = 0
+                                for (var j = tableKbps.length - 1; j >= 0; j--) {
+                                    if (tableKbps[j] <= target) {
+                                        index = j
+                                        break
+                                    }
+                                }
+                            }
+                            if (tableKbps[index] === shownKbps) return
+                            storeNotch(index)
+                        }
+                        // One notch from the shown value: the next notch strictly above/below
+                        // it, also when the shown value lies between two notches
+                        function step(up) {
+                            var index = up ? tableKbps.length - 1 : 0
+                            for (var i = 0; i < tableKbps.length; i++) {
+                                var k = up ? i : tableKbps.length - 1 - i
+                                if (up ? tableKbps[k] > shownKbps : tableKbps[k] < shownKbps) {
+                                    index = k
+                                    break
+                                }
+                            }
+                            if (tableKbps[index] === shownKbps) return
+                            storeNotch(index)
                         }
                         Keys.onPressed: function(event) {
+                            var mirrored = slider.mirrored
+                            if (event.key === Qt.Key_Right || event.key === Qt.Key_Left) {
+                                step((event.key === Qt.Key_Right) !== mirrored)
+                                event.accepted = true
+                                return
+                            }
                             if (event.key !== Qt.Key_PageUp && event.key !== Qt.Key_PageDown) return
                             var amount = (event.modifiers & Qt.ControlModifier) ? triggerJumpKbps : shoulderJumpKbps
                             jump(event.key === Qt.Key_PageUp ? amount : -amount)
@@ -882,23 +976,26 @@ Flickable {
                             function onShoulderPressed(direction) { slider.jump(direction * slider.shoulderJumpKbps) }
                         }
 
-                        snapMode: "SnapOnRelease"
+                        snapMode: "SnapAlways"
                         width: Math.min(bitrateDesc.implicitWidth, parent.width - (resetBitrateButton.visible ? resetBitrateButton.width + parent.spacing : 0))
 
-                        onValueChanged: {
-                            bitrateTitle.text = qsTr("Video bitrate: %1 Mbps").arg(value / 1000.0)
+                        onShownKbpsChanged: {
+                            bitrateTitle.text = qsTr("Video bitrate: %1 Mbps").arg(shownKbps / 1000.0)
                         }
 
-                        // Only a user edit stores the bitrate; range clamps while
-                        // switching codecs must not overwrite the saved value.
+                        // Only a user edit stores the bitrate; codec switches and
+                        // off-table values must not overwrite the saved value.
                         onMoved: {
-                            StreamingPreferences.bitrateKbps = value
-                            StreamingPreferences.autoAdjustBitrate = false
+                            var index = Math.round(value)
+                            if (tableKbps[index] !== shownKbps) {
+                                storeNotch(index)
+                            }
                         }
 
                         Component.onCompleted: {
                             // Refresh the text after translations change
-                            languageChanged.connect(valueChanged)
+                            languageChanged.connect(shownKbpsChanged)
+                            shownKbpsChanged()
                         }
                     }
 
@@ -910,7 +1007,7 @@ Flickable {
                             var defaultBitrate = slider.defaultBitrate()
                             StreamingPreferences.bitrateKbps = defaultBitrate
                             StreamingPreferences.autoAdjustBitrate = true
-                            slider.value = defaultBitrate
+                            slider.showBitrate(defaultBitrate)
                         }
                     }
                 }
@@ -918,7 +1015,7 @@ Flickable {
                 Label {
                     objectName: "pyroWaveLowBitrateWarning"
                     width: parent.width
-                    visible: slider.pyroWave && slider.value < 200000
+                    visible: slider.pyroWave && slider.shownKbps < 200000
                     font.pointSize: 9
                     wrapMode: Text.Wrap
                     color: "#ffb74d"
@@ -931,9 +1028,9 @@ Flickable {
                     font.pointSize: 9
                     wrapMode: Text.Wrap
                     text: (Qt.platform.os === "osx" ?
-                               qsTr("←/→ %1 Mbps · PgUp/PgDn or LB/RB %2 Mbps · Command+PgUp/PgDn or LT/RT %3 Mbps") :
-                               qsTr("←/→ %1 Mbps · PgUp/PgDn or LB/RB %2 Mbps · Ctrl+PgUp/PgDn or LT/RT %3 Mbps"))
-                        .arg(slider.stepSize / 1000).arg(slider.shoulderJumpKbps / 1000).arg(slider.triggerJumpKbps / 1000)
+                               qsTr("←/→ one step · PgUp/PgDn or LB/RB at least %1 Mbps · Command+PgUp/PgDn or LT/RT at least %2 Mbps") :
+                               qsTr("←/→ one step · PgUp/PgDn or LB/RB at least %1 Mbps · Ctrl+PgUp/PgDn or LT/RT at least %2 Mbps"))
+                        .arg(slider.shoulderJumpKbps / 1000).arg(slider.triggerJumpKbps / 1000)
                 }
 
                 PyroWavePacketSpeedSettings {
@@ -1235,7 +1332,7 @@ Flickable {
                         StreamingPreferences.bitrateKbps = option.bitrateKbps
                         // The tested frame pace; 0 lets the host use its default.
                         StreamingPreferences.pyroWavePaceMbps = PyroWaveCalibrator.paceMbps
-                        slider.value = StreamingPreferences.bitrateKbps
+                        slider.showBitrate(StreamingPreferences.bitrateKbps)
 
                         var found = false
                         for (var i = 0; i < resolutionListModel.count; i++) {
@@ -1995,7 +2092,7 @@ Flickable {
                             // PyroWave's default bitrate depends on HDR
                             if (slider.pyroWave && StreamingPreferences.autoAdjustBitrate) {
                                 StreamingPreferences.bitrateKbps = slider.defaultBitrate();
-                                slider.value = StreamingPreferences.bitrateKbps
+                                slider.showBitrate(StreamingPreferences.bitrateKbps)
                             }
                         }
                     }
@@ -3602,10 +3699,11 @@ Flickable {
                     font.pointSize: 12
 
                     checked: StreamingPreferences.unlockBitrate
+                    // The slider's range no longer depends on it: never touch the bitrate here
                     onCheckedChanged: {
-                        StreamingPreferences.unlockBitrate = checked
-                        StreamingPreferences.bitrateKbps = Math.min(StreamingPreferences.bitrateKbps, slider.to)
-                        slider.value = StreamingPreferences.bitrateKbps
+                        if (StreamingPreferences.unlockBitrate != checked) {
+                            StreamingPreferences.unlockBitrate = checked
+                        }
                     }
 
                     ToolTip.delay: 1000

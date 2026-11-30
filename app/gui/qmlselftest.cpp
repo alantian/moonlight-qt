@@ -1,5 +1,7 @@
 #include "qmlselftest.h"
 
+#include "settings/streamingpreferences.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
@@ -146,6 +148,48 @@ int QmlSelfTest::run(QQmlApplicationEngine& engine)
                 failures++;
             }
         }
+    }
+
+    // 2b. A stored bitrate between the slider's notches (and the hidden, superseded
+    //     unlockbitrate key set) survives opening and closing Settings unchanged.
+    {
+        warnings.clear();
+        StreamingPreferences* prefs = StreamingPreferences::get(&engine);
+        const QVariant oldBitrate = prefs->property("bitrateKbps");
+        const QVariant oldUnlock = prefs->property("unlockBitrate");
+        const QVariant oldAuto = prefs->property("autoAdjustBitrate");
+        const QVariant oldCodec = prefs->property("videoCodecConfig");
+        prefs->setProperty("videoCodecConfig", QVariant::fromValue(StreamingPreferences::VCC_AUTO)); // the stock table
+        prefs->setProperty("autoAdjustBitrate", false);
+        prefs->setProperty("unlockBitrate", true);
+        prefs->setProperty("bitrateKbps", 22000);
+
+        QQmlComponent component(&engine, QUrl(QStringLiteral("qrc:/gui/SettingsView.qml")), QQmlComponent::PreferSynchronous);
+        waitForComponent(component);
+        std::unique_ptr<QObject> object(component.isReady() ? component.create() : nullptr);
+        pump(200);
+        QObject* slider = object ? object->findChild<QObject*>(QStringLiteral("bitrateSlider")) : nullptr;
+        const int shown = slider ? slider->property("shownKbps").toInt() : -1;
+        const int index = slider ? qRound(slider->property("value").toDouble()) : -1;
+        object.reset();
+        pump(50);
+        const int stored = prefs->property("bitrateKbps").toInt();
+        // 22 Mbps is nearest to the 20 Mbps notch, index 16 of the stock table
+        if (!slider || shown != 22000 || index != 16 || stored != 22000) {
+            printLine(QStringLiteral("FAIL off-notch bitrate kept (expected 22000 kbps shown at notch 16 and stored; "
+                                     "slider %1, shown %2, notch %3, stored %4)")
+                          .arg(slider ? QStringLiteral("found") : QStringLiteral("missing"))
+                          .arg(shown).arg(index).arg(stored));
+            failures++;
+        }
+        else {
+            printLine(QStringLiteral("PASS off-notch bitrate kept (22000 kbps, unlockbitrate set)"));
+        }
+
+        prefs->setProperty("bitrateKbps", oldBitrate);
+        prefs->setProperty("unlockBitrate", oldUnlock);
+        prefs->setProperty("autoAdjustBitrate", oldAuto);
+        prefs->setProperty("videoCodecConfig", oldCodec);
     }
 
     // 3. Load main.qml with SettingsView as the initial page, exactly as the
