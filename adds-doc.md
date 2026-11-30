@@ -10,7 +10,7 @@ Settings, UI Settings, Input Settings, Gamepad Settings, Advanced Settings and D
 section below names the group and the exact label. Hover over a setting to read its tooltip.
 
 **Keys while streaming.** Moonlight's in-stream shortcuts use three modifier keys held together.
-The settings tooltips write them the Windows way on every system.
+The settings tooltips name them for your system.
 
 | | Windows and Linux | macOS |
 |---|---|---|
@@ -102,8 +102,9 @@ bitrate while streaming" and nothing changes.
 
 Each press changes the bitrate by one tenth of its current value, and by at least 1 Mbps. A short
 message shows the requested bitrate, for example "Bitrate: 55 Mbps...", and then the value the host
-applied. "(host limit)" after the value means the host applied less than you asked for. You can go
-above 500 Mbps (up to 2000 Mbps) only on hosts that allow it.
+applied. "(host limit)" after the value means the host applied less than you asked for. Bitrates
+above 500 Mbps (up to 2000 Mbps) work only on hosts that accept them: the first step past 500 Mbps
+tests this, and a host that does not accept it stays at 500 Mbps or less.
 
 The change lasts for the current stream only. The bitrate in Settings is not changed. With a gamepad,
 use the [gamepad stream menu](#gamepad-stream-menu).
@@ -119,7 +120,9 @@ stream. While it is open, the gamepad controls only the menu and nothing is sent
   four-button combination again also closes the menu.
 - **Increase Bitrate** and **Decrease Bitrate** change the bitrate in the same steps as the
   [keyboard shortcut](#change-the-bitrate-while-streaming). The menu stays open, so you can press A several times.
-- **Set Bitrate...** opens a list of fixed values from 5 Mbps up to the host's limit.
+- **Set Bitrate...** opens a list of fixed values from 5 to 500 Mbps. 800 to 2000 Mbps appear once
+  the host has accepted more than 500 Mbps (use **Increase Bitrate** at 500 Mbps to try) or
+  advertises a higher limit, and only up to that limit.
 - **Resolution...** offers 1280x720, 1920x1080, 2560x1440, 3840x2160 and your display's native size.
 - **Frame Rate...** offers 30, 60, 90 and 120 FPS, up to your display's refresh rate (60 FPS is always offered).
 - **Disconnect** ends the stream and leaves the app running on the host.
@@ -264,8 +267,8 @@ More settings appear once **VRR** is ticked:
 
 - **Ultra Low Latency VRR** is off by default. On Windows 11 and on SteamOS 3.10 or later in Gaming
   Mode it saves about two frames of latency and caps the frame rate slightly below the refresh rate
-  (116 FPS on a 120 Hz display). On other systems it gives no latency benefit and still caps the
-  stream at five-sixths of the refresh rate (100 FPS on 120 Hz), so leave it off there.
+  (116 FPS on a 120 Hz display). On other systems, or when the display doesn't qualify, it has no
+  effect: the stream uses standard VRR at your chosen frame rate.
 - **VRR timing > Preset** offers **Low Latency**, **Balanced** (the default), **Smooth** and
   **Custom**. Low Latency keeps the buffer smallest and Smooth keeps timing steadiest. The four values
   below the preset (buffer allowance, timing target, history window and frame interval tolerance)
@@ -406,7 +409,9 @@ moonlight://stream?host=<host>&app=<app name>
 ```
 
 - `host` is the PC's name as shown in Moonlight, its address, or its UUID. A name works only if it
-  consists of letters, digits, dots and hyphens (no spaces); otherwise use the address or the UUID.
+  consists of the letters A-Z, digits, dots, hyphens and underscores (no spaces, no accented or
+  other letters); otherwise use the address or the UUID. A link with any other name fails with
+  "Invalid moonlight:// link", followed by this rule.
   If two paired PCs share the name, use the UUID.
 - `app` is the app's name as shown in Moonlight. Encode spaces as `%20`, for example
   `moonlight://stream?host=gaming-pc&app=Steam%20Big%20Picture`.
@@ -414,8 +419,8 @@ moonlight://stream?host=<host>&app=<app name>
 Moonlight opens and asks "A link wants to start streaming … from host …. Start streaming?". The stream
 starts only after you choose **Yes**. A link can never pair a host or pass other
 options, and it never quits a running app on its own. If another app is already running on the host,
-Moonlight asks before quitting it. On macOS, quit Moonlight first; a link opened while it is already
-running is ignored. A link that is malformed or names a host that is not paired does not start a stream;
+Moonlight asks before quitting it. A link opened while Moonlight is already running opens a second
+Moonlight window that asks the same question. A link that is malformed or names a host that is not paired does not start a stream;
 Moonlight shows an error and closes.
 
 The link type is registered by the Windows installer, by the macOS app once it has been opened, and
@@ -453,8 +458,6 @@ A line under the slider lists the steps while it is selected.
 | Fine (0.5 Mbps, or 5 Mbps with PyroWave) | Left / Right arrow | Left / Right arrow | D-pad left / right |
 | 10 Mbps | Page Up / Page Down | Page Up / Page Down (Fn + Up / Down arrow) | LB / RB |
 | 100 Mbps | Ctrl + Page Up / Page Down | Command + Page Up / Page Down (Fn + Command + Up / Down arrow) | LT / RT |
-
-On macOS the hint under the slider says "Ctrl", but the key to hold is Command.
 
 ## Debug logging and log export
 
