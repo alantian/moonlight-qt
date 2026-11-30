@@ -53,6 +53,7 @@
 
 #ifdef Q_OS_DARWIN
 #include <QFileOpenEvent>
+#include <QDir>
 #include <QProcess>
 #include <QUrl>
 #include <QEvent>
@@ -977,31 +978,63 @@ int main(int argc, char *argv[])
     // process as another QFileOpenEvent. Hand it to a new instance, which is
     // what happens on Windows and Linux, so it gets the same validation and
     // confirmation as a link that launched Moonlight. The URL is passed as a
-    // single argument (no shell) and starts with "moonlight:", so it can't be
-    // taken as an option.
+    // single argument (no shell) and starts with "moonlight:", so neither
+    // open(1) nor our own parser can take it as an option.
     {
         class LateFileOpenEventFilter : public QObject
         {
         public:
-            using QObject::QObject;
+            LateFileOpenEventFilter(const QString& startupLink, QObject* parent)
+                : QObject(parent), m_StartupLink(startupLink) {}
 
             bool eventFilter(QObject* obj, QEvent* event) override
             {
                 if (event->type() == QEvent::FileOpen) {
                     const QString url = static_cast<QFileOpenEvent*>(event)->url().toString();
                     if (DeepLinkParser::isDeepLink(url)) {
-                        if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), { url })) {
-                            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                                        "Failed to start a new instance for a deeplink");
+                        if (!m_StartupLink.isEmpty() && url == m_StartupLink) {
+                            // This process is already handling the link it was
+                            // launched with; don't start it a second time.
+                            m_StartupLink.clear();
+                            return true;
                         }
+                        startInstance(url);
                         return true;
                     }
                 }
                 return QObject::eventFilter(obj, event);
             }
+
+        private:
+            static void startInstance(const QString& url)
+            {
+                // Go through LaunchServices so the new instance comes to the
+                // front; run the binary directly only outside an app bundle.
+                const QString bundle = QDir(QCoreApplication::applicationDirPath() + "/../..").canonicalPath();
+                bool started;
+                if (bundle.endsWith(".app")) {
+                    started = QProcess::startDetached("/usr/bin/open", { "-n", bundle, "--args", url });
+                }
+                else {
+                    started = QProcess::startDetached(QCoreApplication::applicationFilePath(), { url });
+                }
+                if (!started) {
+                    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                                "Failed to start a new instance for a deeplink");
+                }
+            }
+
+            QString m_StartupLink;
         };
 
-        app.installEventFilter(new LateFileOpenEventFilter(&app));
+        QString startupLink;
+        for (int i = 1; i < launchArgs.size(); i++) {
+            if (DeepLinkParser::isDeepLink(launchArgs.at(i))) {
+                startupLink = launchArgs.at(i);
+                break;
+            }
+        }
+        app.installEventFilter(new LateFileOpenEventFilter(startupLink, &app));
     }
 #endif
 
