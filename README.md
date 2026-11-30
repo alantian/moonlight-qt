@@ -21,7 +21,7 @@ curl -fsSL https://raw.githubusercontent.com/alantian/moonlight-qt/vibe/scripts/
 How to turn on and use these features (settings, shortcuts per operating system, gamepad combinations, command-line options): **[adds-doc.md](adds-doc.md)**.
 
 **Vibeshine host features**
-- Launch options: "Use a virtual display on the host" (Automatic (host decides) / Always / Never) and "Host display scale" (sent only to hosts that support them), client name ([how to use](adds-doc.md#host-launch-options))
+- Launch options: "Use a virtual display on the host" (Automatic (host decides) / Always / Never) and "Host display scale" (50–300%) (sent only to hosts that support them), client name ([how to use](adds-doc.md#host-launch-options))
 - Request VRR from host — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt) ([how to use](adds-doc.md#request-vrr-from-host))
 - Host warnings shown in-stream — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
 - PlayStation controller hint (`psmap`) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
@@ -29,6 +29,7 @@ How to turn on and use these features (settings, shortcuts per operating system,
 - Runtime bitrate change with Ctrl+Alt+Shift+Up/Down (above 500 Mbps on hosts that allow it) ([how to use](adds-doc.md#change-the-bitrate-while-streaming))
 - Gamepad stream menu (Select+L1+R1+A, drawn in the status overlay): Increase / Decrease / Set Bitrate and Resolution... / Frame Rate... (reconnects with the new values for this stream only; from kiyor/moonlight-ios via our iOS client) on Vibeshine hosts that advertise runtime bitrate, Disconnect and Quit App and Exit Moonlight on every host — same items and gating as the Android and iOS stream menus ([how to use](adds-doc.md#gamepad-stream-menu))
 - Host CPU/GPU/encoder metrics and frame-limiter info in the stats overlay ([how to use](adds-doc.md#stats-overlay-and-frametime-graph))
+- Stats overlay like our iOS client: a "Bitrate" line (received video, without FEC) and, on PyroWave streams, "PyroWave frames with missing packets: n/m" ([how to use](adds-doc.md#stats-overlay-and-frametime-graph))
 - Remote Monitor / Remote Input tiles with clear labels, no quit prompt, extra-monitor support
 - Box-art cache keyed on the host's art version
 - Clear message when the host refuses a stream for exceeding its pacing limit
@@ -38,6 +39,7 @@ How to turn on and use these features (settings, shortcuts per operating system,
 - PyroWave decoder/renderer and UDP link calibration on Windows (D3D11), Linux (Vulkan/libplacebo) and macOS (MoltenVK + Metal) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt) ([how to use](adds-doc.md#pyrowave-codec))
 - Offered only when the host clearly advertises PyroWave (no clash with upstream's MPEG-2 values); follows host-side resolution caps
 - "Hold Last Good PyroWave Frame" (off by default): on packet loss, keeps the last complete frame up to 100 ms instead of showing a damaged one, then decodes partial frames again — idea from [aixile/moonlight-ios](https://github.com/aixile/moonlight-ios); same setting on Android and iOS ([how to use](adds-doc.md#pyrowave-codec))
+- PyroWave below 200 Mbps: a hint under the bitrate slider and a warning at launch (same threshold and wording on Android and iOS); the automatic default never goes below 200 Mbps, choosing PyroWave raises the bitrate to at least 200 Mbps and leaving it returns to the default ([how to use](adds-doc.md#pyrowave-codec))
 - "Severe packet loss" warning for PyroWave (unrecovered packet holes that shimmer without dropping frames) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt); same thresholds and wording on Android and iOS
 - macOS: native Metal PyroWave decoding on Apple silicon with upstream's Metal port (same bitstream as Vibeshine; 4:4:4 and HDR; MoltenVK not loaded), MoltenVK on other Macs or with `PYROWAVE_MOLTENVK=1` — after [andygrundman/moonlight-qt](https://github.com/andygrundman/moonlight-qt/tree/andyg.macos-metal-frame-pacing-pyrowave2)
 - Codec (upstream pyrowave a32b05e, bitstream v1, + our patch set; decodes the 186f0393 streams Vibeshine sends bit-exactly like the 186f0393 reference decoder on the same GPU, checked by a frozen corpus and verified on MoltenVK; any host id of the v1 family is accepted, via moonlight-common-c's `LiIsPyroWaveBitstreamCompatible()`), framing, LZ4 group expander and bitrate/link policy come from the shared [alantian/moonlight-pyrowave](https://github.com/alantian/moonlight-pyrowave) submodule (`moonlight-pyrowave/`), common to the alantian Moonlight clients
@@ -50,7 +52,7 @@ How to turn on and use these features (settings, shortcuts per operating system,
 - Fix: Vulkan renderer no longer deadlocks on the first frame (black screen and unquittable app on macOS); this is an upstream bug, and the fix is kept ready for upstream on [`upstream-fix/plvk-colorspace-hint-deadlock`](https://github.com/alantian/moonlight-qt/compare/master...upstream-fix/plvk-colorspace-hint-deadlock)
 
 **Controllers**
-- DualSense waveform haptics and speaker audio — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt); audio device opened only while the host sends haptics. Windows, Linux and macOS (USB via CoreAudio, Bluetooth via IOHID; macOS untested on hardware yet) ([how to use](adds-doc.md#dualsense-haptics-and-speaker-audio))
+- DualSense waveform haptics and speaker audio (off by default) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt); audio device opened only while the host sends haptics. Windows, Linux and macOS (USB via CoreAudio, Bluetooth via IOHID; macOS untested on hardware yet) ([how to use](adds-doc.md#dualsense-haptics-and-speaker-audio))
 - Controller rumble intensity (0–200 %) and a "Haptic" rumble feel (default: rumble exactly as the host sends it) — ported from [Delos](https://github.com/DELOS-STREAM/DELOS-android) via the Android fork ([how to use](adds-doc.md#rumble-feel-and-intensity))
 
 **Audio**
