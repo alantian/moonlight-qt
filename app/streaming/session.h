@@ -248,6 +248,8 @@ private:
 
     void emitLaunchWarning(QString text);
 
+    bool pyroWaveDecodable(SDL_Window* testWindow);
+
     bool populateDecoderProperties(SDL_Window* window);
 
     void snapshotPresentationSettings(SDL_Window* window);

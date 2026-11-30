@@ -1466,6 +1466,47 @@ bool Session::initialize(QQuickWindow* qtWindow)
     return true;
 }
 
+// Builds a test decoder for the PyroWave format this launch would use (the
+// front of the list). If that is 10-bit (HDR on) and fails, retry the 8-bit
+// format with the same chroma, like Android: keep PyroWave, drop only its
+// 10-bit formats and stream SDR. Returns false if no PyroWave format decodes.
+bool Session::pyroWaveDecodable(SDL_Window* testWindow)
+{
+    const int format = m_SupportedVideoFormats.front();
+    auto decodable = [&](int f) {
+        return getDecoderAvailability(testWindow,
+                                      StreamingPreferences::VDS_FORCE_HARDWARE,
+                                      f,
+                                      m_StreamConfig.width,
+                                      m_StreamConfig.height,
+                                      m_StreamConfig.fps) != DecoderAvailability::None;
+    };
+
+    if (decodable(format)) {
+        return true;
+    }
+    if (!(format & VIDEO_FORMAT_MASK_PYROWAVE) || !(format & VIDEO_FORMAT_MASK_10BIT)) {
+        return false;
+    }
+
+    const int format8Bit = (format & VIDEO_FORMAT_MASK_YUV444) ?
+                VIDEO_FORMAT_PYROWAVE_444 : VIDEO_FORMAT_PYROWAVE;
+    if (!m_SupportedVideoFormats.contains(format8Bit) || !decodable(format8Bit)) {
+        return false;
+    }
+
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                "PyroWave: 10-bit format 0x%x not decodable; using 8-bit format 0x%x (SDR)",
+                format, format8Bit);
+    emitLaunchWarning(tr("This PC's GPU driver can't decode 10-bit PyroWave, so PyroWave streams will be SDR."));
+    m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_PYROWAVE_HDR10 | VIDEO_FORMAT_PYROWAVE_HDR10_444);
+    // HDR deprioritized the 8-bit formats behind the stock 10-bit codecs;
+    // put the remaining (8-bit) PyroWave formats back in front, keeping the
+    // stock order behind them for the fallback picked at lock-in.
+    m_SupportedVideoFormats.deprioritizeByMask(~VIDEO_FORMAT_MASK_PYROWAVE);
+    return true;
+}
+
 void Session::emitLaunchWarning(QString text)
 {
     if (m_Preferences->configurationWarnings) {
@@ -1498,12 +1539,7 @@ bool Session::validateLaunch(SDL_Window* testWindow)
             emitLaunchWarning(tr("Your host PC doesn't support PyroWave. Using a standard video codec instead."));
             m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_PYROWAVE);
         }
-        else if (getDecoderAvailability(testWindow,
-                                        StreamingPreferences::VDS_FORCE_HARDWARE,
-                                        m_SupportedVideoFormats.front(),
-                                        m_StreamConfig.width,
-                                        m_StreamConfig.height,
-                                        m_StreamConfig.fps) == DecoderAvailability::None) {
+        else if (!pyroWaveDecodable(testWindow)) {
             emitLaunchWarning(tr("This PC's GPU driver can't decode PyroWave. Using a standard video codec instead."));
             m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_PYROWAVE);
         }

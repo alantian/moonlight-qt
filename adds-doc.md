@@ -188,6 +188,12 @@ it: "PyroWave needs at least 200 Mbps; below that the picture loses detail." Sta
 also shows the warning "PyroWave is set to N Mbps. It needs at least 200 Mbps; below that the
 picture loses detail." The stream still starts.
 
+With **Enable HDR** on, PyroWave streams in 10-bit HDR when this computer's GPU can decode it. If it
+can only decode 8-bit PyroWave, Moonlight shows the warning "This PC's GPU driver can't decode 10-bit
+PyroWave, so PyroWave streams will be SDR." before the stream starts, and the stream uses PyroWave in
+SDR. If the GPU can't decode PyroWave at all, the warning is "This PC's GPU driver can't decode
+PyroWave. Using a standard video codec instead."
+
 These settings appear under the bitrate slider while PyroWave is selected:
 
 - **Packet speed (Mbps)** controls how fast each frame is sent. **0** means Automatic, where the host
