@@ -269,6 +269,6 @@ mkdir -p build/tests-steamcontroller && cd build/tests-steamcontroller
 qmake6 ../../tests/steamcontroller/steamcontroller.pro CONFIG+=release && make && ./tst_steamcontroller
 ```
 
-It is also part of the opt-in `tests/tests.pro` tree, which Windows CI builds and runs; the
-AppImage and Flatpak nightly lanes run it too. Firmware behaviour, USB scheduling and radio
+CI runs the same suite on Linux under ASan/UBSan (job `test-steam-controller` in
+`.github/workflows/build.yml`), compiled directly with g++ as that job shows. Firmware behaviour, USB scheduling and radio
 timing still need a real controller and puck.

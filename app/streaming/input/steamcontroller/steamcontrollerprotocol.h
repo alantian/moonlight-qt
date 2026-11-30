@@ -2,7 +2,8 @@
 // Steam Controller (2026) wire constants shared by the decoder, the HID link and the host bridge.
 //
 // The protocol surface towards the host is the Steam extension of moonlight-common-c
-// (jlobue10/moonlight-common-c, branch mac-pyrowave-steam), which the submodule pins. The client
+// (the Steam Controller API of alantian/moonlight-common-c, branch vibe, which the submodule pins;
+// it came from jlobue10/moonlight-common-c through Nonary/moonlight-common-c). The client
 // requires it: the session starts the connection through LiStartConnectionWithSteamController()
 // and the attributes packet and the two listener callbacks have no fallback. The numeric
 // contract is restated below so the decoder's wire values are visible here; the pinned header
@@ -13,7 +14,7 @@
 #include <cstdint>
 
 #ifndef LI_CCAP_STEAM_ATTRIBUTES
-#error "moonlight-common-c without the Steam Controller extension: build against the pinned submodule (jlobue10/moonlight-common-c, branch mac-pyrowave-steam)"
+#error "moonlight-common-c without the Steam Controller extension: build against the pinned submodule (alantian/moonlight-common-c, branch vibe)"
 #endif
 // Always 1: the extension is required (above). Kept for the remaining guards.
 #define STEAM_CONTROLLER_LI_EXTENSIONS 1

@@ -13,8 +13,6 @@
 
 #include "steamcontroller/steamcontrollersdl.h"
 
-#include <memory>
-
 class SteamControllerHost;
 class SteamControllerLink;
 
