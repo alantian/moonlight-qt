@@ -13,6 +13,7 @@
 #include "video/ffmpeg-renderers/macdisplaytiming.h"
 #endif
 #include "streaming/vrrratepolicy.h"
+#include "pyrowavecalibrationpolicy.h"
 #include "backend/richpresencemanager.h"
 #include "streaming/gpuperformancehold.h"
 #include "backend/networkbuffers.h"
@@ -1547,6 +1548,20 @@ void Session::emitLaunchWarning(QString text)
     }
 }
 
+void Session::applyAutoPyroWaveBitrate(int packetSize)
+{
+    if (!m_Preferences->autoAdjustBitrate) return;
+    pyrowave::bandwidth::transport_t transport;
+    {
+        QReadLocker lock(&m_Computer->lock);
+        transport = m_Computer->pyrowaveTransport;
+    }
+    if (packetSize > 0) transport.packetsize = packetSize;
+    m_StreamConfig.bitrate = PyroWaveCalibration::defaultWireKbps(
+        m_StreamConfig.width, m_StreamConfig.height, m_StreamConfig.fps,
+        m_Preferences->enableYUV444, m_Preferences->enableHdr, transport);
+}
+
 bool Session::validateLaunch(SDL_Window* testWindow)
 {
     m_PyroWaveSdrFallback = false;
@@ -1605,6 +1620,8 @@ bool Session::validateLaunch(SDL_Window* testWindow)
             m_SupportedVideoFormats.removeByMask(VIDEO_FORMAT_MASK_PYROWAVE);
         }
         else {
+            // Warn before launch using the configured packet size (LAN default if unset).
+            applyAutoPyroWaveBitrate(m_Preferences->packetSize);
             // Owner decision 2026-11-30, same threshold and wording on all clients
             if (m_StreamConfig.bitrate < 200000) {
                 emitLaunchWarning(tr("PyroWave is set to %1 Mbps. It needs at least 200 Mbps; below that the picture loses detail.")
@@ -3020,6 +3037,7 @@ bool Session::startConnectionAsync()
     // If the user has adjusted the bitrate from default, we'll assume they really wanted
     // that value and not second guess them.
     if (m_Preferences->enableYUV444 &&
+        (m_Preferences->videoCodecConfig != StreamingPreferences::VCC_FORCE_PYROWAVE || m_Preferences->autoAdjustBitrate) &&
         !(m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_YUV444) &&
         m_StreamConfig.bitrate == StreamingPreferences::getDefaultBitrate(m_StreamConfig.width,
                                                                           m_StreamConfig.height,
@@ -3086,6 +3104,8 @@ bool Session::startConnectionAsync()
 #endif
 
     if (m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) {
+        // Route selection above may have reduced the packet size since preflight.
+        applyAutoPyroWaveBitrate(m_StreamConfig.streamingRemotely == STREAM_CFG_AUTO ? 1024 : m_StreamConfig.packetSize);
         m_StreamConfig.pyrowaveLinkMbps = NetworkBuffers::routedWiredLinkMbps(
             QHostAddress(m_Computer->activeAddress.address()));
         // Calibration's loss-free frame pace. Hosts without support ignore it.

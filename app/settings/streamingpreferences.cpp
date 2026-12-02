@@ -1,5 +1,5 @@
 #include "streamingpreferences.h"
-#include "pyrowavebitrate.h"
+#include "pyrowavecalibrationpolicy.h"
 #include "utils.h"
 #include "streaming/vrrratepolicy.h"
 #include "streaming/input/rumbleshaper.h"
@@ -322,6 +322,9 @@ void StreamingPreferences::reload()
                                                   static_cast<int>(SpatialAudioConfig::SAC_DISABLED)).toInt());
     videoCodecConfig = static_cast<VideoCodecConfig>(settings.value(SER_VIDEOCFG,
                                                   static_cast<int>(VideoCodecConfig::VCC_AUTO)).toInt());
+    if (autoAdjustBitrate && videoCodecConfig == VCC_FORCE_PYROWAVE) {
+        bitrateKbps = getDefaultPyroWaveBitrate(width, height, fps, enableYUV444, enableHdr);
+    }
     // Retired optional transports must not be restored by old settings.
     settings.remove("pyrowavecompression");
     settings.remove("pyrowavehybrid");
@@ -750,9 +753,9 @@ QString StreamingPreferences::getEffectiveClientName() const
 
 int StreamingPreferences::getDefaultPyroWaveBitrate(int width, int height, int fps, bool yuv444, bool hdr)
 {
-    // Match the author recommendation shown by calibration without running it,
+    // The author's image recommendation converted to the total wire budget,
     // but never default below the bitrate the low-bitrate warning asks for.
-    return qMax(pyroWaveRecommendedKbps(width, height, fps, yuv444, hdr),
+    return qMax(PyroWaveCalibration::defaultWireKbps(width, height, fps, yuv444, hdr),
                 PYROWAVE_MIN_DEFAULT_BITRATE_KBPS);
 }
 
