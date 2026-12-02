@@ -21,6 +21,7 @@ jobs:
   # bitrate slider's notch logic. The workspace's tools/build-qt.sh runs the same suite.
   unit-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
         with:
