@@ -14,42 +14,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The Steam Controller (2026) driver suite natively on Linux under ASan/UBSan: the manager's
-  # enumeration policies are exercised for both platforms' HID layouts, and the suite does not
-  # depend on the Windows job, where an earlier test step can fail first.
-  test-steam-controller:
+  # The headless unit-test suite (tests/tests.pro: Qt Test + Qt Quick Test, offscreen) under
+  # ASan/UBSan: Steam Controller (2026) driver (the manager's enumeration policies for both
+  # platforms' HID layouts), moonlight:// link parser (host vectors shared with Android/iOS),
+  # shared host-capability vectors, StreamingPreferences migrations, VRR rate policy and the
+  # bitrate slider's notch logic. The workspace's tools/build-qt.sh runs the same suite.
+  unit-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
         with:
-          submodules: true
-      - name: Test the Steam Controller (2026) driver (Linux, ASan/UBSan)
-        run: |
-          g++ -std=c++17 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
-            -DMOONLIGHT_STEAMCONTROLLER_TEST \
-            -Itests/steamcontroller/support -Iapp -Imoonlight-common-c/moonlight-common-c/src \
-            tests/steamcontroller/tst_steamcontroller.cpp \
-            app/streaming/input/steamcontroller/steamcontrollerattributes.cpp \
-            app/streaming/input/steamcontroller/steamcontrollercore.cpp \
-            app/streaming/input/steamcontroller/steamcontrollerlink.cpp \
-            app/streaming/input/steamcontroller/steamcontrollerhost.cpp \
-            -pthread -o build-tst_steamcontroller
-          ./build-tst_steamcontroller
-
-  # moonlight:// link parser rules (host/app validation); the host vectors are shared with
-  # the Android and iOS clients.
-  test-deeplink:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - name: Test the moonlight:// link parser
+          submodules: recursive
+      - name: Install Qt
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qt6-base-dev qt6-base-dev-tools
-          mkdir build-tst_deeplink && cd build-tst_deeplink
-          /usr/lib/qt6/bin/qmake ../tests/deeplink/deeplink.pro
+          sudo apt-get install -y --no-install-recommends \
+            qt6-base-dev qt6-base-dev-tools qt6-declarative-dev qt6-declarative-dev-tools \
+            qml6-module-qttest qml6-module-qtquick qml6-module-qtquick-window \
+            qml6-module-qtqml-workerscript libgl-dev libssl-dev pkg-config
+      - name: Build the unit tests (ASan/UBSan)
+        run: |
+          mkdir build-tests && cd build-tests
+          /usr/lib/qt6/bin/qmake ../tests/tests.pro CONFIG+=debug \
+            CONFIG+=sanitizer CONFIG+=sanitize_address CONFIG+=sanitize_undefined
           make -j"$(nproc)"
-          ./tst_deeplinkparser
+      - name: Run the unit tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          cd build-tests
+          make -k check
 
   setup:
     runs-on: ubuntu-latest

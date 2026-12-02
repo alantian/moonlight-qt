@@ -12,6 +12,8 @@ import PyroWaveCalibrator 1.0
 import NetworkBuffers 1.0
 import DebugLogs 1.0
 
+import "BitrateNotches.js" as BitrateNotches
+
 Flickable {
     id: settingsPage
     ComputerModel {
@@ -802,17 +804,13 @@ Flickable {
                             // for the mode while the bitrate is automatic), leaving it
                             // returns to the default for the mode even from a hand-set
                             // value. The automatic/manual state is not changed.
-                            if (slider.pyroWave !== wasPyroWave) {
-                                if (!slider.pyroWave || StreamingPreferences.autoAdjustBitrate) {
-                                    StreamingPreferences.bitrateKbps = slider.defaultBitrate()
-                                }
-                                else {
-                                    StreamingPreferences.bitrateKbps = Math.max(StreamingPreferences.bitrateKbps, 200000)
-                                }
-                                slider.showBitrate(StreamingPreferences.bitrateKbps)
-                            }
-                            else if (StreamingPreferences.bitrateKbps > slider.maxKbps) {
-                                StreamingPreferences.bitrateKbps = slider.maxKbps
+                            // (BitrateNotches.bitrateAfterCodecSwitch, tests/qml)
+                            var newKbps = BitrateNotches.bitrateAfterCodecSwitch(wasPyroWave, slider.pyroWave,
+                                                                                 StreamingPreferences.autoAdjustBitrate,
+                                                                                 StreamingPreferences.bitrateKbps,
+                                                                                 slider.defaultBitrate(), slider.maxKbps)
+                            if (newKbps >= 0) {
+                                StreamingPreferences.bitrateKbps = newKbps
                                 slider.showBitrate(StreamingPreferences.bitrateKbps)
                             }
                         }
@@ -907,21 +905,9 @@ Flickable {
                         // bitrate to bps in an int, which overflows above ~2147 Mbps,
                         // so stock codecs stop at 2000 Mbps. unlockBitrate is kept
                         // only as a stored key for upstream merges.
-                        readonly property var stockTableKbps: [
-                            500, 1000, 1500, 2000, 2500, 3000, 4000, 5000, 6000, 7000, 8000, 9000,
-                            10000, 12000, 15000, 18000, 20000, 25000, 30000, 40000, 50000, 60000,
-                            70000, 80000, 100000, 120000, 150000, 200000, 250000, 300000, 350000,
-                            400000, 450000, 500000, 600000, 700000, 800000, 900000, 1000000,
-                            1250000, 1500000, 1750000, 2000000
-                        ]
-                        // PyroWave: 5-3000 Mbps, the same notches where the ranges overlap
-                        readonly property var pyroWaveTableKbps: [
-                            5000, 6000, 7000, 8000, 9000, 10000, 12000, 15000, 18000, 20000, 25000,
-                            30000, 40000, 50000, 60000, 70000, 80000, 100000, 120000, 150000,
-                            200000, 250000, 300000, 350000, 400000, 450000, 500000, 600000, 700000,
-                            800000, 900000, 1000000, 1250000, 1500000, 1750000, 2000000, 2500000,
-                            3000000
-                        ]
+                        // Notch tables and the pure step/jump logic: BitrateNotches.js (tests/qml)
+                        readonly property var stockTableKbps: BitrateNotches.stockTableKbps
+                        readonly property var pyroWaveTableKbps: BitrateNotches.pyroWaveTableKbps
                         readonly property var tableKbps: pyroWave ? pyroWaveTableKbps : stockTableKbps
                         readonly property int maxKbps: tableKbps[tableKbps.length - 1]
 
@@ -931,13 +917,7 @@ Flickable {
 
                         // Index of the notch nearest to kbps (ties go to the lower one)
                         function nearestIndex(kbps) {
-                            var best = 0
-                            for (var i = 1; i < tableKbps.length; i++) {
-                                if (Math.abs(tableKbps[i] - kbps) < Math.abs(tableKbps[best] - kbps)) {
-                                    best = i
-                                }
-                            }
-                            return best
+                            return BitrateNotches.nearestIndex(tableKbps, kbps)
                         }
 
                         // Shows a bitrate that was set by code (not stored here)
@@ -969,42 +949,14 @@ Flickable {
                         readonly property int shoulderJumpKbps: 10000
                         readonly property int triggerJumpKbps: 100000
                         function jump(amount) {
-                            var target = shownKbps + amount
-                            var index
-                            if (amount > 0) {
-                                index = tableKbps.length - 1
-                                for (var i = 0; i < tableKbps.length; i++) {
-                                    if (tableKbps[i] >= target) {
-                                        index = i
-                                        break
-                                    }
-                                }
-                            }
-                            else {
-                                index = 0
-                                for (var j = tableKbps.length - 1; j >= 0; j--) {
-                                    if (tableKbps[j] <= target) {
-                                        index = j
-                                        break
-                                    }
-                                }
-                            }
-                            if (tableKbps[index] === shownKbps) return
-                            storeNotch(index)
+                            var index = BitrateNotches.jumpIndex(tableKbps, shownKbps, amount)
+                            if (index >= 0) storeNotch(index)
                         }
                         // One notch from the shown value: the next notch strictly above/below
                         // it, also when the shown value lies between two notches
                         function step(up) {
-                            var index = up ? tableKbps.length - 1 : 0
-                            for (var i = 0; i < tableKbps.length; i++) {
-                                var k = up ? i : tableKbps.length - 1 - i
-                                if (up ? tableKbps[k] > shownKbps : tableKbps[k] < shownKbps) {
-                                    index = k
-                                    break
-                                }
-                            }
-                            if (tableKbps[index] === shownKbps) return
-                            storeNotch(index)
+                            var index = BitrateNotches.stepIndex(tableKbps, shownKbps, up)
+                            if (index >= 0) storeNotch(index)
                         }
                         Keys.onPressed: function(event) {
                             var mirrored = slider.mirrored

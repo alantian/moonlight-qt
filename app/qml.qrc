@@ -4,6 +4,7 @@
         <file>gui/PcView.qml</file>
         <file>gui/AppView.qml</file>
         <file>gui/SettingsView.qml</file>
+        <file>gui/BitrateNotches.js</file>
         <file>gui/CalibrationButton.qml</file>
         <file>gui/CalibrationHostSelection.qml</file>
         <file>gui/VrrTimingSettings.qml</file>
