@@ -1,0 +1,277 @@
+// StreamingPreferences: one-time migrations and clamps applied by reload(), and
+// the save()/reload() round trip, against a throwaway QSettings (INI files in a
+// temporary directory; the user's real settings are never touched).
+#include "settings/streamingpreferences.h"
+#include "diagnostics/diagnosticcapture.h"
+#include "utils.h"
+
+#include <QSettings>
+#include <QTemporaryDir>
+#include <QtTest>
+
+// reload() only asks the window system for the recommended full-screen mode,
+// and the diagnostics export is never triggered here.
+bool WMUtils::isRunningWayland() { return false; }
+bool WMUtils::isGpuSlow() { return false; }
+QString DiagnosticCapture::rootDirectory() { return QString(); }
+QString DiagnosticCapture::exportLatest(const QString&, QString& error)
+{
+    error = QStringLiteral("unavailable in tests");
+    return QString();
+}
+
+class TestStreamingPreferences : public QObject
+{
+    Q_OBJECT
+
+    QTemporaryDir m_Dir;
+    StreamingPreferences* m_Prefs = nullptr;
+
+    // Replaces the stored settings with `values`, then reloads the preferences.
+    StreamingPreferences* load(const QVariantMap& values)
+    {
+        {
+            QSettings settings;
+            settings.clear();
+            for (auto it = values.cbegin(); it != values.cend(); ++it) {
+                settings.setValue(it.key(), it.value());
+            }
+        }
+        m_Prefs->reload();
+        return m_Prefs;
+    }
+
+    static QVariant stored(const QString& key)
+    {
+        return QSettings().value(key);
+    }
+
+private slots:
+    void initTestCase()
+    {
+        QVERIFY(m_Dir.isValid());
+        QCoreApplication::setOrganizationName(QStringLiteral("MoonlightUnitTests"));
+        QCoreApplication::setApplicationName(QStringLiteral("tst_streamingpreferences"));
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_Dir.path());
+        QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, m_Dir.path() + QStringLiteral("/system"));
+        QVERIFY(QSettings().fileName().startsWith(m_Dir.path()));
+        m_Prefs = StreamingPreferences::get();
+        QVERIFY(m_Prefs);
+    }
+
+    void defaults()
+    {
+        StreamingPreferences* p = load({});
+        QCOMPARE(p->width, 1920);
+        QCOMPARE(p->height, 1080);
+        QCOMPARE(p->fps, 60);
+        QCOMPARE(p->bitrateKbps, StreamingPreferences::getDefaultBitrate(1920, 1080, 60, false));
+        QCOMPARE(p->bitrateKbps, 20000);
+        QVERIFY(p->autoAdjustBitrate);
+        QVERIFY(!p->unlockBitrate);
+        QVERIFY(!p->dualSenseHaptics);
+        QCOMPARE(p->virtualDisplayScale, 100);
+        QCOMPARE(p->videoCodecConfig, StreamingPreferences::VCC_AUTO);
+    }
+
+    // Revision 1 made "DualSense waveform haptics" default off. save() writes every key, so a
+    // stored true from before may be the old default: it is reset once, later choices stick.
+    void hapticsRevision_data()
+    {
+        QTest::addColumn<QVariantMap>("stored");
+        QTest::addColumn<bool>("expected");
+        QTest::newRow("no revision, stored on -> reset off")
+            << QVariantMap{{"dualsensehaptics", true}} << false;
+        QTest::newRow("revision 0, stored on -> reset off")
+            << QVariantMap{{"dualsensehaptics", true}, {"dualsensehapticsrevision", 0}} << false;
+        QTest::newRow("revision 1, stored on -> kept")
+            << QVariantMap{{"dualsensehaptics", true}, {"dualsensehapticsrevision", 1}} << true;
+        QTest::newRow("revision 1, stored off -> kept")
+            << QVariantMap{{"dualsensehaptics", false}, {"dualsensehapticsrevision", 1}} << false;
+        QTest::newRow("fresh install -> off") << QVariantMap{} << false;
+    }
+    void hapticsRevision()
+    {
+        QFETCH(QVariantMap, stored);
+        QFETCH(bool, expected);
+        StreamingPreferences* p = load(stored);
+        QCOMPARE(p->dualSenseHaptics, expected);
+        // The migration is recorded at once, so it runs only one time
+        QCOMPARE(this->stored(QStringLiteral("dualsensehapticsrevision")).toInt(), 1);
+    }
+    void hapticsChoiceAfterResetSticks()
+    {
+        StreamingPreferences* p = load({{"dualsensehaptics", true}});
+        QVERIFY(!p->dualSenseHaptics);
+        p->dualSenseHaptics = true;    // the user turns it on again
+        p->save();
+        p->reload();
+        QVERIFY(p->dualSenseHaptics);
+        p->reload();
+        QVERIFY(p->dualSenseHaptics);
+    }
+
+    // A PyroWave bitrate stored by the automatic default before that default had its
+    // 200 Mbps floor is raised; a bitrate the user chose (automatic off) stays.
+    void pyroWaveDefaultFloor_data()
+    {
+        QTest::addColumn<int>("codec");
+        QTest::addColumn<bool>("autoAdjust");
+        QTest::addColumn<int>("bitrate");
+        QTest::addColumn<int>("expected");
+        const int pw = StreamingPreferences::VCC_FORCE_PYROWAVE;
+        QTest::newRow("pyrowave, auto, below floor") << pw << true << 100000 << 200000;
+        QTest::newRow("pyrowave, auto, tiny") << pw << true << 500 << 200000;
+        QTest::newRow("pyrowave, auto, at floor") << pw << true << 200000 << 200000;
+        QTest::newRow("pyrowave, auto, above floor") << pw << true << 450000 << 450000;
+        QTest::newRow("pyrowave, manual, below floor") << pw << false << 100000 << 100000;
+        QTest::newRow("h264, auto, low") << int(StreamingPreferences::VCC_FORCE_H264) << true << 20000 << 20000;
+        QTest::newRow("auto codec, auto, low") << int(StreamingPreferences::VCC_AUTO) << true << 20000 << 20000;
+    }
+    void pyroWaveDefaultFloor()
+    {
+        QFETCH(int, codec);
+        QFETCH(bool, autoAdjust);
+        QFETCH(int, bitrate);
+        QFETCH(int, expected);
+        StreamingPreferences* p = load({{"videocfg", codec}, {"autoadjustbitrate", autoAdjust}, {"bitrate", bitrate}});
+        QCOMPARE(p->bitrateKbps, expected);
+        QCOMPARE(p->autoAdjustBitrate, autoAdjust);
+        QCOMPARE(int(p->videoCodecConfig), codec);
+    }
+    void pyroWaveDefaultBitrateHasFloor()
+    {
+        QCOMPARE(StreamingPreferences::getDefaultPyroWaveBitrate(640, 360, 30, false, false), 200000);
+        QVERIFY(StreamingPreferences::getDefaultPyroWaveBitrate(3840, 2160, 120, true, true) >= 200000);
+        QCOMPARE(StreamingPreferences::getDefaultPyroWaveBitrate(3840, 2160, 120, true, true) % 5000, 0);
+    }
+
+    // Host display scale: 50-300 % in 25 % steps; anything else falls back to 100 %.
+    void displayScaleClamp_data()
+    {
+        QTest::addColumn<QVariant>("stored");
+        QTest::addColumn<int>("expected");
+        QTest::newRow("unset") << QVariant() << 100;
+        QTest::newRow("50") << QVariant(50) << 50;
+        QTest::newRow("75") << QVariant(75) << 75;
+        QTest::newRow("125") << QVariant(125) << 125;
+        QTest::newRow("300") << QVariant(300) << 300;
+        QTest::newRow("below range") << QVariant(25) << 100;
+        QTest::newRow("just below") << QVariant(49) << 100;
+        QTest::newRow("above range") << QVariant(325) << 100;
+        QTest::newRow("off step") << QVariant(110) << 100;
+        QTest::newRow("zero") << QVariant(0) << 100;
+        QTest::newRow("negative") << QVariant(-100) << 100;
+        QTest::newRow("garbage") << QVariant(QStringLiteral("big")) << 100;
+    }
+    void displayScaleClamp()
+    {
+        QFETCH(QVariant, stored);
+        QFETCH(int, expected);
+        QVariantMap values;
+        if (stored.isValid()) {
+            values.insert(QStringLiteral("virtualdisplayscale"), stored);
+        }
+        QCOMPARE(load(values)->virtualDisplayScale, expected);
+    }
+
+    // unlockbitrate is a superseded key kept for upstream merges: it never changes the
+    // bitrate on load or save, set or not, on or off the slider's notches.
+    void unlockBitrateNoOp_data()
+    {
+        QTest::addColumn<bool>("unlock");
+        QTest::addColumn<int>("bitrate");
+        QTest::newRow("unlocked, off-notch") << true << 22000;
+        QTest::newRow("unlocked, above 500 Mbps") << true << 1500000;
+        QTest::newRow("locked, above 150 Mbps") << false << 400000;
+        QTest::newRow("locked, above 500 Mbps") << false << 2000000;
+        QTest::newRow("locked, low") << false << 500;
+    }
+    void unlockBitrateNoOp()
+    {
+        QFETCH(bool, unlock);
+        QFETCH(int, bitrate);
+        StreamingPreferences* p = load({{"unlockbitrate", unlock}, {"bitrate", bitrate}, {"autoadjustbitrate", false}});
+        QCOMPARE(p->unlockBitrate, unlock);
+        QCOMPARE(p->bitrateKbps, bitrate);
+        p->save();
+        QCOMPARE(stored(QStringLiteral("bitrate")).toInt(), bitrate);
+        QCOMPARE(stored(QStringLiteral("unlockbitrate")).toBool(), unlock);
+        p->unlockBitrate = !unlock;
+        p->save();
+        p->reload();
+        QCOMPARE(p->bitrateKbps, bitrate);
+        QCOMPARE(p->unlockBitrate, !unlock);
+    }
+
+    // The deprecated "HEVC HDR" codec choice becomes Automatic + HDR.
+    void hevcHdrDeprecated()
+    {
+        StreamingPreferences* p = load({{"videocfg", int(StreamingPreferences::VCC_FORCE_HEVC_HDR_DEPRECATED)}, {"hdr", false}});
+        QCOMPARE(p->videoCodecConfig, StreamingPreferences::VCC_AUTO);
+        QVERIFY(p->enableHdr);
+    }
+
+    // Retired PyroWave transport keys are dropped on load.
+    void retiredPyroWaveKeysRemoved()
+    {
+        load({{"pyrowavecompression", true}, {"pyrowavehybrid", true}});
+        QVERIFY(!QSettings().contains(QStringLiteral("pyrowavecompression")));
+        QVERIFY(!QSettings().contains(QStringLiteral("pyrowavehybrid")));
+    }
+
+    // save() then reload() keeps what the user chose.
+    void saveReloadRoundTrip()
+    {
+        StreamingPreferences* p = load({});
+        p->width = 2560;
+        p->height = 1440;
+        p->fps = 120;
+        p->bitrateKbps = 123000;
+        p->autoAdjustBitrate = false;
+        p->videoCodecConfig = StreamingPreferences::VCC_FORCE_PYROWAVE;
+        p->virtualDisplayScale = 175;
+        p->dualSenseHaptics = true;
+        p->save();
+        p->width = p->height = p->fps = p->bitrateKbps = p->virtualDisplayScale = 0;
+        p->reload();
+        QCOMPARE(p->width, 2560);
+        QCOMPARE(p->height, 1440);
+        QCOMPARE(p->fps, 120);
+        QCOMPARE(p->bitrateKbps, 123000);    // manual PyroWave bitrate below the floor stays
+        QVERIFY(!p->autoAdjustBitrate);
+        QCOMPARE(p->videoCodecConfig, StreamingPreferences::VCC_FORCE_PYROWAVE);
+        QCOMPARE(p->virtualDisplayScale, 175);
+        QVERIFY(p->dualSenseHaptics);
+    }
+
+    void defaultBitrate_data()
+    {
+        QTest::addColumn<int>("width");
+        QTest::addColumn<int>("height");
+        QTest::addColumn<int>("fps");
+        QTest::addColumn<bool>("yuv444");
+        QTest::addColumn<int>("expected");
+        QTest::newRow("360p30") << 640 << 360 << 30 << false << 1000;
+        QTest::newRow("720p60") << 1280 << 720 << 60 << false << 10000;
+        QTest::newRow("1080p60") << 1920 << 1080 << 60 << false << 20000;
+        QTest::newRow("1080p60 4:4:4") << 1920 << 1080 << 60 << true << 40000;
+        QTest::newRow("1440p60") << 2560 << 1440 << 60 << false << 40000;
+        QTest::newRow("4K60") << 3840 << 2160 << 60 << false << 80000;
+        QTest::newRow("4K120") << 3840 << 2160 << 120 << false << 113000;
+        QTest::newRow("above 4K") << 7680 << 4320 << 60 << false << 80000;
+    }
+    void defaultBitrate()
+    {
+        QFETCH(int, width);
+        QFETCH(int, height);
+        QFETCH(int, fps);
+        QFETCH(bool, yuv444);
+        QFETCH(int, expected);
+        QCOMPARE(StreamingPreferences::getDefaultBitrate(width, height, fps, yuv444), expected);
+    }
+};
+
+QTEST_GUILESS_MAIN(TestStreamingPreferences)
+#include "tst_streamingpreferences.moc"

@@ -308,6 +308,6 @@ mkdir -p build/tests-steamcontroller && cd build/tests-steamcontroller
 qmake6 ../../tests/steamcontroller/steamcontroller.pro CONFIG+=release && make && ./tst_steamcontroller
 ```
 
-CI runs the same suite on Linux under ASan/UBSan (job `test-steam-controller` in
-`.github/workflows/build.yml`), compiled directly with g++ as that job shows. Firmware behaviour, USB scheduling and radio
+It is part of the headless unit-test suite (`tests/tests.pro`), which CI runs on Linux under
+ASan/UBSan (job `unit-tests` in `.github/workflows/build.yml`). Firmware behaviour, USB scheduling and radio
 timing still need a real controller and puck.

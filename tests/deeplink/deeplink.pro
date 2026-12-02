@@ -3,7 +3,7 @@
 QT = core
 TEMPLATE = app
 TARGET = tst_deeplinkparser
-CONFIG += console c++17
+CONFIG += console c++17 testcase
 CONFIG -= app_bundle
 # The stub SDL_compat.h in support/ must win over app/SDL_compat.h
 INCLUDEPATH += support ../../app

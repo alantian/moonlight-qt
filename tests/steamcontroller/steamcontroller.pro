@@ -1,7 +1,7 @@
 QT -= gui core
 TEMPLATE = app
 TARGET = tst_steamcontroller
-CONFIG += console c++17
+CONFIG += console c++17 testcase
 CONFIG -= app_bundle
 DEFINES += MOONLIGHT_STEAMCONTROLLER_TEST
 INCLUDEPATH += support ../../app ../../moonlight-common-c/moonlight-common-c/src
