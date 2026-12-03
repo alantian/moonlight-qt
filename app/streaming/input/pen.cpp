@@ -28,6 +28,8 @@ static constexpr double k_Pi = 3.14159265358979323846;
 static LRESULT CALLBACK penSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
                                         UINT_PTR subclassId, DWORD_PTR refData)
 {
+    ((SdlInputHandler*)refData)->capturePenDriverButton(hwnd, msg, wParam);
+
     switch (msg) {
     case WM_POINTERENTER:
     case WM_POINTERLEAVE:
@@ -98,6 +100,10 @@ bool SdlInputHandler::handleNativePenMessage(void* hwndPtr, unsigned int msg, ui
     if (!GetPointerType(pointerId, &pointerType) || pointerType != PT_PEN) {
         return false;
     }
+
+    // Whether the pen is in range, for the driver's clicks (capturePenDriverButton)
+    m_LastPenMessageMs = GetTickCount64();
+    m_PenInRange = msg != WM_POINTERLEAVE && msg != WM_POINTERCAPTURECHANGED;
 
     // Without host support, let Windows turn the pen into mouse input as before
     if (!(LiGetHostFeatureFlags() & LI_FF_PEN_TOUCH_EVENTS)) {
@@ -240,6 +246,40 @@ bool SdlInputHandler::handleNativePenMessage(void* hwndPtr, unsigned int msg, ui
     return true;
 }
 
+// A tablet driver's own clicks for the pen's side buttons (Huion's: plain right and middle
+// clicks). The pen's movement never reaches SDL as mouse movement, so SDL doesn't keep the mouse
+// when the pen leaves the window with a button held, as it does for a mouse: released over the
+// window's border or another app, the click's release went there and the button stayed down on
+// the host. So the window keeps the mouse from such a press until every button is up.
+void SdlInputHandler::capturePenDriverButton(void* hwndPtr, unsigned int msg, uintptr_t wParam)
+{
+    HWND hwnd = (HWND)hwndPtr;
+    switch (msg) {
+    case WM_RBUTTONDOWN:
+    case WM_MBUTTONDOWN:
+    case WM_XBUTTONDOWN:
+        if (!m_PenButtonCapture && m_PenInRange && GetTickCount64() - m_LastPenMessageMs < 250 && GetCapture() == nullptr) {
+            SetCapture(hwnd);
+            m_PenButtonCapture = true;
+        }
+        break;
+    case WM_LBUTTONUP:
+    case WM_RBUTTONUP:
+    case WM_MBUTTONUP:
+    case WM_XBUTTONUP:
+        if (m_PenButtonCapture && !(wParam & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON | MK_XBUTTON1 | MK_XBUTTON2))) {
+            m_PenButtonCapture = false;
+            if (GetCapture() == hwnd) {
+                ReleaseCapture();
+            }
+        }
+        break;
+    case WM_CAPTURECHANGED:
+        m_PenButtonCapture = false;
+        break;
+    }
+}
+
 bool SdlInputHandler::handleNativePenMouseButton(unsigned int msg, uintptr_t wParam)
 {
     // Mouse input synthesized for a pen carries the MI_WP_SIGNATURE in the extra info;
@@ -289,5 +329,6 @@ void SdlInputHandler::installNativePenHook() {}
 void SdlInputHandler::removeNativePenHook() {}
 bool SdlInputHandler::handleNativePenMessage(void*, unsigned int, uintptr_t) { return false; }
 bool SdlInputHandler::handleNativePenMouseButton(unsigned int, uintptr_t) { return false; }
+void SdlInputHandler::capturePenDriverButton(void*, unsigned int, uintptr_t) {}
 
 #endif

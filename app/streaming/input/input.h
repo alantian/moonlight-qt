@@ -102,6 +102,9 @@ public:
     // and we'd otherwise drop. Returns true if consumed.
     bool handleNativePenMouseButton(unsigned int msg, uintptr_t wParam);
 
+    // The window keeps the mouse while a tablet driver's click for a pen button is held (pen.cpp)
+    void capturePenDriverButton(void* hwnd, unsigned int msg, uintptr_t wParam);
+
     void handleKeyEvent(SDL_KeyboardEvent* event);
 
     void handleMouseButtonEvent(SDL_MouseButtonEvent* event);
@@ -407,6 +410,9 @@ private:
     float m_LastPenX;
     float m_LastPenY;
     uint8_t m_PenClicksForwarded = 0; // the pen driver's clicks whose press went to the host (their release follows)
+    bool m_PenButtonCapture = false; // the window keeps the mouse for a pen button's click (driver-made)
+    bool m_PenInRange = false;       // the pen hovers or touches (WM_POINTER)
+    uint64_t m_LastPenMessageMs = 0; // GetTickCount64() of the last pen WM_POINTER message
 
     SDL_TouchFingerEvent m_TouchDownEvent[MAX_FINGERS];
     SDL_TimerID m_LeftButtonReleaseTimer;
