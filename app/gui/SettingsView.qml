@@ -860,7 +860,9 @@ Flickable {
                 Label {
                     width: parent.width
                     id: bitrateDesc
-                    text: qsTr("Lower the bitrate on slower connections. Raise the bitrate to increase image quality.") + "\n" +
+                    text: (slider.pyroWave ?
+                               qsTr("Total stream bandwidth, including error correction, packet headers, audio and control. Use calibration for this host and connection.") :
+                               qsTr("Lower the bitrate on slower connections. Raise the bitrate to increase image quality.")) + "\n" +
                           (Qt.platform.os === "osx" ?
                                qsTr("On hosts that support it (Vibeshine), use Control+Option+Shift+Up/Down or the gamepad stream menu (Select+L1+R1+A) to change the bitrate while streaming.") :
                                qsTr("On hosts that support it (Vibeshine), use Ctrl+Alt+Shift+Up/Down or the gamepad stream menu (Select+L1+R1+A) to change the bitrate while streaming."))

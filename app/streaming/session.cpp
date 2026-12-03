@@ -358,18 +358,26 @@ void Session::notePyroWaveStreamSize(int width, int height, bool chroma444, bool
 
     // The bitrate was chosen (or calibrated) for the requested size. Show what
     // it buys at the size the host really encodes.
+    // The bitrate is the total wire budget; grade the image rate it leaves.
     const int fps = m_StreamConfig.fps;
     const int kbps = m_StreamConfig.bitrate;
+    pyrowave::bandwidth::transport_t transport;
+    {
+        QReadLocker lock(&m_Computer->lock);
+        transport = m_Computer->pyrowaveTransport;
+    }
+    transport.packetsize = m_StreamConfig.packetSize;
+    const int imageKbps = PyroWaveCalibration::imageCapacity(kbps, fps, transport);
     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                 "PyroWave: host streams %dx%d for the requested %dx%d (host resolution cap). "
-                "%d kbps is about %.1f dB PSNR-HVS-M at %dx%d (%.1f dB at %dx%d); "
-                "the recommended bitrate at the streamed size is %d kbps instead of %d kbps",
-                width, height, requested.width(), requested.height(), kbps,
-                pyroWaveQualityDb(width, height, fps, chroma444, hdr, kbps), width, height,
-                pyroWaveQualityDb(requested.width(), requested.height(), fps, chroma444, hdr, kbps),
+                "%d kbps total (about %d kbps image) is about %.1f dB PSNR-HVS-M at %dx%d (%.1f dB at %dx%d); "
+                "the default bitrate at the streamed size is %d kbps instead of %d kbps",
+                width, height, requested.width(), requested.height(), kbps, imageKbps,
+                pyroWaveQualityDb(width, height, fps, chroma444, hdr, imageKbps), width, height,
+                pyroWaveQualityDb(requested.width(), requested.height(), fps, chroma444, hdr, imageKbps),
                 requested.width(), requested.height(),
-                pyroWaveRecommendedKbps(width, height, fps, chroma444, hdr),
-                pyroWaveRecommendedKbps(requested.width(), requested.height(), fps, chroma444, hdr));
+                StreamingPreferences::getDefaultPyroWaveBitrate(width, height, fps, chroma444, hdr, transport),
+                StreamingPreferences::getDefaultPyroWaveBitrate(requested.width(), requested.height(), fps, chroma444, hdr, transport));
 }
 
 void Session::displayTerminationError(int errorCode)
@@ -1548,18 +1556,31 @@ void Session::emitLaunchWarning(QString text)
     }
 }
 
-void Session::applyAutoPyroWaveBitrate(int packetSize)
+void Session::applyAutoPyroWaveBitrate(int packetSize, bool yuv444, bool hdr)
 {
+    // Only the automatic default follows the host and route. A bitrate the
+    // user chose (slider, --bitrate) or calibration applied is used as is.
     if (!m_Preferences->autoAdjustBitrate) return;
+    // Host FEC budget from the optional paired-host serverinfo fields
+    // (Vibeshine); absent or out of range keeps the built-in defaults.
     pyrowave::bandwidth::transport_t transport;
     {
         QReadLocker lock(&m_Computer->lock);
         transport = m_Computer->pyrowaveTransport;
     }
     if (packetSize > 0) transport.packetsize = packetSize;
-    m_StreamConfig.bitrate = PyroWaveCalibration::defaultWireKbps(
-        m_StreamConfig.width, m_StreamConfig.height, m_StreamConfig.fps,
-        m_Preferences->enableYUV444, m_Preferences->enableHdr, transport);
+    // Size it for what the host really encodes if it caps the stream resolution.
+    const QSize streamed = PyroWaveHostSize::expected(m_Computer->uuid,
+                                                      QSize(m_StreamConfig.width, m_StreamConfig.height));
+    const int bitrate = StreamingPreferences::getDefaultPyroWaveBitrate(
+        streamed.width(), streamed.height(), m_StreamConfig.fps, yuv444, hdr, transport);
+    if (bitrate != m_StreamConfig.bitrate) {
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "PyroWave automatic bitrate: %d Kbps total for %dx%d%s %s, %d-byte packets, %d%% critical FEC (was %d Kbps)",
+                    bitrate, streamed.width(), streamed.height(), yuv444 ? " 4:4:4" : "", hdr ? "HDR" : "SDR",
+                    transport.packetsize, transport.critical_fec_percentage, m_StreamConfig.bitrate);
+        m_StreamConfig.bitrate = bitrate;
+    }
 }
 
 bool Session::validateLaunch(SDL_Window* testWindow)
@@ -1621,7 +1642,8 @@ bool Session::validateLaunch(SDL_Window* testWindow)
         }
         else {
             // Warn before launch using the configured packet size (LAN default if unset).
-            applyAutoPyroWaveBitrate(m_Preferences->packetSize);
+            applyAutoPyroWaveBitrate(m_Preferences->packetSize, m_Preferences->enableYUV444,
+                                     m_Preferences->enableHdr && !m_PyroWaveSdrFallback);
             // Owner decision 2026-11-30, same threshold and wording on all clients
             if (m_StreamConfig.bitrate < 200000) {
                 emitLaunchWarning(tr("PyroWave is set to %1 Mbps. It needs at least 200 Mbps; below that the picture loses detail.")
@@ -3105,7 +3127,10 @@ bool Session::startConnectionAsync()
 
     if (m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE) {
         // Route selection above may have reduced the packet size since preflight.
-        applyAutoPyroWaveBitrate(m_StreamConfig.streamingRemotely == STREAM_CFG_AUTO ? 1024 : m_StreamConfig.packetSize);
+        // Budget the richest PyroWave format still offered.
+        applyAutoPyroWaveBitrate(m_StreamConfig.streamingRemotely == STREAM_CFG_AUTO ? 1024 : m_StreamConfig.packetSize,
+                                 (m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE & VIDEO_FORMAT_MASK_YUV444) != 0,
+                                 (m_StreamConfig.supportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE & VIDEO_FORMAT_MASK_10BIT) != 0);
         m_StreamConfig.pyrowaveLinkMbps = NetworkBuffers::routedWiredLinkMbps(
             QHostAddress(m_Computer->activeAddress.address()));
         // Calibration's loss-free frame pace. Hosts without support ignore it.

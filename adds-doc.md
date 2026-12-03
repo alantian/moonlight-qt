@@ -202,6 +202,15 @@ covers troubleshooting and the other clients.
    it to fit your network. If you had set the bitrate by hand, it is kept but raised to at least
    200 Mbps; click **Use Default** to get the PyroWave default. When you choose another codec
    again, the bitrate returns to the default for that codec.
+
+   For PyroWave the bitrate is the **total network bandwidth** of the stream: the picture plus error
+   correction, packet headers, audio and control. The default is the PyroWave author's picture-quality
+   recommendation plus that overhead, for example 285 Mbps for 1080p at 60 FPS, 360 Mbps for 1440p60
+   and 365 Mbps for 4K60 (4:2:0, SDR). While the bitrate is on its default (you haven't moved the
+   slider and haven't applied a calibration), Moonlight fine-tunes it when the stream starts for the
+   host's error-correction setting and the connection's packet size, so the bitrate in the log can be
+   a little different from the one in Settings. A bitrate you chose yourself, one from calibration or
+   from `--bitrate` is used exactly as set.
 4. Run [PyroWave link calibration](#pyrowave-link-calibration) once to find settings that your
    network and this computer can keep up with.
 

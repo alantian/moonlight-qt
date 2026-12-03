@@ -240,7 +240,7 @@ private:
     void displayTerminationError(int errorCode);
 
     bool validateLaunch(SDL_Window* testWindow);
-    void applyAutoPyroWaveBitrate(int packetSize);
+    void applyAutoPyroWaveBitrate(int packetSize, bool yuv444, bool hdr);
 
     // Upstream's SCM_MASK_10BIT/SCM_MASK_YUV444 exclude PyroWave because its
     // bits are ambiguous with upstream codecs. Include them only while PyroWave

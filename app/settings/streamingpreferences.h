@@ -4,6 +4,7 @@
 #include <QQmlEngine>
 #include <QVariantList>
 #include "vrrtimingoptions.h"
+#include "pyrowavebandwidth.h"
 
 class StreamingPreferences : public QObject
 {
@@ -16,9 +17,15 @@ public:
     getDefaultBitrate(int width, int height, int fps, bool yuv444);
 
     // PyroWave needs roughly an order of magnitude more bandwidth than the
-    // other codecs; see docs/pyrowave-protocol.md.
+    // other codecs; see docs/pyrowave-protocol.md. The bitrate is the total
+    // wire budget: the author's image recommendation plus critical FEC,
+    // packet headers, audio and control, never below the 200 Mbps floor.
     Q_INVOKABLE static int
     getDefaultPyroWaveBitrate(int width, int height, int fps, bool yuv444, bool hdr);
+    // Same, for a host's advertised FEC budget and the route's packet size.
+    static int
+    getDefaultPyroWaveBitrate(int width, int height, int fps, bool yuv444, bool hdr,
+                              const pyrowave::bandwidth::transport_t& transport);
 
     Q_INVOKABLE void save();
 
