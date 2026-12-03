@@ -2955,6 +2955,65 @@ Flickable {
                                   qsTr("NOTE: Due to a bug in GeForce Experience, this option may not work properly if your host PC has multiple monitors.")
                 }
 
+                // Pointer region lock for absolute mouse mode (after qiin2333/moonlight-qt e59630a8).
+                // Automatic is the stock rule; the in-stream shortcut still overrides it per session.
+                Label {
+                    width: parent.width
+                    id: pointerRegionLockTitle
+                    text: qsTr("Pointer region lock")
+                    font.pointSize: 12
+                    wrapMode: Text.Wrap
+                }
+
+                AutoResizingComboBox {
+                    // ignore setting the index at first, and actually set it when the component is loaded
+                    Component.onCompleted: {
+                        var saved = StreamingPreferences.pointerRegionLockMode
+
+                        currentIndex = 0
+                        for (var i = 0; i < pointerRegionLockListModel.count; i++) {
+                            if (pointerRegionLockListModel.get(i).val === saved) {
+                                currentIndex = i
+                                break
+                            }
+                        }
+
+                        activated(currentIndex)
+                    }
+
+                    id: pointerRegionLockComboBox
+                    // Only meaningful in absolute mouse mode (as in the original's controlEnabled)
+                    enabled: absoluteMouseCheck.checked
+                    textRole: "text"
+                    model: ListModel {
+                        id: pointerRegionLockListModel
+                        ListElement {
+                            text: qsTr("Automatic")
+                            val: StreamingPreferences.PRL_AUTO
+                        }
+                        ListElement {
+                            text: qsTr("Off")
+                            val: StreamingPreferences.PRL_OFF
+                        }
+                        ListElement {
+                            text: qsTr("Always")
+                            val: StreamingPreferences.PRL_ALWAYS
+                        }
+                    }
+                    // ::onActivated must be used, as it only listens for when the index is changed by a human
+                    onActivated : {
+                        StreamingPreferences.pointerRegionLockMode = pointerRegionLockListModel.get(currentIndex).val
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 10000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Keeps the mouse pointer inside the video while the mouse is optimized for remote desktop. Automatic locks it in fullscreen when there is only one display (or in exclusive fullscreen). Off never locks it; Always also locks it in a window.") + " " +
+                                  (Qt.platform.os == "osx" ?
+                                       qsTr("You can toggle the lock while streaming using Control+Option+Shift+L.") :
+                                       qsTr("You can toggle the lock while streaming using Ctrl+Alt+Shift+L."))
+                }
+
                 Row {
                     spacing: 5
                     width: parent.width

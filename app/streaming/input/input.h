@@ -358,6 +358,7 @@ private:
     bool m_PendingMouseButtonsAllUpOnVideoRegionLeave;
     bool m_PointerRegionLockActive;
     bool m_PointerRegionLockToggledByUser;
+    StreamingPreferences::PointerRegionLockMode m_PointerRegionLockMode;
 
     int m_GamepadMask;
     // A gamepad that went: the host keeps it for GamepadGrace::k_GraceMs, in case it comes back

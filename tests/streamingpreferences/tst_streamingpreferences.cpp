@@ -292,6 +292,63 @@ private slots:
         QVERIFY(p->dualSenseHaptics);
     }
 
+    void pointerRegionLockModeStored_data()
+    {
+        QTest::addColumn<QVariant>("storedValue");
+        QTest::addColumn<int>("expected");
+        QTest::newRow("missing") << QVariant() << int(StreamingPreferences::PRL_AUTO);
+        QTest::newRow("auto") << QVariant(0) << int(StreamingPreferences::PRL_AUTO);
+        QTest::newRow("off") << QVariant(1) << int(StreamingPreferences::PRL_OFF);
+        QTest::newRow("always") << QVariant(2) << int(StreamingPreferences::PRL_ALWAYS);
+        QTest::newRow("out of range") << QVariant(3) << int(StreamingPreferences::PRL_AUTO);
+        QTest::newRow("negative") << QVariant(-1) << int(StreamingPreferences::PRL_AUTO);
+    }
+    void pointerRegionLockModeStored()
+    {
+        QFETCH(QVariant, storedValue);
+        QFETCH(int, expected);
+        QVariantMap values;
+        if (storedValue.isValid()) {
+            values.insert(QStringLiteral("pointerregionlock"), storedValue);
+        }
+        StreamingPreferences* p = load(values);
+        QCOMPARE(int(p->pointerRegionLockMode), expected);
+
+        p->pointerRegionLockMode = StreamingPreferences::PRL_ALWAYS;
+        p->save();
+        QCOMPARE(stored(QStringLiteral("pointerregionlock")).toInt(), 2);
+        p->reload();
+        QCOMPARE(p->pointerRegionLockMode, StreamingPreferences::PRL_ALWAYS);
+    }
+
+    void shouldLockPointerRegion_data()
+    {
+        QTest::addColumn<bool>("absolute");
+        QTest::addColumn<int>("mode");
+        QTest::addColumn<bool>("fullscreenRule");
+        QTest::addColumn<bool>("expected");
+        const int A = StreamingPreferences::PRL_AUTO, O = StreamingPreferences::PRL_OFF,
+                  W = StreamingPreferences::PRL_ALWAYS;
+        QTest::newRow("abs auto rule on") << true << A << true << true;
+        QTest::newRow("abs auto rule off") << true << A << false << false;
+        QTest::newRow("abs off rule on") << true << O << true << false;
+        QTest::newRow("abs always rule off") << true << W << false << true;
+        QTest::newRow("rel off keeps rule") << false << O << true << true;
+        QTest::newRow("rel always keeps rule") << false << W << false << false;
+        QTest::newRow("abs unknown = auto") << true << 7 << true << true;
+    }
+    void shouldLockPointerRegion()
+    {
+        QFETCH(bool, absolute);
+        QFETCH(int, mode);
+        QFETCH(bool, fullscreenRule);
+        QFETCH(bool, expected);
+        QCOMPARE(StreamingPreferences::shouldLockPointerRegion(
+                     absolute, static_cast<StreamingPreferences::PointerRegionLockMode>(mode),
+                     fullscreenRule),
+                 expected);
+    }
+
     void defaultBitrate_data()
     {
         QTest::addColumn<int>("width");

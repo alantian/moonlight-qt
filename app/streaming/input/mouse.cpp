@@ -295,8 +295,12 @@ void SdlInputHandler::updatePointerRegionLock()
     if (!m_PointerRegionLockToggledByUser) {
         // Lock the pointer in true full-screen mode or in any fullscreen mode when only a single monitor is present
         Uint32 fullscreenFlags = SDL_GetWindowFlags(m_Window) & SDL_WINDOW_FULLSCREEN_DESKTOP;
-        m_PointerRegionLockActive = (fullscreenFlags == SDL_WINDOW_FULLSCREEN) ||
-                                    (fullscreenFlags != 0 && SDL_GetNumVideoDisplays() == 1);
+        bool defaultFullscreenLock = (fullscreenFlags == SDL_WINDOW_FULLSCREEN) ||
+                                     (fullscreenFlags != 0 && SDL_GetNumVideoDisplays() == 1);
+
+        // The "Pointer region lock" setting can override that rule in absolute mouse mode
+        m_PointerRegionLockActive = StreamingPreferences::shouldLockPointerRegion(
+            m_AbsoluteMouseMode, m_PointerRegionLockMode, defaultFullscreenLock);
     }
 
     // If region lock is enabled, grab the cursor so it can't accidentally leave our window.

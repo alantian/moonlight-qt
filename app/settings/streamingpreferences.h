@@ -165,6 +165,16 @@ public:
     };
     Q_ENUM(CaptureSysKeysMode);
 
+    // Pointer region lock in absolute ("remote desktop") mouse mode. Stored as
+    // an int, so the values must never be renumbered.
+    enum PointerRegionLockMode
+    {
+        PRL_AUTO = 0,   // Stock rule: lock in true fullscreen, or fullscreen with one display
+        PRL_OFF = 1,
+        PRL_ALWAYS = 2,
+    };
+    Q_ENUM(PointerRegionLockMode);
+
     enum VirtualDisplayMode
     {
         VDM_AUTO,   // Don't send virtualDisplay; inherit host policy
@@ -213,6 +223,7 @@ public:
     Q_PROPERTY(bool enableMdns MEMBER enableMdns NOTIFY enableMdnsChanged)
     Q_PROPERTY(bool quitAppAfter MEMBER quitAppAfter NOTIFY quitAppAfterChanged)
     Q_PROPERTY(bool absoluteMouseMode MEMBER absoluteMouseMode NOTIFY absoluteMouseModeChanged)
+    Q_PROPERTY(PointerRegionLockMode pointerRegionLockMode MEMBER pointerRegionLockMode NOTIFY pointerRegionLockModeChanged)
     Q_PROPERTY(bool absoluteTouchMode MEMBER absoluteTouchMode NOTIFY absoluteTouchModeChanged)
     Q_PROPERTY(bool framePacing MEMBER framePacing NOTIFY framePacingChanged)
     Q_PROPERTY(bool videoSuperResolution MEMBER videoSuperResolution NOTIFY videoSuperResolutionChanged)
@@ -305,6 +316,11 @@ public:
     bool enableMdns;
     bool quitAppAfter;
     bool absoluteMouseMode;
+    PointerRegionLockMode pointerRegionLockMode;
+    // Whether the pointer should be confined to the video region. Outside absolute
+    // mouse mode, and in PRL_AUTO, this is the stock fullscreen rule.
+    static bool shouldLockPointerRegion(bool absoluteMouseMode, PointerRegionLockMode lockMode,
+                                        bool defaultFullscreenLock);
     bool absoluteTouchMode;
     bool framePacing;
     // Opt-in GPU upscaling: NVIDIA RTX VSR / Intel VPE on D3D11VA,
@@ -390,6 +406,7 @@ signals:
     void enableMdnsChanged();
     void quitAppAfterChanged();
     void absoluteMouseModeChanged();
+    void pointerRegionLockModeChanged();
     void absoluteTouchModeChanged();
     void audioConfigChanged();
     void spatialAudioConfigChanged();
