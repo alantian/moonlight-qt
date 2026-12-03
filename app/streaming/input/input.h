@@ -46,6 +46,11 @@ struct GamepadState {
     bool clickpadButtonEmulationEnabled;
     bool emulatedClickpadButtonDown;
 
+    // Detached during a reconnect, so never announced to the new host session (its deferred
+    // removal gets no dropout grace: a neutral state under its mask bit would make the host
+    // create a pad for it).
+    bool unannounced;
+
 #if SDL_VERSION_ATLEAST(2, 0, 14)
     uint16_t gyroReportPeriodMs;
     float lastGyroEventData[SDL_arraysize(SDL_ControllerSensorEvent::data)];

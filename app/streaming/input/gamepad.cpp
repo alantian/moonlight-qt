@@ -1020,7 +1020,12 @@ void SdlInputHandler::handleControllerDeviceEvent(SDL_ControllerDeviceEvent* eve
             if (m_MultiController) {
                 SDL_assert(m_GamepadMask & (1 << state->index));
                 int index = state->index;
-                if (index >= 0 && index < MAX_GAMEPADS) {
+                if (state->unannounced && index >= 0 && index < MAX_GAMEPADS) {
+                    // The host session never had this pad: told at once, as before
+                    m_GamepadGonePending[index] = true;
+                    endGamepadGoneGrace(index, false);
+                }
+                else if (index >= 0 && index < MAX_GAMEPADS) {
                     if (m_GamepadGoneTimer[index] != 0) {
                         SDL_RemoveTimer(m_GamepadGoneTimer[index]);
                     }
@@ -1392,6 +1397,16 @@ void SdlInputHandler::setMotionEventState(uint16_t controllerNumber, uint8_t mot
             break;
         }
     }
+    else if (m_MultiController && m_GamepadGonePending[controllerNumber]) {
+        // The pad is within its dropout grace: the rate applies when it comes back
+        uint16_t reportPeriodMs = reportRateHz ? (uint16_t)SDL_max(1000U / reportRateHz, 1U) : 0;
+        if (motionType == LI_MOTION_TYPE_ACCEL) {
+            m_GamepadGoneAccelPeriodMs[controllerNumber] = reportPeriodMs;
+        }
+        else if (motionType == LI_MOTION_TYPE_GYRO) {
+            m_GamepadGoneGyroPeriodMs[controllerNumber] = reportPeriodMs;
+        }
+    }
 #endif
 }
 
@@ -1633,6 +1648,8 @@ void SdlInputHandler::reannounceControllers()
         state->lsX = state->lsY = state->rsX = state->rsY = 0;
         state->lt = state->rt = 0;
         if (!SDL_GameControllerGetAttached(state->controller)) {
+            // Gets no arrival below; its deferred SDL_CONTROLLERDEVICEREMOVED follows
+            state->unannounced = true;
             continue;
         }
         bool dirty = false;
