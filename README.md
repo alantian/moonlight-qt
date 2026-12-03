@@ -59,6 +59,9 @@ How to turn on and use these features (settings, shortcuts per operating system,
 - Setting to turn off gamepad navigation of Moonlight's windows (Settings > UI Settings > "Navigate the UI with a gamepad", on by default as in upstream; gamepads still work while streaming) — from [MoreOrLessSoftware/moonlight-qt](https://github.com/MoreOrLessSoftware/moonlight-qt) ([how to use](adds-doc.md#turn-off-gamepad-navigation-in-moonlights-windows))
 - Steam Controller (2026) driven directly over USB, the wireless puck or Bluetooth LE: trackpads, gyro, grip sensors, Steam haptics relay, firmware attributes (off by default; full controller on Vibeshine hosts, a standard controller elsewhere) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt) (jlobue10) ([how to use](adds-doc.md#steam-controller-2026))
 
+**Pen input**
+- Windows pen tablets and pen displays as a real pen on the host: pressure, tilt, eraser, side buttons and hover, read natively from Windows (Settings > Input Settings > "Treat stylus as pen", off by default; only with hosts that support pen input, others keep the pen as a mouse) — from [bobbe3636/moonlight-qt_PenPressure](https://github.com/bobbe3636/moonlight-qt_PenPressure) ([how to use](adds-doc.md#pen-input-windows))
+
 **Audio**
 - macOS spatial audio for 5.1/7.1 streams on headphones and built-in speakers via a native CoreAudio renderer (Settings > Audio Settings > "Spatial audio (surround on headphones and built-in speakers)", off by default) — from [andygrundman/moonlight-qt](https://github.com/andygrundman/moonlight-qt) ([how to use](adds-doc.md#spatial-audio-macos))
 
