@@ -52,6 +52,7 @@
 #define SER_MDNS "mdns"
 #define SER_QUITAPPAFTER "quitAppAfter"
 #define SER_ABSMOUSEMODE "mouseacceleration"
+#define SER_POINTERREGIONLOCK "pointerregionlock"
 #define SER_ABSTOUCHMODE "abstouchmode"
 #define SER_STARTWINDOWED "startwindowed"
 #define SER_FRAMEPACING "framepacing"
@@ -260,6 +261,16 @@ void StreamingPreferences::reload()
     enableMdns = settings.value(SER_MDNS, true).toBool();
     quitAppAfter = settings.value(SER_QUITAPPAFTER, false).toBool();
     absoluteMouseMode = settings.value(SER_ABSMOUSEMODE, false).toBool();
+    {
+        const int storedPointerRegionLock =
+            settings.value(SER_POINTERREGIONLOCK, static_cast<int>(PRL_AUTO)).toInt();
+        if (storedPointerRegionLock >= PRL_AUTO && storedPointerRegionLock <= PRL_ALWAYS) {
+            pointerRegionLockMode = static_cast<PointerRegionLockMode>(storedPointerRegionLock);
+        }
+        else {
+            pointerRegionLockMode = PRL_AUTO;
+        }
+    }
     absoluteTouchMode = settings.value(SER_ABSTOUCHMODE, true).toBool();
     framePacing = settings.value(SER_FRAMEPACING, false).toBool();
     videoSuperResolution = settings.value(SER_VIDEOSUPERRESOLUTION, false).toBool();
@@ -528,6 +539,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_MDNS, enableMdns);
     settings.setValue(SER_QUITAPPAFTER, quitAppAfter);
     settings.setValue(SER_ABSMOUSEMODE, absoluteMouseMode);
+    settings.setValue(SER_POINTERREGIONLOCK, static_cast<int>(pointerRegionLockMode));
     settings.setValue(SER_ABSTOUCHMODE, absoluteTouchMode);
     settings.setValue(SER_FRAMEPACING, framePacing);
     settings.setValue(SER_VIDEOSUPERRESOLUTION, videoSuperResolution);
@@ -675,6 +687,25 @@ int StreamingPreferences::ultraLowLatencyRecommendedFps(int refreshHz) const
 {
     // Below 60 Hz there is no recommendation (as rateAfterVrrToggle)
     return refreshHz >= 60 ? VrrRatePolicy::vrrRateForRefresh(refreshHz) : 0;
+}
+
+bool StreamingPreferences::shouldLockPointerRegion(bool absoluteMouseMode,
+                                                   PointerRegionLockMode lockMode,
+                                                   bool defaultFullscreenLock)
+{
+    if (!absoluteMouseMode) {
+        return defaultFullscreenLock;
+    }
+
+    switch (lockMode) {
+    case PRL_OFF:
+        return false;
+    case PRL_ALWAYS:
+        return true;
+    case PRL_AUTO:
+    default:
+        return defaultFullscreenLock;
+    }
 }
 
 int StreamingPreferences::getDefaultBitrate(int width, int height, int fps, bool yuv444)

@@ -34,6 +34,7 @@ Contents:
 - [Change the bitrate while streaming](#change-the-bitrate-while-streaming)
 - [Gamepad stream menu](#gamepad-stream-menu)
 - [Turn off gamepad navigation in Moonlight's windows](#turn-off-gamepad-navigation-in-moonlights-windows)
+- [Pointer region lock](#pointer-region-lock)
 - [Stats overlay and frametime graph](#stats-overlay-and-frametime-graph)
 - [PyroWave codec](#pyrowave-codec)
 - [PyroWave link calibration](#pyrowave-link-calibration)
@@ -150,6 +151,27 @@ With it off, the gamepad's buttons, left stick and triggers do nothing in Moonli
 the pages no longer select their first item when a gamepad is connected. Gamepads still work as
 usual while streaming, and the [gamepad stream menu](#gamepad-stream-menu) still opens with its
 button combination. Check it on again to get gamepad navigation back.
+
+## Pointer region lock
+
+**Hosts:** any host (this only changes how Moonlight handles your mouse).
+
+When **Optimize mouse for remote desktop instead of games** is checked, Moonlight does not capture
+the mouse, and the pointer can leave the video. Upstream Moonlight then keeps the pointer inside the
+video only in exclusive fullscreen, or in fullscreen when this computer has a single display. To
+choose this yourself:
+
+1. Open **Settings** > **Input Settings**.
+2. Under **Pointer region lock**, choose:
+   - **Automatic** (default): upstream's rule above.
+   - **Off**: never keep the pointer in the video, for example to reach a second display while
+     the stream is fullscreen on the first one.
+   - **Always**: keep the pointer in the video also when the stream is in a window.
+
+The setting applies from the next stream. It has no effect when the mouse is optimized for games
+(the mouse is then captured anyway). While streaming, the three modifier keys + **L** still turn the
+lock on or off for the rest of that stream, whatever the setting says. If the pointer is locked and
+you need it outside the window, release the mouse with the three modifier keys + **Z** as usual.
 
 ## Stats overlay and frametime graph
 
