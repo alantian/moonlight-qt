@@ -77,14 +77,10 @@ void SdlInputHandler::installNativePenHook()
 
         // No Windows pen and touch feedback over the stream (tap ripples, the press-and-hold and
         // right-click rings, drawn also for the tablet driver's own clicks): the host shows its own
-        static const FEEDBACK_TYPE k_NoFeedback[] = {
-            FEEDBACK_TOUCH_CONTACTVISUALIZATION, FEEDBACK_PEN_BARRELVISUALIZATION, FEEDBACK_PEN_TAP,
-            FEEDBACK_PEN_DOUBLETAP, FEEDBACK_PEN_PRESSANDHOLD, FEEDBACK_PEN_RIGHTTAP, FEEDBACK_TOUCH_TAP,
-            FEEDBACK_TOUCH_DOUBLETAP, FEEDBACK_TOUCH_PRESSANDHOLD, FEEDBACK_TOUCH_RIGHTTAP, FEEDBACK_GESTURE_PRESSANDTAP,
-        };
-        BOOL off = FALSE;
-        for (FEEDBACK_TYPE type : k_NoFeedback) {
-            SetWindowFeedbackSetting(info.info.win.window, type, 0, sizeof(off), &off);
+        // (the same list as for native touch: disableTouchFeedback() in abstouch.cpp)
+        if (!m_DisabledTouchFeedback) {
+            disableTouchFeedback();
+            m_DisabledTouchFeedback = true;
         }
     }
     else {
