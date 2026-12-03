@@ -110,6 +110,7 @@ void checkServerInfo(const QString& vector)
     check(vector, expect, QStringLiteral("sleep"), flag(computer.sleepActionSupportedAndAllowed));
     check(vector, expect, QStringLiteral("hardware_metrics"), flag(computer.hardwareMetricsVersion == 1));
     check(vector, expect, QStringLiteral("frame_limiter"), computer.frameLimiterDescription());
+    check(vector, expect, QStringLiteral("host_platform"), computer.hostPlatform);
 }
 
 void checkHostControls(const QString& vector)

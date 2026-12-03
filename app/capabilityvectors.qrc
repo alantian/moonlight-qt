@@ -7,6 +7,12 @@
         <file alias="MANIFEST">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/MANIFEST</file>
         <file alias="serverinfo/edge-flag-spellings.expect">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/edge-flag-spellings.expect</file>
         <file alias="serverinfo/edge-flag-spellings.xml">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/edge-flag-spellings.xml</file>
+        <file alias="serverinfo/vibeshine-canary-host-platform.expect">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/vibeshine-canary-host-platform.expect</file>
+        <file alias="serverinfo/vibeshine-canary-host-platform.xml">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/vibeshine-canary-host-platform.xml</file>
+        <file alias="serverinfo/edge-host-platform-spelling.expect">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/edge-host-platform-spelling.expect</file>
+        <file alias="serverinfo/edge-host-platform-spelling.xml">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/edge-host-platform-spelling.xml</file>
+        <file alias="serverinfo/edge-host-platform-unrecognised.expect">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/edge-host-platform-unrecognised.expect</file>
+        <file alias="serverinfo/edge-host-platform-unrecognised.xml">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/edge-host-platform-unrecognised.xml</file>
         <file alias="serverinfo/edge-pyrowave-444-bit-only.expect">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/edge-pyrowave-444-bit-only.expect</file>
         <file alias="serverinfo/edge-pyrowave-444-bit-only.xml">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/edge-pyrowave-444-bit-only.xml</file>
         <file alias="serverinfo/edge-pyrowave-base-bit-with-keys.expect">../moonlight-common-c/moonlight-common-c/tests/vectors/capability/serverinfo/edge-pyrowave-base-bit-with-keys.expect</file>
