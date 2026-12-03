@@ -70,7 +70,7 @@ How to turn on and use these features (settings, shortcuts per operating system,
 - `moonlight://stream?host=…&app=…` deep links (paired hosts only, by name — spaces and non-ASCII allowed — UUID or address, with confirmation) — from [MrOz59/Hestia](https://github.com/MrOz59/Hestia) ([how to use](adds-doc.md#deep-links))
 
 **Settings & HUD**
-- Launch warnings collected in one readable card before the stream starts — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
+- Launch warnings collected in one readable card before the stream starts, kept visible until the connection succeeds or fails — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
 - No client-side bitrate cap: the Video bitrate slider goes up to 2000 Mbps for H.264/HEVC/AV1 (the most Sunshine hosts can encode) and 3000 Mbps for PyroWave (upstream's "Unlock bitrate limit" checkbox is gone; defaults unchanged; the host may still limit the bitrate); the slider moves in steps that grow with the bitrate (0.5 Mbps at the bottom, 10 Mbps between 30 and 80 Mbps), the same steps as our Android and iOS clients ([how to use](adds-doc.md#video-bitrate-range))
 - Coarse bitrate steps on the bitrate slider: PgUp/PgDn or LB/RB at least ±10 Mbps, Ctrl+PgUp/PgDn or LT/RT at least ±100 Mbps (to the nearest slider step) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt) ([how to use](adds-doc.md#coarse-bitrate-steps-in-settings))
 - Simplified in-stream latency/pacing HUD for VRR sessions (glass-to-glass estimate, p95, uncertainty); stock rows unchanged otherwise — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt) ([how to use](adds-doc.md#stats-overlay-and-frametime-graph))
