@@ -121,10 +121,13 @@ private slots:
         QTest::addColumn<int>("bitrate");
         QTest::addColumn<int>("expected");
         const int pw = StreamingPreferences::VCC_FORCE_PYROWAVE;
-        QTest::newRow("pyrowave, auto, below floor") << pw << true << 100000 << 200000;
-        QTest::newRow("pyrowave, auto, tiny") << pw << true << 500 << 200000;
-        QTest::newRow("pyrowave, auto, at floor") << pw << true << 200000 << 200000;
-        QTest::newRow("pyrowave, auto, above floor") << pw << true << 450000 << 450000;
+        // An automatic PyroWave bitrate follows the current default (1080p60
+        // 4:2:0 SDR: 220 Mbps image -> 285 Mbps total wire budget).
+        QTest::newRow("pyrowave, auto, below floor") << pw << true << 100000 << 285000;
+        QTest::newRow("pyrowave, auto, tiny") << pw << true << 500 << 285000;
+        QTest::newRow("pyrowave, auto, old image default") << pw << true << 220000 << 285000;
+        QTest::newRow("pyrowave, auto, above default") << pw << true << 450000 << 285000;
+        QTest::newRow("pyrowave, manual, above default") << pw << false << 450000 << 450000;
         QTest::newRow("pyrowave, manual, below floor") << pw << false << 100000 << 100000;
         QTest::newRow("h264, auto, low") << int(StreamingPreferences::VCC_FORCE_H264) << true << 20000 << 20000;
         QTest::newRow("auto codec, auto, low") << int(StreamingPreferences::VCC_AUTO) << true << 20000 << 20000;
@@ -139,6 +142,49 @@ private slots:
         QCOMPARE(p->bitrateKbps, expected);
         QCOMPARE(p->autoAdjustBitrate, autoAdjust);
         QCOMPARE(int(p->videoCodecConfig), codec);
+    }
+    // Total wire budget, matching the table in Vibeshine canary
+    // docs/pyrowave-protocol.md "Rate control" (1392-byte packets, 20% critical FEC).
+    void pyroWaveDefaultIsWireBudget_data()
+    {
+        QTest::addColumn<int>("width");
+        QTest::addColumn<int>("height");
+        QTest::addColumn<int>("fps");
+        QTest::addColumn<bool>("yuv444");
+        QTest::addColumn<bool>("hdr");
+        QTest::addColumn<int>("expected");
+        QTest::newRow("1080p60 4:2:0 SDR") << 1920 << 1080 << 60 << false << false << 285000;
+        QTest::newRow("1440p60 4:2:0 SDR") << 2560 << 1440 << 60 << false << false << 360000;
+        QTest::newRow("4K60 4:2:0 SDR") << 3840 << 2160 << 60 << false << false << 365000;
+        QTest::newRow("4K116 4:4:4 HDR") << 3840 << 2160 << 116 << true << true << 880000;
+        QTest::newRow("4K120 4:4:4 HDR") << 3840 << 2160 << 120 << true << true << 910000;
+    }
+    void pyroWaveDefaultIsWireBudget()
+    {
+        QFETCH(int, width);
+        QFETCH(int, height);
+        QFETCH(int, fps);
+        QFETCH(bool, yuv444);
+        QFETCH(bool, hdr);
+        QFETCH(int, expected);
+        QCOMPARE(StreamingPreferences::getDefaultPyroWaveBitrate(width, height, fps, yuv444, hdr), expected);
+        QCOMPARE(StreamingPreferences::getDefaultPyroWaveBitrate(width, height, fps, yuv444, hdr,
+                                                                 pyrowave::bandwidth::transport_t {}), expected);
+    }
+    // The launch-time default follows the host's FEC budget and the route's packet size.
+    void pyroWaveDefaultFollowsTransport()
+    {
+        pyrowave::bandwidth::transport_t remote;
+        remote.packetsize = 1024;
+        QCOMPARE(StreamingPreferences::getDefaultPyroWaveBitrate(1920, 1080, 60, false, false, remote), 290000);
+        pyrowave::bandwidth::transport_t noFec;
+        noFec.critical_fec_percentage = 0;
+        QCOMPARE(StreamingPreferences::getDefaultPyroWaveBitrate(1920, 1080, 60, false, false, noFec), 255000);
+        pyrowave::bandwidth::transport_t maxFec;
+        maxFec.critical_fec_percentage = 255;
+        QVERIFY(StreamingPreferences::getDefaultPyroWaveBitrate(1920, 1080, 60, false, false, maxFec) > 285000);
+        // Never above the 3000 Mbps PyroWave maximum.
+        QCOMPARE(StreamingPreferences::getDefaultPyroWaveBitrate(3840, 2160, 500, true, true, maxFec), 3000000);
     }
     void pyroWaveDefaultBitrateHasFloor()
     {

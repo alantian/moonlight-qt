@@ -800,8 +800,8 @@ Flickable {
 
                             // PyroWave's useful bitrates are an order of magnitude above
                             // the other codecs'. Same rule on Android and iOS: choosing
-                            // PyroWave raises the bitrate to at least 200 Mbps (the default
-                            // for the mode while the bitrate is automatic), leaving it
+                            // PyroWave raises the bitrate to at least the PyroWave default for
+                            // the mode (exactly that while the bitrate is automatic), leaving it
                             // returns to the default for the mode even from a hand-set
                             // value. The automatic/manual state is not changed.
                             // (BitrateNotches.bitrateAfterCodecSwitch, tests/qml)
@@ -860,7 +860,9 @@ Flickable {
                 Label {
                     width: parent.width
                     id: bitrateDesc
-                    text: qsTr("Lower the bitrate on slower connections. Raise the bitrate to increase image quality.") + "\n" +
+                    text: (slider.pyroWave ?
+                               qsTr("Total stream bandwidth, including error correction, packet headers, audio and control. Use calibration for this host and connection.") :
+                               qsTr("Lower the bitrate on slower connections. Raise the bitrate to increase image quality.")) + "\n" +
                           (Qt.platform.os === "osx" ?
                                qsTr("On hosts that support it (Vibeshine), use Control+Option+Shift+Up/Down or the gamepad stream menu (Select+L1+R1+A) to change the bitrate while streaming.") :
                                qsTr("On hosts that support it (Vibeshine), use Ctrl+Alt+Shift+Up/Down or the gamepad stream menu (Select+L1+R1+A) to change the bitrate while streaming."))

@@ -5,6 +5,7 @@
 #include "nvaddress.h"
 #include "launchwarning.h"
 #include "pyrowavelinkpolicy.h"
+#include "pyrowavebandwidth.h"
 #include <atomic>
 #include <functional>
 
@@ -146,6 +147,8 @@ public:
     QString
     getXmlString(QString xml,
                  QString tagName);
+
+    static bool readPyroWaveTransport(const QString& serverInfo, pyrowave::bandwidth::transport_t& transport);
 
     static
     QByteArray

@@ -79,8 +79,9 @@ function stepIndex(table, shownKbps, up) {
 }
 
 // Bitrate after the codec selection changed (same rule on Android and iOS):
-// choosing PyroWave raises the bitrate to at least 200 Mbps (the default for
-// the mode while the bitrate is automatic), leaving it returns to the default
+// choosing PyroWave sets the PyroWave default for the mode while the bitrate is
+// automatic and raises a hand-set bitrate to at least that default (never below
+// 200 Mbps), leaving it returns to the default
 // for the mode even from a hand-set value; switching between two other codecs
 // only caps it at the new table's maximum. The automatic/manual state is not
 // changed. Returns the new bitrate, or -1 to keep the stored one.
@@ -89,7 +90,7 @@ function bitrateAfterCodecSwitch(wasPyroWave, isPyroWave, autoAdjust, currentKbp
         if (!isPyroWave || autoAdjust) {
             return defaultKbps
         }
-        return Math.max(currentKbps, pyroWaveMinKbps)
+        return Math.max(currentKbps, defaultKbps, pyroWaveMinKbps)
     }
     if (currentKbps > maxKbps) {
         return maxKbps
