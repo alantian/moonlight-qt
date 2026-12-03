@@ -2980,6 +2980,8 @@ Flickable {
                     }
 
                     id: pointerRegionLockComboBox
+                    // Only meaningful in absolute mouse mode (as in the original's controlEnabled)
+                    enabled: absoluteMouseCheck.checked
                     textRole: "text"
                     model: ListModel {
                         id: pointerRegionLockListModel

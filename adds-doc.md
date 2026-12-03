@@ -168,8 +168,9 @@ choose this yourself:
      the stream is fullscreen on the first one.
    - **Always**: keep the pointer in the video also when the stream is in a window.
 
-The setting applies from the next stream. It has no effect when the mouse is optimized for games
-(the mouse is then captured anyway). While streaming, the three modifier keys + **L** still turn the
+The setting applies from the next stream. The list is greyed out while the mouse is optimized for
+games (the mouse is then captured anyway); if you switch to the remote-desktop mouse while
+streaming with the three modifier keys + **M**, the chosen setting applies then too. While streaming, the three modifier keys + **L** still turn the
 lock on or off for the rest of that stream, whatever the setting says. If the pointer is locked and
 you need it outside the window, release the mouse with the three modifier keys + **Z** as usual.
 
