@@ -800,8 +800,8 @@ Flickable {
 
                             // PyroWave's useful bitrates are an order of magnitude above
                             // the other codecs'. Same rule on Android and iOS: choosing
-                            // PyroWave raises the bitrate to at least 200 Mbps (the default
-                            // for the mode while the bitrate is automatic), leaving it
+                            // PyroWave raises the bitrate to at least the PyroWave default for
+                            // the mode (exactly that while the bitrate is automatic), leaving it
                             // returns to the default for the mode even from a hand-set
                             // value. The automatic/manual state is not changed.
                             // (BitrateNotches.bitrateAfterCodecSwitch, tests/qml)

@@ -200,7 +200,7 @@ covers troubleshooting and the other clients.
    [Video bitrate range](#video-bitrate-range)) and moves to a default that suits
    PyroWave at your resolution and frame rate; the default is never below 200 Mbps. Raise or lower
    it to fit your network. If you had set the bitrate by hand, it is kept but raised to at least
-   200 Mbps; click **Use Default** to get the PyroWave default. When you choose another codec
+   the PyroWave default; click **Use Default** to get exactly the PyroWave default. When you choose another codec
    again, the bitrate returns to the default for that codec.
 
    For PyroWave the bitrate is the **total network bandwidth** of the stream: the picture plus error
