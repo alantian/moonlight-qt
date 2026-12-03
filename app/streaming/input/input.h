@@ -405,6 +405,7 @@ private:
     bool m_AbsoluteMouseMode;
     bool m_AbsoluteTouchMode;
     bool m_DisabledTouchFeedback;
+    bool m_StylusAsPen; // StreamingPreferences::stylusAsPen (native Windows pen input, pen.cpp)
     void* m_NativePenHwnd;
     bool m_NativePenLogged;
     float m_LastPenX;

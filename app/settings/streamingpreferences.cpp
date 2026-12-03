@@ -75,6 +75,7 @@
 #define SER_SHOWPERFOVERLAY "showperfoverlay"
 #define SER_SHOWFRAMETIMEGRAPH "showframetimegraph"
 #define SER_SWAPMOUSEBUTTONS "swapmousebuttons"
+#define SER_STYLUSASPEN "stylusaspen"
 #define SER_MUTEONFOCUSLOSS "muteonfocusloss"
 #define SER_BACKGROUNDGAMEPAD "backgroundgamepad"
 #define SER_REVERSESCROLL "reversescroll"
@@ -275,6 +276,7 @@ void StreamingPreferences::reload()
     pyroWavePaceMbps = settings.value(SER_PYROWAVEPACE, 0).toInt();
     pyroWaveHoldLastFrame = settings.value(SER_PYROWAVEHOLDLASTFRAME, false).toBool();
     swapMouseButtons = settings.value(SER_SWAPMOUSEBUTTONS, false).toBool();
+    stylusAsPen = settings.value(SER_STYLUSASPEN, false).toBool();
     muteOnFocusLoss = settings.value(SER_MUTEONFOCUSLOSS, false).toBool();
     backgroundGamepad = settings.value(SER_BACKGROUNDGAMEPAD, false).toBool();
     if (settings.value(SER_DUALSENSEHAPTICSREVISION, 0).toInt() < CURRENT_DUALSENSE_HAPTICS_REVISION) {
@@ -560,6 +562,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_LANGUAGE, static_cast<int>(language));
     settings.setValue(SER_DEFAULTVER, CURRENT_DEFAULT_VER);
     settings.setValue(SER_SWAPMOUSEBUTTONS, swapMouseButtons);
+    settings.setValue(SER_STYLUSASPEN, stylusAsPen);
     settings.setValue(SER_MUTEONFOCUSLOSS, muteOnFocusLoss);
     settings.setValue(SER_BACKGROUNDGAMEPAD, backgroundGamepad);
     settings.setValue(SER_DUALSENSEHAPTICS, dualSenseHaptics);

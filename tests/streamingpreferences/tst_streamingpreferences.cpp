@@ -71,6 +71,7 @@ private slots:
         QVERIFY(p->autoAdjustBitrate);
         QVERIFY(!p->unlockBitrate);
         QVERIFY(!p->dualSenseHaptics);
+        QVERIFY(!p->stylusAsPen);  // opt-in native pen input (Windows)
         QCOMPARE(p->virtualDisplayScale, 100);
         QCOMPARE(p->videoCodecConfig, StreamingPreferences::VCC_AUTO);
     }
@@ -233,8 +234,10 @@ private slots:
         p->videoCodecConfig = StreamingPreferences::VCC_FORCE_PYROWAVE;
         p->virtualDisplayScale = 175;
         p->dualSenseHaptics = true;
+        p->stylusAsPen = true;
         p->save();
         p->width = p->height = p->fps = p->bitrateKbps = p->virtualDisplayScale = 0;
+        p->stylusAsPen = false;
         p->reload();
         QCOMPARE(p->width, 2560);
         QCOMPARE(p->height, 1440);
@@ -244,6 +247,7 @@ private slots:
         QCOMPARE(p->videoCodecConfig, StreamingPreferences::VCC_FORCE_PYROWAVE);
         QCOMPARE(p->virtualDisplayScale, 175);
         QVERIFY(p->dualSenseHaptics);
+        QVERIFY(p->stylusAsPen);
     }
 
     void defaultBitrate_data()

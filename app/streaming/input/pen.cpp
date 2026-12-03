@@ -1,4 +1,5 @@
 #include "input.h"
+#include "penmath.h"
 
 #include <QtGlobal>
 #include <Limelight.h>
@@ -23,7 +24,6 @@
 // promote them to mouse input.
 
 static constexpr UINT_PTR k_PenSubclassId = 0x4D4C5045; // 'MLPE'
-static constexpr double k_Pi = 3.14159265358979323846;
 
 static LRESULT CALLBACK penSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
                                         UINT_PTR subclassId, DWORD_PTR refData)
@@ -62,7 +62,8 @@ void SdlInputHandler::installNativePenHook()
 {
     SDL_SysWMinfo info;
 
-    if (m_Window == nullptr || m_NativePenHwnd != nullptr) {
+    // Opt-in ("Treat stylus as pen"): without it the pen stays SDL's mouse/touch input
+    if (!m_StylusAsPen || m_Window == nullptr || m_NativePenHwnd != nullptr) {
         return;
     }
 
@@ -204,25 +205,9 @@ bool SdlInputHandler::handleNativePenMessage(void* hwndPtr, unsigned int msg, ui
         m_LastPenX = vidrelx / dst.w;
         m_LastPenY = vidrely / dst.h;
 
-        uint8_t eventType;
-        if (msg == WM_POINTERLEAVE && i == 0) {
-            eventType = LI_TOUCH_EVENT_HOVER_LEAVE;
-        }
-        else if (flags & POINTER_FLAG_DOWN) {
-            eventType = LI_TOUCH_EVENT_DOWN;
-        }
-        else if (flags & POINTER_FLAG_UP) {
-            eventType = LI_TOUCH_EVENT_UP;
-        }
-        else if (flags & POINTER_FLAG_INCONTACT) {
-            eventType = LI_TOUCH_EVENT_MOVE;
-        }
-        else if (flags & POINTER_FLAG_INRANGE) {
-            eventType = LI_TOUCH_EVENT_HOVER;
-        }
-        else {
-            eventType = LI_TOUCH_EVENT_HOVER_LEAVE;
-        }
+        uint8_t eventType = PenMath::eventType(msg == WM_POINTERLEAVE && i == 0,
+                                               (flags & POINTER_FLAG_DOWN) != 0, (flags & POINTER_FLAG_UP) != 0,
+                                               (flags & POINTER_FLAG_INCONTACT) != 0, (flags & POINTER_FLAG_INRANGE) != 0);
 
         uint8_t toolType = (pen.penFlags & (PEN_FLAG_INVERTED | PEN_FLAG_ERASER)) ?
                                LI_TOOL_TYPE_ERASER : LI_TOOL_TYPE_PEN;
@@ -232,23 +217,14 @@ bool SdlInputHandler::handleNativePenMessage(void* hwndPtr, unsigned int msg, ui
         // Hover: distance, which Windows doesn't report, so 0.0 (unknown) as well.
         float pressureOrDistance = 0.0f;
         if ((flags & POINTER_FLAG_INCONTACT) && (pen.penMask & PEN_MASK_PRESSURE)) {
-            pressureOrDistance = qMin(pen.pressure / 1024.0f, 1.0f);
+            pressureOrDistance = PenMath::pressure(pen.pressure);
         }
 
-        // Windows gives X/Y tilt; the protocol wants tilt from vertical plus azimuth.
-        // This is the exact inverse of the host-side conversion in Sunshine/Apollo.
+        // Windows gives X/Y tilt; the protocol wants tilt from vertical plus azimuth
         uint16_t rotation = LI_ROT_UNKNOWN;
         uint8_t tilt = LI_TILT_UNKNOWN;
         if ((pen.penMask & PEN_MASK_TILT_X) && (pen.penMask & PEN_MASK_TILT_Y)) {
-            double a = std::tan(pen.tiltX * k_Pi / 180.0);
-            double b = std::tan(pen.tiltY * k_Pi / 180.0);
-            double tiltDeg = std::atan(std::sqrt(a * a + b * b)) * 180.0 / k_Pi;
-            double azimuth = std::atan2(-a, b) * 180.0 / k_Pi;
-            if (azimuth < 0) {
-                azimuth += 360.0;
-            }
-            tilt = (uint8_t)qMin(90L, std::lround(tiltDeg));
-            rotation = (uint16_t)(std::lround(azimuth) % 360);
+            PenMath::tiltAndAzimuth(pen.tiltX, pen.tiltY, tilt, rotation);
         }
 
         LiSendPenEvent(eventType, toolType, penButtons, m_LastPenX, m_LastPenY, pressureOrDistance,
@@ -297,8 +273,7 @@ bool SdlInputHandler::handleNativePenMouseButton(unsigned int msg, uintptr_t wPa
     // Mouse input synthesized for a pen carries the MI_WP_SIGNATURE in the extra info;
     // bit 7 set means touch rather than pen. Right clicks are left alone: they come from
     // barrel + tap, which the host already derives from the pen's barrel flag.
-    LPARAM extraInfo = GetMessageExtraInfo();
-    if ((extraInfo & 0xFFFFFF00) != 0xFF515700 || (extraInfo & 0x80)) {
+    if (!PenMath::isPenSignature((uintptr_t)GetMessageExtraInfo())) {
         return false;
     }
     int button;

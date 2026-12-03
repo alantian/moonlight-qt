@@ -30,6 +30,7 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
       m_AbsoluteMouseMode(prefs.absoluteMouseMode),
       m_AbsoluteTouchMode(prefs.absoluteTouchMode),
       m_DisabledTouchFeedback(false),
+      m_StylusAsPen(prefs.stylusAsPen),
       m_NativePenHwnd(nullptr),
       m_NativePenLogged(false),
       m_LastPenX(0.5f),

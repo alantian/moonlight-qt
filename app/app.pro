@@ -277,6 +277,7 @@ HEADERS += \
     settings/streamingpreferences.h \
     streaming/input/dualsensehaptics.h \
     streaming/input/input.h \
+    streaming/input/penmath.h \
     streaming/input/rumbleshaper.h \
     streaming/session.h \
     streaming/videocallbacks.h \

@@ -3046,6 +3046,25 @@ Flickable {
                 }
 
                 CheckBox {
+                    id: stylusAsPenCheck
+                    hoverEnabled: true
+                    width: parent.width
+                    text: qsTr("Treat stylus as pen")
+                    font.pointSize: 12
+                    visible: Qt.platform.os === "windows"
+                    checked: StreamingPreferences.stylusAsPen
+                    onCheckedChanged: {
+                        StreamingPreferences.stylusAsPen = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 10000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Sends a pen or drawing tablet to the host as a pen, with pressure, tilt, eraser, side buttons and hover, when the host supports pen input (Sunshine). When unchecked, or with a host without pen support, the pen moves the mouse pointer.") + "\n\n" +
+                                  qsTr("Takes effect at the start of the next stream.")
+                }
+
+                CheckBox {
                     id: swapMouseButtonsCheck
                     hoverEnabled: true
                     width: parent.width
