@@ -772,28 +772,6 @@ void SdlInputHandler::handleControllerDeviceEvent(SDL_ControllerDeviceEvent* eve
             }
         }
 
-        // We used to use SDL_GameControllerGetPlayerIndex() here but that
-        // can lead to strange issues due to bugs in Windows where an Xbox
-        // controller will join as player 2, even though no player 1 controller
-        // is connected at all. This pretty much screws any attempt to use
-        // the gamepad in single player games, so just assign them in order from 0.
-        i = 0;
-
-        for (; i < MAX_GAMEPADS; i++) {
-            SDL_assert(m_GamepadState[i].controller != controller);
-            if (m_GamepadState[i].controller == NULL && !m_GamepadState[i].steamOwned) {
-                // Found an empty slot
-                break;
-            }
-        }
-
-        if (i == MAX_GAMEPADS) {
-            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                         "No open gamepad slots found!");
-            SDL_GameControllerClose(controller);
-            return;
-        }
-
         SDL_JoystickGetGUIDString(SDL_JoystickGetGUID(SDL_GameControllerGetJoystick(controller)),
                                   guidStr, sizeof(guidStr));
         if (m_IgnoreDeviceGuids.contains(guidStr, Qt::CaseInsensitive))
@@ -803,6 +781,40 @@ void SdlInputHandler::handleControllerDeviceEvent(SDL_ControllerDeviceEvent* eve
                         guidStr);
             SDL_GameControllerClose(controller);
             return;
+        }
+
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+        const char* serial = SDL_GameControllerGetSerial(controller);
+#else
+        const char* serial = nullptr;
+#endif
+
+        // We used to use SDL_GameControllerGetPlayerIndex() here but that
+        // can lead to strange issues due to bugs in Windows where an Xbox
+        // controller will join as player 2, even though no player 1 controller
+        // is connected at all. This pretty much screws any attempt to use
+        // the gamepad in single player games, so just assign them in order from 0.
+        // A pad back within its dropout grace gets its own slot again; another pad
+        // avoids the slots still waiting for theirs (GamepadGrace::chooseSlot()).
+        bool slotFree[MAX_GAMEPADS], slotReturning[MAX_GAMEPADS];
+        for (i = 0; i < MAX_GAMEPADS; i++) {
+            SDL_assert(m_GamepadState[i].controller != controller);
+            slotFree[i] = m_GamepadState[i].controller == NULL && !m_GamepadState[i].steamOwned;
+            slotReturning[i] = m_GamepadGonePending[i] &&
+                    GamepadGrace::sameDevice(m_GamepadGoneDevice[i], guidStr, serial);
+        }
+        i = GamepadGrace::chooseSlot(slotFree, m_GamepadGonePending, slotReturning, MAX_GAMEPADS);
+
+        if (i < 0) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "No open gamepad slots found!");
+            SDL_GameControllerClose(controller);
+            return;
+        }
+
+        // Taking the slot of another pad that went: that one is unplugged on the host first
+        if (m_GamepadGonePending[i] && !slotReturning[i]) {
+            endGamepadGoneGrace(i, true);
         }
 
         state = &m_GamepadState[i];
@@ -823,6 +835,22 @@ void SdlInputHandler::handleControllerDeviceEvent(SDL_ControllerDeviceEvent* eve
 
         state->controller = controller;
         state->jsId = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(state->controller));
+
+        // Back within the grace period after it went (see SDL_CONTROLLERDEVICEREMOVED below):
+        // the host was never told, and isn't told of an arrival either
+        bool returning = m_MultiController && m_GamepadGonePending[state->index];
+        if (returning) {
+            m_GamepadGonePending[state->index] = false;
+            m_GamepadGoneGeneration[state->index]++;
+            if (m_GamepadGoneTimer[state->index] != 0) {
+                SDL_RemoveTimer(m_GamepadGoneTimer[state->index]);
+                m_GamepadGoneTimer[state->index] = 0;
+            }
+            GamepadGrace::setGoneDevice(m_GamepadGoneDevice[state->index], nullptr, nullptr);
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Gamepad %d is back: the host kept it meanwhile",
+                        state->index);
+        }
 
         hapticCaps = 0;
 #if SDL_VERSION_ATLEAST(2, 0, 18)
@@ -917,7 +945,24 @@ void SdlInputHandler::handleControllerDeviceEvent(SDL_ControllerDeviceEvent* eve
             SDL_GameControllerGetBindForButton(state->controller, SDL_CONTROLLER_BUTTON_TOUCHPAD).bindType == SDL_CONTROLLER_BINDTYPE_NONE &&
             type == LI_CTYPE_PS;
 
-        sendControllerArrival(state);
+        if (returning) {
+            // The host still has this gamepad from before the dropout: it carries on. It won't
+            // ask for motion events again, so the rates it asked for before apply again.
+            const int index = state->index;
+            if (m_GamepadGoneAccelPeriodMs[index] != 0 && SDL_GameControllerHasSensor(state->controller, SDL_SENSOR_ACCEL)) {
+                state->accelReportPeriodMs = m_GamepadGoneAccelPeriodMs[index];
+                SDL_GameControllerSetSensorEnabled(state->controller, SDL_SENSOR_ACCEL, SDL_TRUE);
+            }
+            if (m_GamepadGoneGyroPeriodMs[index] != 0 && SDL_GameControllerHasSensor(state->controller, SDL_SENSOR_GYRO)) {
+                state->gyroReportPeriodMs = m_GamepadGoneGyroPeriodMs[index];
+                SDL_GameControllerSetSensorEnabled(state->controller, SDL_SENSOR_GYRO, SDL_TRUE);
+            }
+            m_GamepadGoneAccelPeriodMs[index] = m_GamepadGoneGyroPeriodMs[index] = 0;
+            sendGamepadState(state);
+        }
+        else {
+            sendControllerArrival(state);
+        }
 #else
 
         // Send an empty event to tell the PC we've arrived
@@ -938,6 +983,22 @@ void SdlInputHandler::handleControllerDeviceEvent(SDL_ControllerDeviceEvent* eve
             }
 
             if (state->hapticsAttached) DualSenseHaptics::detach(state->index);
+
+            // Who went, for a return within the grace period below (before the close)
+            char goneGuid[33];
+            SDL_JoystickGetGUIDString(SDL_JoystickGetGUID(SDL_GameControllerGetJoystick(state->controller)),
+                                      goneGuid, sizeof(goneGuid));
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+            const char* goneSerial = SDL_GameControllerGetSerial(state->controller);
+#else
+            const char* goneSerial = nullptr;
+#endif
+            if (m_MultiController && state->index >= 0 && state->index < MAX_GAMEPADS) {
+                GamepadGrace::setGoneDevice(m_GamepadGoneDevice[state->index], goneGuid, goneSerial);
+                m_GamepadGoneAccelPeriodMs[state->index] = state->accelReportPeriodMs;
+                m_GamepadGoneGyroPeriodMs[state->index] = state->gyroReportPeriodMs;
+            }
+
             SDL_GameControllerClose(state->controller);
 
 #if !SDL_VERSION_ATLEAST(2, 0, 9)
@@ -946,21 +1007,44 @@ void SdlInputHandler::handleControllerDeviceEvent(SDL_ControllerDeviceEvent* eve
             }
 #endif
 
-            // Remove this from the gamepad mask in MC-mode
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Gamepad %d is gone",
+                        state->index);
+
+            // The host isn't told at once (MC-mode; otherwise it never is): a wireless gamepad
+            // drops out for a moment now and then, and one switching off is reported as gone,
+            // back and gone again within seconds. Each of those unplugged and plugged the host's
+            // gamepad, and a game lost its controller for a dropout it needn't have noticed. The
+            // host's gamepad stays, with nothing pressed, for a few seconds: back by then, it
+            // just carries on (finishGamepadRemoval() otherwise).
             if (m_MultiController) {
                 SDL_assert(m_GamepadMask & (1 << state->index));
-                m_GamepadMask &= ~(1 << state->index);
+                int index = state->index;
+                if (state->unannounced && index >= 0 && index < MAX_GAMEPADS) {
+                    // The host session never had this pad: told at once, as before
+                    m_GamepadGonePending[index] = true;
+                    endGamepadGoneGrace(index, false);
+                }
+                else if (index >= 0 && index < MAX_GAMEPADS) {
+                    if (m_GamepadGoneTimer[index] != 0) {
+                        SDL_RemoveTimer(m_GamepadGoneTimer[index]);
+                    }
+                    m_GamepadGonePending[index] = true;
+                    uint32_t generation = ++m_GamepadGoneGeneration[index] & GamepadGrace::k_GenerationMask;
+                    m_GamepadGoneTimer[index] = SDL_AddTimer(GamepadGrace::k_GraceMs, gamepadGoneTimerCallback,
+                                                             (void*)GamepadGrace::pack(index, generation));
+                    if (m_GamepadGoneTimer[index] == 0) {
+                        // No timer, no grace: the host is told now, as before
+                        endGamepadGoneGrace(index, false);
+                    }
+                }
             }
             else {
                 SDL_assert(m_GamepadMask == 0x1);
             }
             updateSteamGamepadMask();
 
-            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                        "Gamepad %d is gone",
-                        state->index);
-
-            // Send a final event to let the PC know this gamepad is gone
+            // Nothing pressed (and, outside MC-mode, the final event as before)
             LiSendMultiControllerEvent(state->index, m_GamepadMask,
                                        0, 0, 0, 0, 0, 0, 0);
 
@@ -972,6 +1056,58 @@ void SdlInputHandler::handleControllerDeviceEvent(SDL_ControllerDeviceEvent* eve
                 closeStreamMenu();
             }
         }
+    }
+}
+
+// Runs on SDL's timer thread: hands over to the main thread (Session's event loop)
+Uint32 SdlInputHandler::gamepadGoneTimerCallback(Uint32, void* param)
+{
+    SDL_Event event = {};
+    event.type = SDL_USEREVENT;
+    event.user.code = SDL_CODE_GAMECONTROLLER_GONE;
+    event.user.data1 = param;
+    SDL_PushEvent(&event);
+    return 0;
+}
+
+// A gamepad that went and didn't come back within the grace period: now the host is told
+void SdlInputHandler::finishGamepadRemoval(uintptr_t indexAndGeneration)
+{
+    int index;
+    uint32_t generation;
+    GamepadGrace::unpack(indexAndGeneration, index, generation);
+    if (index < 0 || index >= MAX_GAMEPADS || !m_GamepadGonePending[index] ||
+            (m_GamepadGoneGeneration[index] & GamepadGrace::k_GenerationMask) != generation) {
+        return;  // it came back (or went again: that one has its own timer)
+    }
+    m_GamepadGoneTimer[index] = 0;  // this was its only shot
+
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "Gamepad %d stayed away: the host is told",
+                index);
+    endGamepadGoneGrace(index, true);
+}
+
+void SdlInputHandler::endGamepadGoneGrace(int index, bool tellHost)
+{
+    if (index < 0 || index >= MAX_GAMEPADS || !m_GamepadGonePending[index]) {
+        return;
+    }
+    m_GamepadGonePending[index] = false;
+    m_GamepadGoneGeneration[index]++;
+    if (m_GamepadGoneTimer[index] != 0) {
+        SDL_RemoveTimer(m_GamepadGoneTimer[index]);
+        m_GamepadGoneTimer[index] = 0;
+    }
+    GamepadGrace::setGoneDevice(m_GamepadGoneDevice[index], nullptr, nullptr);
+    m_GamepadGoneAccelPeriodMs[index] = m_GamepadGoneGyroPeriodMs[index] = 0;
+
+    m_GamepadMask &= ~(1 << index);
+    updateSteamGamepadMask();
+
+    if (tellHost) {
+        // The final event under the new mask: the host unplugs its gamepad
+        LiSendMultiControllerEvent(index, m_GamepadMask, 0, 0, 0, 0, 0, 0, 0);
     }
 }
 
@@ -1261,6 +1397,16 @@ void SdlInputHandler::setMotionEventState(uint16_t controllerNumber, uint8_t mot
             break;
         }
     }
+    else if (m_MultiController && m_GamepadGonePending[controllerNumber]) {
+        // The pad is within its dropout grace: the rate applies when it comes back
+        uint16_t reportPeriodMs = reportRateHz ? (uint16_t)SDL_max(1000U / reportRateHz, 1U) : 0;
+        if (motionType == LI_MOTION_TYPE_ACCEL) {
+            m_GamepadGoneAccelPeriodMs[controllerNumber] = reportPeriodMs;
+        }
+        else if (motionType == LI_MOTION_TYPE_GYRO) {
+            m_GamepadGoneGyroPeriodMs[controllerNumber] = reportPeriodMs;
+        }
+    }
 #endif
 }
 
@@ -1502,6 +1648,8 @@ void SdlInputHandler::reannounceControllers()
         state->lsX = state->lsY = state->rsX = state->rsY = 0;
         state->lt = state->rt = 0;
         if (!SDL_GameControllerGetAttached(state->controller)) {
+            // Gets no arrival below; its deferred SDL_CONTROLLERDEVICEREMOVED follows
+            state->unannounced = true;
             continue;
         }
         bool dirty = false;
@@ -1512,6 +1660,12 @@ void SdlInputHandler::reannounceControllers()
         updateTriggerAxis(state->lt, (unsigned char)(SDL_GameControllerGetAxis(state->controller, SDL_CONTROLLER_AXIS_TRIGGERLEFT) * 255UL / 32767), dirty);
         updateTriggerAxis(state->rt, (unsigned char)(SDL_GameControllerGetAxis(state->controller, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) * 255UL / 32767), dirty);
         (void)dirty;
+    }
+
+    // A pad that went before the reconnect and is still within its dropout grace was never
+    // announced to the new host session: its slot is just free now (nothing to unplug there).
+    for (int i = 0; i < MAX_GAMEPADS; i++) {
+        endGamepadGoneGrace(i, false);
     }
 
     // A pad that was unplugged during the reconnect still holds its slot until its deferred
@@ -1766,15 +1920,18 @@ void SdlInputHandler::steamControllerConnected(const std::shared_ptr<SteamContro
         }
     }
 
-    int i = 0;
-    for (; i < MAX_GAMEPADS; i++) {
-        if (m_GamepadState[i].controller == NULL && !m_GamepadState[i].steamOwned) {
-            break;
-        }
+    // Like an SDL pad: not into a slot still waiting for its pad's return (dropout grace)
+    bool slotFree[MAX_GAMEPADS];
+    for (int j = 0; j < MAX_GAMEPADS; j++) {
+        slotFree[j] = m_GamepadState[j].controller == NULL && !m_GamepadState[j].steamOwned;
     }
-    if (i == MAX_GAMEPADS) {
+    int i = GamepadGrace::chooseSlot(slotFree, m_GamepadGonePending, nullptr, MAX_GAMEPADS);
+    if (i < 0) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "No open gamepad slots found for Steam Controller %s!", link->name().c_str());
         return;
+    }
+    if (m_GamepadGonePending[i]) {
+        endGamepadGoneGrace(i, true);
     }
 
     GamepadState* state = &m_GamepadState[i];

@@ -9,6 +9,7 @@ TEMPLATE = subdirs
 SUBDIRS = \
     capability \
     deeplink \
+    gamepadgrace \
     penmath \
     qml \
     steamcontroller \

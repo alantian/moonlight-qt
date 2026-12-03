@@ -324,6 +324,11 @@ SdlInputHandler::~SdlInputHandler()
 #endif
 
     for (int i = 0; i < MAX_GAMEPADS; i++) {
+        // A dropout grace timer must not fire into the next session's event loop
+        if (m_GamepadGoneTimer[i] != 0) {
+            SDL_RemoveTimer(m_GamepadGoneTimer[i]);
+            m_GamepadGoneTimer[i] = 0;
+        }
         if (m_GamepadState[i].mouseEmulationTimer != 0) {
             Session::get()->notifyMouseEmulationMode(false);
             SDL_RemoveTimer(m_GamepadState[i].mouseEmulationTimer);
