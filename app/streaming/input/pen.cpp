@@ -249,10 +249,6 @@ bool SdlInputHandler::handleNativePenMouseButton(unsigned int msg, uintptr_t wPa
     if ((extraInfo & 0xFFFFFF00) != 0xFF515700 || (extraInfo & 0x80)) {
         return false;
     }
-    if (!(LiGetHostFeatureFlags() & LI_FF_PEN_TOUCH_EVENTS) || !isCaptureActive()) {
-        return false;
-    }
-
     int button;
     switch (msg) {
     case WM_MBUTTONDOWN:
@@ -263,9 +259,27 @@ bool SdlInputHandler::handleNativePenMouseButton(unsigned int msg, uintptr_t wPa
         button = GET_XBUTTON_WPARAM(wParam) == XBUTTON1 ? BUTTON_X1 : BUTTON_X2;
         break;
     }
-
     bool down = (msg == WM_MBUTTONDOWN || msg == WM_XBUTTONDOWN);
-    LiSendMouseButtonEvent(down ? BUTTON_ACTION_PRESS : BUTTON_ACTION_RELEASE, button);
+    uint8_t bit = (uint8_t)(1 << (button & 7));
+
+    // A click whose press went to the host always gets its release, whatever the state is by
+    // then: deciding the release separately could swallow it (a middle button held forever on
+    // the host: endless panning)
+    if (!down && (m_PenClicksForwarded & bit)) {
+        m_PenClicksForwarded &= ~bit;
+        LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, button);
+        return true;
+    }
+
+    if (!(LiGetHostFeatureFlags() & LI_FF_PEN_TOUCH_EVENTS) || !isCaptureActive()) {
+        return false;
+    }
+
+    if (down) {
+        m_PenClicksForwarded |= bit;
+        LiSendMouseButtonEvent(BUTTON_ACTION_PRESS, button);
+    }
+    // (a release whose press didn't go to the host stays here)
     return true;
 }
 

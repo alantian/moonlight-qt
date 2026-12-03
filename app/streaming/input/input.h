@@ -406,6 +406,7 @@ private:
     bool m_NativePenLogged;
     float m_LastPenX;
     float m_LastPenY;
+    uint8_t m_PenClicksForwarded = 0; // the pen driver's clicks whose press went to the host (their release follows)
 
     SDL_TouchFingerEvent m_TouchDownEvent[MAX_FINGERS];
     SDL_TimerID m_LeftButtonReleaseTimer;
