@@ -6,6 +6,7 @@
 #include "SDL_compat.h"
 #include "dualsensetriggers.h"
 #include "rumbleshaper.h"
+#include "gamepadgrace.h"
 
 #include <QVector>
 
@@ -327,6 +328,9 @@ private:
     static
     Uint32 gamepadGoneTimerCallback(Uint32 interval, void* param);
 
+    // Ends a deferred removal now: the slot is free for good and (tellHost) the host is told
+    void endGamepadGoneGrace(int index, bool tellHost);
+
     static
     Uint32 releaseLeftButtonTimerCallback(Uint32 interval, void* param);
 
@@ -351,10 +355,15 @@ private:
     bool m_PointerRegionLockToggledByUser;
 
     int m_GamepadMask;
-    // A gamepad that went: the host keeps it this long, in case it comes back (gamepad.cpp)
-    static constexpr Uint32 k_GamepadGoneGraceMs = 5000;
+    // A gamepad that went: the host keeps it for GamepadGrace::k_GraceMs, in case it comes back
+    // (gamepad.cpp). Per slot: the deferred removal, its timer, the pad's identity and the motion
+    // event rates the host asked for (restored when the pad comes back).
     bool m_GamepadGonePending[MAX_GAMEPADS] = {};
     uint32_t m_GamepadGoneGeneration[MAX_GAMEPADS] = {};
+    SDL_TimerID m_GamepadGoneTimer[MAX_GAMEPADS] = {};
+    GamepadGrace::GoneDevice m_GamepadGoneDevice[MAX_GAMEPADS] = {};
+    uint16_t m_GamepadGoneAccelPeriodMs[MAX_GAMEPADS] = {};
+    uint16_t m_GamepadGoneGyroPeriodMs[MAX_GAMEPADS] = {};
     GamepadState m_GamepadState[MAX_GAMEPADS];
 
     // Null unless the user changed Rumble feel or Controller rumble intensity (stock rumble)
