@@ -6,6 +6,7 @@
 #include "SDL_compat.h"
 #include "dualsensetriggers.h"
 #include "rumbleshaper.h"
+#include "gamepadgrace.h"
 
 #include <QVector>
 
@@ -45,6 +46,11 @@ struct GamepadState {
     bool clickpadButtonEmulationEnabled;
     bool emulatedClickpadButtonDown;
 
+    // Detached during a reconnect, so never announced to the new host session (its deferred
+    // removal gets no dropout grace: a neutral state under its mask bit would make the host
+    // create a pad for it).
+    bool unannounced;
+
 #if SDL_VERSION_ATLEAST(2, 0, 14)
     uint16_t gyroReportPeriodMs;
     float lastGyroEventData[SDL_arraysize(SDL_ControllerSensorEvent::data)];
@@ -64,6 +70,9 @@ struct GamepadState {
 
 // activeGamepadMask is a short, so we're bounded by the number of mask bits
 #define MAX_GAMEPADS 16
+
+// SDL_USEREVENT code (with Session's own, in session.cpp): a gamepad that went has stayed away
+#define SDL_CODE_GAMECONTROLLER_GONE 111
 
 #define MAX_FINGERS 2
 
@@ -145,6 +154,9 @@ public:
     void reannounceControllers();
 
     void sendText(QString& string);
+
+    // A gamepad that went and didn't come back in time: the host is told now (gamepad.cpp)
+    void finishGamepadRemoval(uintptr_t indexAndGeneration);
 
     void rumble(uint16_t controllerNumber, uint16_t lowFreqMotor, uint16_t highFreqMotor);
 
@@ -319,6 +331,12 @@ private:
     Uint32 mouseEmulationTimerCallback(Uint32 interval, void* param);
 
     static
+    Uint32 gamepadGoneTimerCallback(Uint32 interval, void* param);
+
+    // Ends a deferred removal now: the slot is free for good and (tellHost) the host is told
+    void endGamepadGoneGrace(int index, bool tellHost);
+
+    static
     Uint32 releaseLeftButtonTimerCallback(Uint32 interval, void* param);
 
     static
@@ -342,6 +360,15 @@ private:
     bool m_PointerRegionLockToggledByUser;
 
     int m_GamepadMask;
+    // A gamepad that went: the host keeps it for GamepadGrace::k_GraceMs, in case it comes back
+    // (gamepad.cpp). Per slot: the deferred removal, its timer, the pad's identity and the motion
+    // event rates the host asked for (restored when the pad comes back).
+    bool m_GamepadGonePending[MAX_GAMEPADS] = {};
+    uint32_t m_GamepadGoneGeneration[MAX_GAMEPADS] = {};
+    SDL_TimerID m_GamepadGoneTimer[MAX_GAMEPADS] = {};
+    GamepadGrace::GoneDevice m_GamepadGoneDevice[MAX_GAMEPADS] = {};
+    uint16_t m_GamepadGoneAccelPeriodMs[MAX_GAMEPADS] = {};
+    uint16_t m_GamepadGoneGyroPeriodMs[MAX_GAMEPADS] = {};
     GamepadState m_GamepadState[MAX_GAMEPADS];
 
     // Null unless the user changed Rumble feel or Controller rumble intensity (stock rumble)

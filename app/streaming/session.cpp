@@ -3655,6 +3655,9 @@ void Session::exec()
             case SDL_CODE_STEAM_CONTROLLER_INPUT:
                 m_InputHandler->handleSteamControllerInput();
                 break;
+            case SDL_CODE_GAMECONTROLLER_GONE:
+                m_InputHandler->finishGamepadRemoval((uintptr_t)event.user.data1);
+                break;
             default:
                 SDL_assert(false);
             }
