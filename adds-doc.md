@@ -43,6 +43,7 @@ Contents:
 - [DualSense haptics and speaker audio](#dualsense-haptics-and-speaker-audio)
 - [Rumble feel and intensity](#rumble-feel-and-intensity)
 - [Steam Controller (2026)](#steam-controller-2026)
+- [Pen input (Windows)](#pen-input-windows)
 - [Spatial audio (macOS)](#spatial-audio-macos)
 - [Auto-reconnect](#auto-reconnect)
 - [Deep links](#deep-links)
@@ -441,6 +442,35 @@ or start Steam. After a normal end of the stream Moonlight restores it.
 Do not start a controller firmware update from Steam while streaming. Update with the controller
 connected to a computer that runs Steam. More detail, including log lines, is in
 [docs/steam_controller.md](docs/steam_controller.md).
+
+## Pen input (Windows)
+
+**Hosts:** Sunshine or Vibeshine hosts that support pen input. On GeForce Experience and older
+hosts the pen keeps working as a mouse.
+
+**Platforms:** Windows only. The setting is hidden on macOS and Linux.
+
+By default a pen or drawing tablet moves the host's mouse pointer: no pressure, no tilt. To send it
+as a pen instead:
+
+1. Open **Settings > Input Settings** and turn on **Treat stylus as pen**.
+2. Start a stream (the setting takes effect when a stream starts).
+3. Use the pen in a drawing app on the host (for example Krita or Photoshop).
+
+What the host gets:
+
+- **Pressure** while the pen touches, and **tilt** if your pen reports it.
+- The **eraser** end (or an eraser button) as an eraser.
+- The **lower side button** as the pen's barrel button. On a Windows host, holding it while tapping gives a right click.
+- **Hover:** the pointer follows the pen above the surface without clicking.
+- Side buttons that your tablet driver turns into a **middle click** or **back / forward** click
+  (for example Wacom's default for the upper button) go to the host as those mouse buttons.
+
+How to tell it works: in a drawing app on the host, line width or opacity changes with pressure.
+With the setting on, Windows also stops drawing its tap ripples and press-and-hold rings over the
+stream window.
+
+If the host does not support pen input, nothing changes: the pen moves the mouse as before.
 
 ## Spatial audio (macOS)
 

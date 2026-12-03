@@ -31,6 +31,11 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
       m_AbsoluteMouseMode(prefs.absoluteMouseMode),
       m_AbsoluteTouchMode(prefs.absoluteTouchMode),
       m_DisabledTouchFeedback(false),
+      m_StylusAsPen(prefs.stylusAsPen),
+      m_NativePenHwnd(nullptr),
+      m_NativePenLogged(false),
+      m_LastPenX(0.5f),
+      m_LastPenY(0.5f),
       m_LeftButtonReleaseTimer(0),
       m_RightButtonReleaseTimer(0),
       m_DragTimer(0),
@@ -302,6 +307,8 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
 
 SdlInputHandler::~SdlInputHandler()
 {
+    removeNativePenHook();
+
 #if HAVE_STEAM_CONTROLLER_DRIVER
     // Nothing more goes to the host from the driver threads, then the stop sequence (motors
     // off, lizard mode back on) runs before the devices close. This precedes LiStopConnection().
@@ -384,6 +391,7 @@ SdlInputHandler::~SdlInputHandler()
 void SdlInputHandler::setWindow(SDL_Window *window)
 {
     m_Window = window;
+    installNativePenHook();
 }
 
 void SdlInputHandler::notifyFocusLost()
