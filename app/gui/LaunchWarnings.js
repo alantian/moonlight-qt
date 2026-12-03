@@ -25,3 +25,16 @@ function append(existing, warnings) {
     var text = added.join(separator)
     return existing ? existing + separator + text : text
 }
+
+// warnings: the session's whole (append-only) list; shown: how many of them are
+// already on the card. Returns the ones not shown yet.
+function unseen(warnings, shown) {
+    if (!warnings || warnings.length <= shown) {
+        return []
+    }
+    var result = []
+    for (var i = Math.max(shown, 0); i < warnings.length; i++) {
+        result.push(warnings[i])
+    }
+    return result
+}

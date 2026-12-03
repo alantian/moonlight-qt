@@ -16,6 +16,23 @@ Item {
     property bool isResume : false
     property bool quitAfter : false
     property string launchWarningText: ""
+    property int shownLaunchWarnings: 0
+    property bool connected: false
+
+    function showNewLaunchWarnings()
+    {
+        // Session only ever appends to launchWarnings; show the entries
+        // not on the card yet. Nothing is shown once the stream is up.
+        var warnings = session.launchWarnings
+        var added = LaunchWarnings.unseen(warnings, shownLaunchWarnings)
+        shownLaunchWarnings = warnings.length
+        for (var i = 0; i < added.length; i++) {
+            console.warn(added[i])
+        }
+        if (!connected) {
+            launchWarningText = LaunchWarnings.append(launchWarningText, added)
+        }
+    }
 
     function stageStarting(stage)
     {
@@ -39,6 +56,7 @@ Item {
 
     function connectionStarted()
     {
+        connected = true
         launchWarningText = ""
 
         // Hide the UI contents so the user doesn't
@@ -182,12 +200,11 @@ Item {
 
             // Show any launch warnings together in one readable card, and
             // wait as long as the old toasts did before connecting.
-            var warnings = session.launchWarnings
-            for (var i = 0; i < warnings.length; i++) {
-                console.warn(warnings[i])
-            }
-            // They stay up until the connection succeeds or the attempt ends.
-            launchWarningText = LaunchWarnings.append(launchWarningText, warnings)
+            // They stay up until the connection succeeds or the attempt ends;
+            // warnings added later (Session::start() still checks a few things)
+            // are appended to the card while the connection is negotiated.
+            showNewLaunchWarnings()
+            session.launchWarningsChanged.connect(showNewLaunchWarnings)
             startSessionTimer.interval = launchWarningText ? 3500 : 0
             startSessionTimer.start()
         }

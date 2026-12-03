@@ -23,4 +23,18 @@ TestCase {
     function test_append(data) {
         compare(LaunchWarnings.append(data.existing, data.warnings), data.expected)
     }
+
+    function test_unseen_data() {
+        return [
+            { tag: "undefined list", warnings: undefined, shown: 0, expected: [] },
+            { tag: "empty list", warnings: [], shown: 0, expected: [] },
+            { tag: "all new", warnings: ["A", "B"], shown: 0, expected: ["A", "B"] },
+            { tag: "one late", warnings: ["A", "B"], shown: 1, expected: ["B"] },
+            { tag: "nothing new", warnings: ["A", "B"], shown: 2, expected: [] },
+            { tag: "shown beyond length", warnings: ["A"], shown: 3, expected: [] },
+        ]
+    }
+    function test_unseen(data) {
+        compare(LaunchWarnings.unseen(data.warnings, data.shown), data.expected)
+    }
 }
