@@ -150,6 +150,16 @@ public:
     // Human-readable frame limiter state, or empty if the host doesn't report one
     QString frameLimiterDescription() const;
 
+    // Vibeshine HostPlatform: "windows", "linux", "macos" or "freebsd"; empty means unknown
+    // (stock Sunshine, GFE, Vibeshine master and unrecognised values). Informational only.
+    QString hostPlatform;
+
+    // Canonical lowercase HostPlatform value, or empty if absent or unrecognised
+    static QString parseHostPlatform(const QString& value);
+
+    // Display name of hostPlatform ("Windows", "Linux", "macOS", "FreeBSD"), or empty if unknown
+    QString hostPlatformDisplayName() const;
+
     // Persisted traits
     NvAddress localAddress;
     NvAddress remoteAddress;

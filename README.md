@@ -31,6 +31,7 @@ How to turn on and use these features (settings, shortcuts per operating system,
 - Host CPU/GPU/encoder metrics and frame-limiter info in the stats overlay ([how to use](adds-doc.md#stats-overlay-and-frametime-graph))
 - Stats overlay like our iOS client: a "Bitrate" line (received video, without FEC) and, on PyroWave streams, "PyroWave frames with missing packets: n/m" ([how to use](adds-doc.md#stats-overlay-and-frametime-graph))
 - Remote Monitor / Remote Input tiles with clear labels, no quit prompt, extra-monitor support
+- Host OS (Windows / Linux / macOS / FreeBSD) shown in the PC's "View Details" when the host reports it (Vibeshine `HostPlatform`, canary builds; other hosts: no line) — from [Nonary/vibeshine](https://github.com/Nonary/vibeshine) c6c5acf4b; same on Android and iOS
 - Box-art cache keyed on the host's art version
 - Clear message when the host refuses a stream for exceeding its pacing limit
 - Clear message when the host could not start the stream (RTSP 503), instead of a misleading firewall/port hint — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)

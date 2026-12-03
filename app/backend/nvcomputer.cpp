@@ -260,6 +260,7 @@ NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
     this->appVersion = NvHTTP::getXmlString(serverInfo, "appversion");
     this->gfeVersion = NvHTTP::getXmlString(serverInfo, "GfeVersion");
     this->gpuModel = NvHTTP::getXmlString(serverInfo, "gputype");
+    this->hostPlatform = parseHostPlatform(NvHTTP::getXmlString(serverInfo, "HostPlatform"));
     this->activeAddress = http.address();
     this->state = NvComputer::CS_ONLINE;
     this->pendingQuit = false;
@@ -635,6 +636,7 @@ bool NvComputer::update(const NvComputer& that)
     ASSIGN_IF_CHANGED(virtualDisplayDriverReady);
     ASSIGN_IF_CHANGED(virtualDisplayHdrCapable);
     ASSIGN_IF_CHANGED(gpuModel);
+    ASSIGN_IF_CHANGED(hostPlatform);
     ASSIGN_IF_CHANGED_AND_NONNULL(serverCert);
     ASSIGN_IF_CHANGED_AND_NONEMPTY(displayModes);
 
@@ -671,4 +673,35 @@ QString NvComputer::frameLimiterDescription() const
     else {
         return tr("Off");
     }
+}
+
+QString NvComputer::parseHostPlatform(const QString& value)
+{
+    // Vibeshine sends its build platform; compare case-insensitively and treat
+    // anything else (including an empty or missing element) as unknown.
+    static const char* const k_Platforms[] = { "windows", "linux", "macos", "freebsd" };
+    const QString platform = value.trimmed().toLower();
+    for (const char* known : k_Platforms) {
+        if (platform == QLatin1String(known)) {
+            return platform;
+        }
+    }
+    return QString();
+}
+
+QString NvComputer::hostPlatformDisplayName() const
+{
+    if (hostPlatform == QLatin1String("windows")) {
+        return QStringLiteral("Windows");
+    }
+    else if (hostPlatform == QLatin1String("linux")) {
+        return QStringLiteral("Linux");
+    }
+    else if (hostPlatform == QLatin1String("macos")) {
+        return QStringLiteral("macOS");
+    }
+    else if (hostPlatform == QLatin1String("freebsd")) {
+        return QStringLiteral("FreeBSD");
+    }
+    return QString();
 }

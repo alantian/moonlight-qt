@@ -122,7 +122,9 @@ QVariant ComputerModel::data(const QModelIndex& index, int role) const
                tr("Running Game ID: %1").arg(computer->state == NvComputer::CS_ONLINE ? QString::number(computer->currentGameId) : tr("Unknown")) + '\n' +
                tr("HTTPS Port: %1").arg(computer->state == NvComputer::CS_ONLINE ? QString::number(computer->activeHttpsPort) : tr("Unknown")) +
                (computer->frameLimiterSupported ?
-                    '\n' + tr("Host Frame Limiter: %1").arg(computer->frameLimiterDescription()) : QString());
+                    '\n' + tr("Host Frame Limiter: %1").arg(computer->frameLimiterDescription()) : QString()) +
+               (!computer->hostPlatform.isEmpty() ?
+                    '\n' + tr("Host OS: %1").arg(computer->hostPlatformDisplayName()) : QString());
     }
     default:
         return QVariant();
