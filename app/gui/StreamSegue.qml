@@ -6,6 +6,8 @@ import SdlGamepadKeyNavigation 1.0
 import Session 1.0
 import SystemProperties 1.0
 
+import "LaunchWarnings.js" as LaunchWarnings
+
 Item {
     property Session session
     property string appName
@@ -184,11 +186,8 @@ Item {
             for (var i = 0; i < warnings.length; i++) {
                 console.warn(warnings[i])
             }
-            if (warnings.length > 0) {
-                var clientWarningText = warnings.join("\n\n")
-                launchWarningText = launchWarningText ?
-                    launchWarningText + "\n\n" + clientWarningText : clientWarningText
-            }
+            // They stay up until the connection succeeds or the attempt ends.
+            launchWarningText = LaunchWarnings.append(launchWarningText, warnings)
             startSessionTimer.interval = launchWarningText ? 3500 : 0
             startSessionTimer.start()
         }
