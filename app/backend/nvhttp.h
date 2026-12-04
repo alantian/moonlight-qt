@@ -20,6 +20,7 @@
 #include <exception>
 
 class NvComputer;
+class ReconnectBudget;
 
 class NvDisplayMode
 {
@@ -170,6 +171,7 @@ public:
                               NvLogLevel logLevel = NvLogLevel::NVLL_VERBOSE);
 
     void setServerCert(QSslCertificate serverCert);
+    void setReconnectBudget(const ReconnectBudget* budget) { m_ReconnectBudget = budget; }
     void setAddress(NvAddress address);
     void setHttpsPort(uint16_t port);
     void setTrueUid(bool useTrueUid);
@@ -271,6 +273,7 @@ private:
                    const std::function<QString(QNetworkReply*)>& receiveHeaders = {});
 
     NvAddress m_Address;
+    const ReconnectBudget* m_ReconnectBudget = nullptr;
     QNetworkAccessManager* m_Nam;
     QSslCertificate m_ServerCert;
     bool m_UseTrueUid;

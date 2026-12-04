@@ -15,6 +15,7 @@
 #include "streaming/vrrratepolicy.h"
 #include "pyrowavecalibrationpolicy.h"
 #include "backend/richpresencemanager.h"
+#include "backend/reconnectbudget.h"
 #include "streaming/gpuperformancehold.h"
 #include "backend/networkbuffers.h"
 #include "pyrowavebitrate.h"
@@ -199,11 +200,16 @@ void Session::clStageFailed(int stage, int errorCode)
     if (stage == STAGE_RTSP_HANDSHAKE && errorCode == 503) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                     "RTSP handshake refused with 503; the host could not start the stream");
-        if (!s_ActiveSession->m_SuppressConnectionErrorDialog) {
+        if (!s_ActiveSession->isReconnecting()) {
             emit s_ActiveSession->displayLaunchError(
                 tr("The host could not start the stream (RTSP 503).") + "\n\n" +
                 tr("Check the host's streaming logs for the cause."));
         }
+        return;
+    }
+
+    // Suppress the failure popup (and the slow port test) while we're silently retrying a reconnect
+    if (s_ActiveSession->isReconnecting()) {
         return;
     }
 
@@ -213,11 +219,6 @@ void Session::clStageFailed(int stage, int errorCode)
 
     char failingPorts[128];
     LiStringifyPortFlags(portFlags, ", ", failingPorts, sizeof(failingPorts));
-
-    // Suppress the failure popup while we're silently retrying a reconnect
-    if (s_ActiveSession->m_SuppressConnectionErrorDialog) {
-        return;
-    }
 
     // Vibeshine canary (7f767e0fe) rejects ANNOUNCE with RTSP 400 when the requested
     // bitrate plus FEC/packet overhead doesn't fit the host's pacing_max_bitrate_kbps.
@@ -239,6 +240,17 @@ void Session::clStageFailed(int stage, int errorCode)
 
 void Session::clConnectionTerminated(int errorCode)
 {
+    // A reconnect attempt's connection ended before tryReconnect() accepted it:
+    // that attempt failed. No dialog and no SDL_QUIT, which the reconnect loop
+    // would take for the user cancelling.
+    auto expected = ReconnectState::Attempt;
+    if (s_ActiveSession->m_ReconnectState.compare_exchange_strong(expected,
+                                                                  ReconnectState::Terminated) ||
+        expected == ReconnectState::Terminated) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Reconnect attempt terminated: %d", errorCode);
+        return;
+    }
+
     unsigned int portFlags = LiGetPortFlagsFromTerminationErrorCode(errorCode);
     s_ActiveSession->m_PortTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
 
@@ -996,7 +1008,6 @@ Session::Session(NvComputer* computer, NvApp& app, StreamingPreferences *prefere
       m_VirtualDisplayScaleFactor(0),
       m_ShouldExit(false),
       m_ConnectionInterrupted(false),
-      m_SuppressConnectionErrorDialog(false),
       m_Reconnecting(false),
       m_ReconnectRenderer(nullptr),
       m_ReconnectRendererFailed(false),
@@ -2504,19 +2515,21 @@ void Session::notifyMouseEmulationMode(bool enabled)
 class AsyncConnectionStartThread : public QThread
 {
 public:
-    AsyncConnectionStartThread(Session* session) :
+    AsyncConnectionStartThread(Session* session, const ReconnectBudget* budget = nullptr) :
         QThread(nullptr),
-        m_Session(session)
+        m_Session(session),
+        m_Budget(budget)
     {
         setObjectName("Async Conn Start");
     }
 
     void run() override
     {
-        m_Session->m_AsyncConnectionSuccess = m_Session->startConnectionAsync();
+        m_Session->m_AsyncConnectionSuccess = m_Session->startConnectionAsync(m_Budget);
     }
 
     Session* m_Session;
+    const ReconnectBudget* m_Budget;
 };
 
 void Session::regenerateRemoteInputKey()
@@ -2742,14 +2755,14 @@ bool Session::tryReconnect(bool settingsChange)
         }
     }
 
-    // A few attempts with backoff, bounded by an overall time budget
+    // A few attempts with backoff, bounded by an overall time budget. The
+    // budget also ends the attempt's HTTP requests once the user cancels.
     const int maxAttempts = 5;
-    const Uint32 graceMs = 60 * 1000;
-    const Uint32 startTicks = SDL_GetTicks();
+    ReconnectBudget budget(60 * 1000);
     int backoffMs = 1000;
 
     // Suppress connection error dialogs during silent retries
-    m_SuppressConnectionErrorDialog = true;
+    m_ReconnectState = ReconnectState::Attempt;
     // Always /resume the running game (initial /launch can't be repeated)
     m_Reconnecting = true;
 
@@ -2759,8 +2772,8 @@ bool Session::tryReconnect(bool settingsChange)
     // Device hotplug events must still reach the input handler afterwards
     QVector<SDL_Event> deferredEvents;
 
-    // Returns true if the user wants to cancel the reconnect
-    // (window close, quit, Esc, or controller B/Back)
+    // Sets cancelled if the user wants to cancel the reconnect (window close,
+    // quit, Esc, the disconnect / quit shortcuts, or controller B/Back)
     auto pumpEvents = [&]() {
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
@@ -2776,6 +2789,16 @@ bool Session::tryReconnect(bool settingsChange)
             case SDL_KEYDOWN:
                 if (ev.key.keysym.sym == SDLK_ESCAPE) {
                     cancelled = true;
+                }
+                else {
+                    const auto combo = m_InputHandler->matchSpecialKeyCombo(ev.key);
+                    if (combo == SdlInputHandler::KeyComboQuitAndExit) {
+                        m_ShouldExit = true;
+                        cancelled = true;
+                    }
+                    else if (combo == SdlInputHandler::KeyComboQuit) {
+                        cancelled = true;
+                    }
                 }
                 break;
             case SDL_CONTROLLERBUTTONDOWN:
@@ -2819,7 +2842,7 @@ bool Session::tryReconnect(bool settingsChange)
     const QString cancelHint = tr("Press Esc or controller B to cancel");
 
     for (int attempt = 1;
-         attempt <= maxAttempts && !cancelled && SDL_GetTicks() - startTicks < graceMs;
+         attempt <= maxAttempts && !cancelled && !budget.stopped();
          attempt++) {
         renderReconnectOverlay((settingsChange ?
                                     tr("Applying new stream settings. Reconnecting (attempt %1 of %2)...") :
@@ -2837,23 +2860,29 @@ bool Session::tryReconnect(bool settingsChange)
         // Run the connection start on a worker thread and pump events while we wait
         m_AsyncConnectionSuccess = false;
         m_HasReceivedVideo = false;
-        AsyncConnectionStartThread thread(this);
+        m_ReconnectState = ReconnectState::Attempt;
+        AsyncConnectionStartThread thread(this, &budget);
         thread.start();
 
-        bool interrupted = false;
         while (thread.isRunning()) {
             pumpEvents();
-            if (cancelled && !interrupted) {
-                // Abort the in-progress connection attempt
+            if (cancelled) {
+                budget.cancel();
+            }
+            if (budget.stopped()) {
+                // Abort the in-progress connection attempt. Repeated because
+                // LiStartConnection() clears the flag when it begins.
                 LiInterruptConnection();
-                interrupted = true;
             }
             QCoreApplication::processEvents();
             SDL_Delay(10);
         }
         thread.wait();
 
-        if (m_AsyncConnectionSuccess && !cancelled) {
+        // Accept the connection only if it didn't end meanwhile (Terminated)
+        auto expected = ReconnectState::Attempt;
+        if (!budget.stopped() && m_AsyncConnectionSuccess &&
+                m_ReconnectState.compare_exchange_strong(expected, ReconnectState::Inactive)) {
             reconnected = true;
             break;
         }
@@ -2870,7 +2899,7 @@ bool Session::tryReconnect(bool settingsChange)
         Uint32 lastShownSec = UINT32_MAX;
         while (!cancelled &&
                (Sint32)(backoffUntil - SDL_GetTicks()) > 0 &&
-               SDL_GetTicks() - startTicks < graceMs) {
+               !budget.stopped()) {
             Uint32 secLeft = (backoffUntil - SDL_GetTicks() + 999) / 1000;
             if (secLeft != lastShownSec) {
                 lastShownSec = secLeft;
@@ -2889,7 +2918,7 @@ bool Session::tryReconnect(bool settingsChange)
         backoffMs = (backoffMs * 2 > 8000) ? 8000 : backoffMs * 2;
     }
 
-    m_SuppressConnectionErrorDialog = false;
+    m_ReconnectState = ReconnectState::Inactive;
     m_Reconnecting = false;
     destroyReconnectOverlay();
 
@@ -2948,16 +2977,23 @@ bool Session::tryReconnect(bool settingsChange)
         m_UnexpectedTermination = true;
     }
     else if (cancelled) {
-        // User asked to quit during reconnect; honor it without an error dialog
-        m_ShouldExit = true;
-        m_UnexpectedTermination = false;
+        // The user cancelled: leave the stream without an error dialog. Moonlight
+        // keeps running unless the quit-and-exit shortcut set m_ShouldExit, and
+        // the host app is not quit (the host is likely unreachable).
+        m_UnexpectedTermination = true;
+    }
+    else if (!settingsChange && !m_ShouldExit) {
+        // Gave up: show the original termination error
+        displayTerminationError(m_LastTerminationErrorCode);
     }
 
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Reconnect ended: %s",
+                cancelled ? "user cancelled" : "gave up");
     return false;
 }
 
 // Called in a non-main thread
-bool Session::startConnectionAsync()
+bool Session::startConnectionAsync(const ReconnectBudget* budget)
 {
     m_HostLaunchWarning.clear();
     // The UI should have ensured the old game was already quit
@@ -2996,6 +3032,8 @@ bool Session::startConnectionAsync()
 
     try {
         NvHTTP http(m_Computer);
+        // A reconnect attempt's requests end once the user cancels or the budget runs out
+        http.setReconnectBudget(budget);
         // Vibeshine dispatches its host controls only from /launch; /resume
         // would just reattach to the running game. An auto-reconnect always
         // resumes: the game is still running even if we launched it.
@@ -3020,7 +3058,7 @@ bool Session::startConnectionAsync()
         if (e.getStatusCode() == 410 && m_App.isHostControl()) {
             // Vibeshine finished a host control without a stream; its message
             // is the result, not an error.
-            if (!m_SuppressConnectionErrorDialog) {
+            if (!budget) {
                 emit displayLaunchError(QString::fromUtf8(e.getStatusMessage()));
             }
             return false;
@@ -3030,19 +3068,23 @@ bool Session::startConnectionAsync()
             // Vibeshine Remote Monitor admission (e.g. "The running Remote Monitor
             // client does not support multiple screens."): the host's text is the
             // explanation, show it as-is.
-            if (!m_SuppressConnectionErrorDialog) {
+            if (!budget) {
                 emit displayLaunchError(QString::fromUtf8(e.getStatusMessage()));
             }
             return false;
         }
-        if (!m_SuppressConnectionErrorDialog) {
+        if (!budget) {
             emit displayLaunchError(tr("Host returned error: %1").arg(e.toQString()));
         }
         return false;
     } catch (const QtNetworkReplyException& e) {
-        if (!m_SuppressConnectionErrorDialog) {
+        if (!budget) {
             emit displayLaunchError(e.toQString());
         }
+        return false;
+    }
+
+    if (budget && budget->stopped()) {
         return false;
     }
 
@@ -3221,6 +3263,9 @@ bool Session::startConnectionAsync()
         steamSettingsCallback = SteamControllerHost::clSteamSettings;
     }
 #endif
+    if (budget && budget->stopped()) {
+        return false;
+    }
     int err = LiStartConnectionWithSteamController(&hostInfo, &m_StreamConfig,
                                                    &connCallbacks,
                                                    &m_VideoCallbacks,
@@ -3613,12 +3658,8 @@ void Session::exec()
                         continue;
                     }
 
-                    // Reconnect gave up or was cancelled. Show the original
-                    // termination error (unless the user asked to quit) and
-                    // fall through to cleanup.
-                    if (!m_ShouldExit) {
-                        displayTerminationError(m_LastTerminationErrorCode);
-                    }
+                    // Reconnect gave up (tryReconnect() showed the original
+                    // termination error) or was cancelled: fall through to cleanup.
                 }
             }
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,

@@ -213,6 +213,52 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
     }
 }
 
+SdlInputHandler::KeyCombo
+SdlInputHandler::matchSpecialKeyCombo(const SDL_KeyboardEvent& event) const
+{
+    // Check for our special key combos
+    if (!event.repeat && (event.state == SDL_PRESSED) &&
+            (event.keysym.mod & KMOD_CTRL) &&
+            (event.keysym.mod & KMOD_ALT) &&
+            (event.keysym.mod & KMOD_SHIFT)) {
+        // First we test the SDLK combos for matches,
+        // that way we ensure that latin keyboard users
+        // can match to the key they see on their keyboards.
+        // If nothing matches that, we'll then go on to
+        // checking scancodes so non-latin keyboard users
+        // can have working hotkeys (though possibly in
+        // odd positions). We must do all SDLK tests before
+        // any scancode tests to avoid issues in cases
+        // where the SDLK for one shortcut collides with
+        // the scancode of another.
+
+        for (int i = 0; i < KeyComboMax; i++) {
+            if (m_SpecialKeyCombos[i].enabled && event.keysym.sym == m_SpecialKeyCombos[i].keyCode) {
+                if (DebugMode::isEnabled()) {
+                    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                                "[debug] Moonlight shortcut matched (combo id %d, by key)", (int)m_SpecialKeyCombos[i].keyCombo);
+                }
+                return m_SpecialKeyCombos[i].keyCombo;
+            }
+        }
+
+        for (int i = 0; i < KeyComboMax; i++) {
+            if (m_SpecialKeyCombos[i].enabled && event.keysym.scancode == m_SpecialKeyCombos[i].scanCode) {
+                if (DebugMode::isEnabled()) {
+                    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                                "[debug] Moonlight shortcut matched (combo id %d, by key position)", (int)m_SpecialKeyCombos[i].keyCombo);
+                }
+                return m_SpecialKeyCombos[i].keyCombo;
+            }
+        }
+
+        // Keys that are not Moonlight shortcuts go to the host and are never
+        // logged, not even in debug mode (they may be typed passwords).
+    }
+
+    return KeyComboMax;
+}
+
 void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
 {
     short keyCode;
@@ -226,46 +272,10 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
         return;
     }
 
-    // Check for our special key combos
-    if ((event->state == SDL_PRESSED) &&
-            (event->keysym.mod & KMOD_CTRL) &&
-            (event->keysym.mod & KMOD_ALT) &&
-            (event->keysym.mod & KMOD_SHIFT)) {
-        // First we test the SDLK combos for matches,
-        // that way we ensure that latin keyboard users
-        // can match to the key they see on their keyboards.
-        // If nothing matches that, we'll then go on to
-        // checking scancodes so non-latin keyboard users
-        // can have working hotkeys (though possibly in
-        // odd positions). We must do all SDLK tests before
-        // any scancode tests to avoid issues in cases
-        // where the SDLK for one shortcut collides with
-        // the scancode of another.
-
-        for (int i = 0; i < KeyComboMax; i++) {
-            if (m_SpecialKeyCombos[i].enabled && event->keysym.sym == m_SpecialKeyCombos[i].keyCode) {
-                if (DebugMode::isEnabled()) {
-                    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                                "[debug] Moonlight shortcut matched (combo id %d, by key)", (int)m_SpecialKeyCombos[i].keyCombo);
-                }
-                performSpecialKeyCombo(m_SpecialKeyCombos[i].keyCombo);
-                return;
-            }
-        }
-
-        for (int i = 0; i < KeyComboMax; i++) {
-            if (m_SpecialKeyCombos[i].enabled && event->keysym.scancode == m_SpecialKeyCombos[i].scanCode) {
-                if (DebugMode::isEnabled()) {
-                    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                                "[debug] Moonlight shortcut matched (combo id %d, by key position)", (int)m_SpecialKeyCombos[i].keyCombo);
-                }
-                performSpecialKeyCombo(m_SpecialKeyCombos[i].keyCombo);
-                return;
-            }
-        }
-
-        // Keys that are not Moonlight shortcuts go to the host and are never
-        // logged, not even in debug mode (they may be typed passwords).
+    const KeyCombo combo = matchSpecialKeyCombo(*event);
+    if (combo != KeyComboMax) {
+        performSpecialKeyCombo(combo);
+        return;
     }
 
     // Set modifier flags

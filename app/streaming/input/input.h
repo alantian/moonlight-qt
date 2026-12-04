@@ -218,7 +218,6 @@ public:
     static
     QString getUnmappedGamepads();
 
-private:
     enum KeyCombo {
         KeyComboQuit,
         KeyComboUngrabInput,
@@ -237,6 +236,10 @@ private:
         KeyComboMax
     };
 
+    // The Moonlight shortcut this key event triggers, or KeyComboMax
+    KeyCombo matchSpecialKeyCombo(const SDL_KeyboardEvent& event) const;
+
+private:
     GamepadState*
     findStateForGamepad(SDL_JoystickID id);
 
