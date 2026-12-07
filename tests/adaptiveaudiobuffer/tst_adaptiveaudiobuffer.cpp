@@ -406,6 +406,28 @@ private slots:
         QVERIFY(fresh.priming());
     }
 
+    void skippedPacketsAreNotAGap()
+    {
+        // Muted for 2 s (packets not submitted), then unmuted: no refill, target unchanged
+        Sim s(true);
+        s.steady(5, 500);
+        QCOMPARE(s.policy.packets(), 100u);
+        s.policy.forgetLastPacket();
+        s.advance(2000);
+        QCOMPARE(s.queued, 0u);
+        AdaptiveAudioBufferPolicy::Decision d = s.packet(5);
+        QCOMPARE(d.gapMs, 0u);
+        QVERIFY(!d.pause);
+        QCOMPARE(s.policy.refills(), 0u);
+        QCOMPARE(s.policy.targetMs(), 20u);
+
+        // A real gap afterwards is still detected
+        s.steady(5, 100);
+        s.advance(100);
+        QVERIFY(s.packet(5).pause);
+        QCOMPARE(s.policy.targetMs(), 165u);  // gap 105 ms + 60
+    }
+
     void clockWrap()
     {
         AdaptiveAudioBufferPolicy p(true, kRate);

@@ -18,6 +18,8 @@ public:
 
     virtual bool submitAudio(int bytesWritten);
 
+    virtual void audioSampleSkipped();
+
     virtual AudioFormat getAudioBufferFormat();
 
 private:

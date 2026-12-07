@@ -500,10 +500,15 @@ sometimes holds packets back and then delivers them in a burst.
 What to expect: playback starts after 20 ms of audio is buffered. When the audio runs out after a
 delivery gap of 30 ms or more, Moonlight pauses the sound and waits until it has buffered the
 length of the gap plus 60 ms (at most 180 ms) before playing again, and keeps the burst of late
-packets instead of throwing most of it away. The buffer target only grows during a stream and
-starts over at 20 ms with the next stream; queued audio is capped at 220 ms. The result is fewer
-crackles, at the price of more audio delay after the first stall (up to about 0.2 s, so sound can
-lag slightly behind the picture). On a wired or steady connection nothing changes noticeably.
+packets instead of throwing most of it away. The buffer target only grows during a stream, and
+the extra delay is not worked off again: it lasts until the stream ends (or until Moonlight
+reopens the audio device, for example after you switch the output device); the next stream starts
+over at 20 ms. Queued audio is capped at 220 ms. The result is fewer crackles, at the price of more
+audio delay after the first stall (up to about 0.2 s, so sound can lag slightly behind the
+picture). Over a long stream the delay can also creep up slowly towards that cap when the host's
+and your audio device's clocks run at slightly different speeds. On a wired or steady connection
+there is usually nothing to gain; leave it off there. Muting (for example "Mute audio stream when
+Moonlight is not the active window") does not count as a stall.
 
 To see it working, turn on [debug logging](#debug-logging-and-log-export): the log shows
 `Adaptive audio buffer refill: gap … ms, target … ms` for each refill, and a summary

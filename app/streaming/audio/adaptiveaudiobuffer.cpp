@@ -17,6 +17,7 @@ void AdaptiveAudioBufferPolicy::reset()
     m_TargetMs = kInitialTargetMs;
     m_Refills = 0;
     m_Dropped = 0;
+    m_Packets = 0;
 }
 
 uint32_t AdaptiveAudioBufferPolicy::msToFrames(uint32_t ms) const
@@ -32,6 +33,8 @@ AdaptiveAudioBufferPolicy::onPacket(uint32_t packetFrames, uint32_t queuedFrames
     if (!m_Enabled) {
         return d;
     }
+
+    m_Packets++;
 
     // Unsigned subtraction: correct across a wrap of the millisecond clock
     d.gapMs = m_HaveLastPacket ? nowMs - m_LastPacketMs : 0;

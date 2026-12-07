@@ -210,6 +210,9 @@ void Session::arDecodeAndPlaySample(char* sampleData, int sampleLength)
 
     // If audio is muted, don't decode or play the audio
     if (s_ActiveSession->m_AudioMuted) {
+        if (s_ActiveSession->m_AudioRenderer != nullptr) {
+            s_ActiveSession->m_AudioRenderer->audioSampleSkipped();
+        }
         return;
     }
 

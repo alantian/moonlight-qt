@@ -15,6 +15,10 @@ public:
     // Return false if an unrecoverable error has occurred and the renderer must be reinitialized
     virtual bool submitAudio(int bytesWritten) = 0;
 
+    // Called instead of submitAudio() for each sample the session skips on purpose
+    // (audio muted), so timing-based renderers don't take the pause for a network gap
+    virtual void audioSampleSkipped() {}
+
     virtual void remapChannels(POPUS_MULTISTREAM_CONFIGURATION) {
         // Use default channel mapping:
         // 0 - Front Left

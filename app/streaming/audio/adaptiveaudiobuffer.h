@@ -50,11 +50,16 @@ public:
     // Start of a new stream: back to priming kInitialTargetMs.
     void reset();
 
+    // The caller skipped packets on purpose (e.g. muted while the window is in the
+    // background): the next packet's distance to the last one is not a delivery gap.
+    void forgetLastPacket() { m_HaveLastPacket = false; }
+
     uint32_t targetMs() const { return m_TargetMs; }
     uint32_t sampleRate() const { return m_SampleRate; }
     bool priming() const { return m_Priming; }
     uint32_t refills() const { return m_Refills; }
     uint32_t dropped() const { return m_Dropped; }
+    uint32_t packets() const { return m_Packets; }
 
 private:
     uint32_t msToFrames(uint32_t ms) const;
@@ -67,4 +72,5 @@ private:
     uint32_t m_TargetMs;
     uint32_t m_Refills;
     uint32_t m_Dropped;
+    uint32_t m_Packets;
 };
