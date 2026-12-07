@@ -45,6 +45,7 @@ Contents:
 - [Steam Controller (2026)](#steam-controller-2026)
 - [Pen input (Windows)](#pen-input-windows)
 - [Spatial audio (macOS)](#spatial-audio-macos)
+- [Adaptive audio buffer](#adaptive-audio-buffer)
 - [Auto-reconnect](#auto-reconnect)
 - [Deep links](#deep-links)
 - [Video bitrate range](#video-bitrate-range)
@@ -485,6 +486,30 @@ If the host does not support pen input, nothing changes: the pen moves the mouse
 Surround streams are then played as spatial audio on headphones, built-in MacBook speakers and
 two-channel USB audio devices.
 
+## Adaptive audio buffer
+
+**Hosts:** any host. All platforms (Windows, macOS, Linux); it applies to Moonlight's standard
+audio output, not to the macOS spatial audio renderer.
+
+Turn it on if the stream's audio crackles or cuts out briefly on Wi-Fi or another network that
+sometimes holds packets back and then delivers them in a burst.
+
+1. In **Settings > Audio Settings**, tick **Adaptive audio buffer**. It is off by default.
+2. Start a stream. The setting takes effect from the next stream.
+
+What to expect: playback starts after 20 ms of audio is buffered. When the audio runs out after a
+delivery gap of 30 ms or more, Moonlight pauses the sound and waits until it has buffered the
+length of the gap plus 60 ms (at most 180 ms) before playing again, and keeps the burst of late
+packets instead of throwing most of it away. The buffer target only grows during a stream and
+starts over at 20 ms with the next stream; queued audio is capped at 220 ms. The result is fewer
+crackles, at the price of more audio delay after the first stall (up to about 0.2 s, so sound can
+lag slightly behind the picture). On a wired or steady connection nothing changes noticeably.
+
+To see it working, turn on [debug logging](#debug-logging-and-log-export): the log shows
+`Adaptive audio buffer refill: gap … ms, target … ms` for each refill, and a summary
+`Adaptive audio buffer: … refills, final target … ms` when the stream ends.
+For a single stream from the command line, use `--adaptive-audio-buffer` / `--no-adaptive-audio-buffer`.
+
 ## Auto-reconnect
 
 **Hosts:** any host.
@@ -606,4 +631,5 @@ These options are added to Moonlight's `stream` command, for example
 | `--video-super-resolution` / `--no-video-super-resolution` | Turn [Video Super Resolution](#video-super-resolution) on or off. |
 | `--steam-controller` / `--no-steam-controller` | Turn the [Steam Controller (2026)](#steam-controller-2026) driver on or off. Its options have `--steam-controller-…` switches too, listed in [docs/steam_controller.md](docs/steam_controller.md#preferences-settings-gamepad-settings). |
 | `--auto-reconnect` / `--no-auto-reconnect` | Turn [auto-reconnect](#auto-reconnect) on or off. |
+| `--adaptive-audio-buffer` / `--no-adaptive-audio-buffer` | Turn the [adaptive audio buffer](#adaptive-audio-buffer) on or off. |
 | `--debug` | Turn [debug logging](#debug-logging-and-log-export) on for this run. It works with every command. |

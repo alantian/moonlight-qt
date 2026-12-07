@@ -248,6 +248,7 @@ public:
     Q_PROPERTY(bool swapMouseButtons MEMBER swapMouseButtons NOTIFY mouseButtonsChanged)
     Q_PROPERTY(bool stylusAsPen MEMBER stylusAsPen NOTIFY stylusAsPenChanged)
     Q_PROPERTY(bool muteOnFocusLoss MEMBER muteOnFocusLoss NOTIFY muteOnFocusLossChanged)
+    Q_PROPERTY(bool adaptiveAudioBuffer MEMBER adaptiveAudioBuffer NOTIFY adaptiveAudioBufferChanged)
     Q_PROPERTY(bool backgroundGamepad MEMBER backgroundGamepad NOTIFY backgroundGamepadChanged)
     Q_PROPERTY(bool dualSenseHaptics MEMBER dualSenseHaptics NOTIFY dualSenseHapticsChanged)
     Q_PROPERTY(QString rumbleFeel MEMBER rumbleFeel NOTIFY rumbleFeelChanged)
@@ -340,6 +341,8 @@ public:
     // hover) when the host supports pen events; otherwise it stays mouse/touch input
     bool stylusAsPen;
     bool muteOnFocusLoss;
+    // "Adaptive audio buffer" (opt-in; streaming/audio/adaptiveaudiobuffer.h)
+    bool adaptiveAudioBuffer;
     bool backgroundGamepad;
     // Vibeshine DualSense waveform haptics (0x5601) and speaker PCM (0x5602).
     // Only controls whether this client offers the capabilities; hosts that
@@ -434,6 +437,7 @@ signals:
     void mouseButtonsChanged();
     void stylusAsPenChanged();
     void muteOnFocusLossChanged();
+    void adaptiveAudioBufferChanged();
     void backgroundGamepadChanged();
     void dualSenseHapticsChanged();
     void rumbleFeelChanged();
