@@ -68,6 +68,7 @@ How to turn on and use these features (settings, shortcuts per operating system,
 
 **Audio**
 - macOS spatial audio for 5.1/7.1 streams on headphones and built-in speakers via a native CoreAudio renderer (Settings > Audio Settings > "Spatial audio (surround on headphones and built-in speakers)", off by default) — from [andygrundman/moonlight-qt](https://github.com/andygrundman/moonlight-qt) ([how to use](adds-doc.md#spatial-audio-macos))
+- Adaptive audio buffer for networks that deliver audio in bursts, such as Wi-Fi (Settings > Audio Settings > "Adaptive audio buffer", off by default): when the audio runs dry after a delivery gap, Moonlight waits until it has the gap plus 60 ms queued (at most 180 ms) before playing again and keeps the burst instead of discarding it; fewer crackles, more audio latency after a stall; same setting on Android and iOS — from [Aixile/moonlight-ios PR #1](https://github.com/alantian/moonlight-ios/pull/1) ([how to use](adds-doc.md#adaptive-audio-buffer))
 
 **Connection**
 - Auto-reconnect after a dropped stream, with fresh input-encryption keys per attempt — from [qiin2333/moonlight-qt](https://github.com/qiin2333/moonlight-qt) ([how to use](adds-doc.md#auto-reconnect))

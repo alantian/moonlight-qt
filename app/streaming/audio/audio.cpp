@@ -16,20 +16,23 @@
 #include <QString>
 #include <QtGlobal>
 
-#define TRY_INIT_RENDERER(renderer, opusConfig)        \
+// ctorArgs: the renderer's constructor arguments in parentheses
+#define TRY_INIT_RENDERER_ARGS(renderer, ctorArgs, opusConfig) \
 {                                                      \
-    IAudioRenderer* __renderer = new renderer();       \
+    IAudioRenderer* __renderer = new renderer ctorArgs; \
     if (__renderer->prepareForPlayback(opusConfig))    \
         return __renderer;                             \
     delete __renderer;                                 \
 }
+
+#define TRY_INIT_RENDERER(renderer, opusConfig) TRY_INIT_RENDERER_ARGS(renderer, (), opusConfig)
 
 IAudioRenderer* Session::createAudioRenderer(const POPUS_MULTISTREAM_CONFIGURATION opusConfig)
 {
     // Handle explicit ML_AUDIO setting and fail if the requested backend fails
     QString mlAudio = qgetenv("ML_AUDIO").toLower();
     if (mlAudio == "sdl") {
-        TRY_INIT_RENDERER(SdlAudioRenderer, opusConfig)
+        TRY_INIT_RENDERER_ARGS(SdlAudioRenderer, (m_Preferences->adaptiveAudioBuffer), opusConfig)
         return nullptr;
     }
 #ifdef HAVE_COREAUDIO
@@ -69,7 +72,7 @@ IAudioRenderer* Session::createAudioRenderer(const POPUS_MULTISTREAM_CONFIGURATI
 #endif
 
     // Default to SDL
-    TRY_INIT_RENDERER(SdlAudioRenderer, opusConfig)
+    TRY_INIT_RENDERER_ARGS(SdlAudioRenderer, (m_Preferences->adaptiveAudioBuffer), opusConfig)
 
     return nullptr;
 }
@@ -207,6 +210,9 @@ void Session::arDecodeAndPlaySample(char* sampleData, int sampleLength)
 
     // If audio is muted, don't decode or play the audio
     if (s_ActiveSession->m_AudioMuted) {
+        if (s_ActiveSession->m_AudioRenderer != nullptr) {
+            s_ActiveSession->m_AudioRenderer->audioSampleSkipped();
+        }
         return;
     }
 

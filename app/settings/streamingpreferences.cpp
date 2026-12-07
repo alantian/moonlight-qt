@@ -78,6 +78,7 @@
 #define SER_SWAPMOUSEBUTTONS "swapmousebuttons"
 #define SER_STYLUSASPEN "stylusaspen"
 #define SER_MUTEONFOCUSLOSS "muteonfocusloss"
+#define SER_ADAPTIVEAUDIOBUFFER "adaptiveaudiobuffer"
 #define SER_BACKGROUNDGAMEPAD "backgroundgamepad"
 #define SER_REVERSESCROLL "reversescroll"
 #define SER_SWAPFACEBUTTONS "swapfacebuttons"
@@ -289,6 +290,7 @@ void StreamingPreferences::reload()
     swapMouseButtons = settings.value(SER_SWAPMOUSEBUTTONS, false).toBool();
     stylusAsPen = settings.value(SER_STYLUSASPEN, false).toBool();
     muteOnFocusLoss = settings.value(SER_MUTEONFOCUSLOSS, false).toBool();
+    adaptiveAudioBuffer = settings.value(SER_ADAPTIVEAUDIOBUFFER, false).toBool();
     backgroundGamepad = settings.value(SER_BACKGROUNDGAMEPAD, false).toBool();
     if (settings.value(SER_DUALSENSEHAPTICSREVISION, 0).toInt() < CURRENT_DUALSENSE_HAPTICS_REVISION) {
         // One-time reset to the new default (off); later choices stick.
@@ -577,6 +579,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_SWAPMOUSEBUTTONS, swapMouseButtons);
     settings.setValue(SER_STYLUSASPEN, stylusAsPen);
     settings.setValue(SER_MUTEONFOCUSLOSS, muteOnFocusLoss);
+    settings.setValue(SER_ADAPTIVEAUDIOBUFFER, adaptiveAudioBuffer);
     settings.setValue(SER_BACKGROUNDGAMEPAD, backgroundGamepad);
     settings.setValue(SER_DUALSENSEHAPTICS, dualSenseHaptics);
     settings.setValue(SER_DUALSENSEHAPTICSREVISION, CURRENT_DUALSENSE_HAPTICS_REVISION);

@@ -231,6 +231,7 @@ SOURCES += \
     gui/sdlgamepadkeynavigation.cpp \
     streaming/video/overlaymanager.cpp \
     streaming/vrrratepolicy.cpp \
+    streaming/audio/adaptiveaudiobuffer.cpp \
     streaming/video/pyrowave/pyrowavecalibrator.cpp \
     backend/systemproperties.cpp \
     backend/networkbuffers.cpp \
@@ -302,6 +303,7 @@ HEADERS += \
     gui/appmodel.h \
     streaming/video/decoder.h \
     streaming/vrrratepolicy.h \
+    streaming/audio/adaptiveaudiobuffer.h \
     streaming/bandwidth.h \
     streaming/streamutils.h \
     backend/autoupdatechecker.h \

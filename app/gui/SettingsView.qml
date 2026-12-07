@@ -2349,6 +2349,23 @@ Flickable {
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Mutes Moonlight's audio when you Alt+Tab out of the stream or click on a different window.")
                 }
+
+                CheckBox {
+                    id: adaptiveAudioBufferCheck
+                    objectName: "adaptiveAudioBufferCheck"
+                    width: parent.width
+                    text: qsTr("Adaptive audio buffer")
+                    font.pointSize: 12
+                    checked: StreamingPreferences.adaptiveAudioBuffer
+                    onCheckedChanged: {
+                        StreamingPreferences.adaptiveAudioBuffer = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("For networks that deliver audio in bursts (e.g. Wi-Fi): after a network stall, waits to rebuild a larger audio buffer before playing again. Trades extra audio latency after a stall for fewer crackles.")
+                }
             }
         }
 
