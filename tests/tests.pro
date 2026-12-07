@@ -7,6 +7,7 @@
 # tests/haptics is standalone (needs SDL2 + opus) and not part of the suite.
 TEMPLATE = subdirs
 SUBDIRS = \
+    adaptiveaudiobuffer \
     capability \
     deeplink \
     gamepadgrace \

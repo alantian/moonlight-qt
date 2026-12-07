@@ -1,12 +1,14 @@
 #pragma once
 
 #include "renderer.h"
+#include "../adaptiveaudiobuffer.h"
 #include "SDL_compat.h"
 
 class SdlAudioRenderer : public IAudioRenderer
 {
 public:
-    SdlAudioRenderer();
+    // adaptiveBuffer: the opt-in "Adaptive audio buffer" (AdaptiveAudioBufferPolicy)
+    explicit SdlAudioRenderer(bool adaptiveBuffer = false);
 
     virtual ~SdlAudioRenderer();
 
@@ -19,6 +21,11 @@ public:
     virtual AudioFormat getAudioBufferFormat();
 
 private:
+    bool submitAudioAdaptive(int bytesWritten);
+
+    bool m_AdaptiveBufferRequested;
+    AdaptiveAudioBufferPolicy m_AdaptiveBuffer;
+    Uint32 m_BytesPerAudioFrame;
     SDL_AudioDeviceID m_AudioDevice;
     void* m_AudioBuffer;
     Uint32 m_FrameSize;
