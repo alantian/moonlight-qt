@@ -1,0 +1,6 @@
+# Identity of the fork's Developer ID-signed macOS build ("Moonlight Vibe"). Only the signing path
+# uses it (.github/workflows/macos-signed.yml); unsigned and upstream-style builds keep
+# app/Info.plist's com.moonlight-stream.Moonlight. The bundle ID is shared with the fork's
+# iOS/tvOS app, which is fine for a Developer ID app distributed outside the App Store.
+app_identifier("io.github.alantian.moonlight")
+team_id(ENV["APPLE_TEAM_ID"] || "654S6DYXS8")

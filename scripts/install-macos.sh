@@ -50,7 +50,8 @@ trap cleanup EXIT
 download_release() {  # $1 = "latest" or "tags/<tag>"
   need curl
   local api="https://api.github.com/repos/$REPO/releases/$1" url
-  url="$(curl -fsSL "$api" | grep -o '"browser_download_url": *"[^"]*\.dmg"' | head -n1 | sed 's/.*"\(https[^"]*\)"/\1/')" \
+  # The unsigned build (Moonlight.app); the signed "Moonlight-Vibe-<tag>.dmg" is a plain download
+  url="$(curl -fsSL "$api" | grep -o '"browser_download_url": *"[^"]*\.dmg"' | { grep -v '/Moonlight-Vibe-[^/"]*\.dmg"' || true; } | head -n1 | sed 's/.*"\(https[^"]*\)"/\1/')" \
     || die "could not query $api"
   [ -n "$url" ] || die "no .dmg asset found in release ($1)"
   echo ">> downloading $url"

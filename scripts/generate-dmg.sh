@@ -1,4 +1,13 @@
 # This script requires create-dmg to be installed from https://github.com/sindresorhus/create-dmg
+#
+# Optional environment (all unset = upstream behaviour):
+#   SIGNING_IDENTITY / SIGNING_PROVIDER_SHORTNAME  codesign identity (name or SHA-1) -> signed build
+#   NOTARY_KEYCHAIN_PROFILE  notarytool keychain profile -> notarize + staple the DMG
+#   NOTARY_KEYCHAIN          keychain holding that profile (default: the default keychain)
+#   CODESIGN_ENTITLEMENTS    entitlements plist for the app's own signature
+#   BUNDLE_ID_OVERRIDE       CFBundleIdentifier written into the built app before signing
+#   BUNDLE_NAME_OVERRIDE     display/bundle name before signing; the bundle becomes "<name>.app"
+#   DMG_BASENAME             output file name prefix (default Moonlight -> Moonlight-<version>.dmg)
 BUILD_CONFIG=$1
 
 fail()
@@ -71,16 +80,30 @@ macdeployqt $BUILD_FOLDER/app/Moonlight.app $EXTRA_ARGS -qmldir=$SOURCE_ROOT/app
 echo Removing dSYM files from app bundle
 find $BUILD_FOLDER/app/Moonlight.app/ -name '*.dSYM' | xargs rm -rf
 
+APP_BUNDLE=$BUILD_FOLDER/app/Moonlight.app
+if [ "$BUNDLE_ID_OVERRIDE" != "" ]; then
+  echo Setting bundle identifier to $BUNDLE_ID_OVERRIDE
+  plutil -replace CFBundleIdentifier -string "$BUNDLE_ID_OVERRIDE" "$APP_BUNDLE/Contents/Info.plist" || fail "Setting the bundle identifier failed!"
+  plutil -replace CFBundleURLTypes.0.CFBundleURLName -string "$BUNDLE_ID_OVERRIDE.deeplink" "$APP_BUNDLE/Contents/Info.plist" || fail "Setting the URL type name failed!"
+fi
+if [ "$BUNDLE_NAME_OVERRIDE" != "" ]; then
+  echo Setting bundle name to $BUNDLE_NAME_OVERRIDE
+  plutil -replace CFBundleName -string "$BUNDLE_NAME_OVERRIDE" "$APP_BUNDLE/Contents/Info.plist" || fail "Setting the bundle name failed!"
+  plutil -replace CFBundleDisplayName -string "$BUNDLE_NAME_OVERRIDE" "$APP_BUNDLE/Contents/Info.plist" || fail "Setting the display name failed!"
+  mv "$APP_BUNDLE" "$BUILD_FOLDER/app/$BUNDLE_NAME_OVERRIDE.app" || fail "Renaming the app bundle failed!"
+  APP_BUNDLE=$BUILD_FOLDER/app/$BUNDLE_NAME_OVERRIDE.app
+fi
+
 if [ "$SIGNING_IDENTITY" != "" ]; then
   echo Signing app bundle
-  codesign --force --deep --options runtime --timestamp --sign "$SIGNING_IDENTITY" $BUILD_FOLDER/app/Moonlight.app || fail "Signing failed!"
+  bash $SOURCE_ROOT/scripts/codesign-macos-app.sh "$APP_BUNDLE" "$SIGNING_IDENTITY" "$CODESIGN_ENTITLEMENTS" || fail "Signing failed!"
 fi
 
 echo Creating DMG
 if [ "$SIGNING_IDENTITY" != "" ]; then
-  create-dmg $BUILD_FOLDER/app/Moonlight.app $INSTALLER_FOLDER --identity="$SIGNING_IDENTITY" --no-version-in-filename || fail "create-dmg failed!"
+  create-dmg "$APP_BUNDLE" $INSTALLER_FOLDER --identity="$SIGNING_IDENTITY" --no-version-in-filename || fail "create-dmg failed!"
 else
-  create-dmg $BUILD_FOLDER/app/Moonlight.app $INSTALLER_FOLDER --no-version-in-filename
+  create-dmg "$APP_BUNDLE" $INSTALLER_FOLDER --no-version-in-filename
   case $? in
     0) ;;
     2) ;;
@@ -88,13 +111,23 @@ else
   esac
 fi
 
+# create-dmg names the image after the app's display name
+DMG_FILE=$(find $INSTALLER_FOLDER -maxdepth 1 -name '*.dmg' | head -n 1)
+[ "$DMG_FILE" != "" ] || fail "create-dmg produced no DMG!"
+
 if [ "$NOTARY_KEYCHAIN_PROFILE" != "" ]; then
+  NOTARY_KEYCHAIN_ARGS=()
+  if [ "$NOTARY_KEYCHAIN" != "" ]; then NOTARY_KEYCHAIN_ARGS=(--keychain "$NOTARY_KEYCHAIN"); fi
+
   echo Uploading to App Notary service
-  xcrun notarytool submit --keychain-profile "$NOTARY_KEYCHAIN_PROFILE" --wait $INSTALLER_FOLDER/Moonlight.dmg || fail "Notary submission failed"
+  xcrun notarytool submit --keychain-profile "$NOTARY_KEYCHAIN_PROFILE" "${NOTARY_KEYCHAIN_ARGS[@]}" --wait "$DMG_FILE" || fail "Notary submission failed"
 
   echo Stapling notary ticket to DMG
-  xcrun stapler staple -v $INSTALLER_FOLDER/Moonlight.dmg || fail "Notary ticket stapling failed!"
+  xcrun stapler staple -v "$DMG_FILE" || fail "Notary ticket stapling failed!"
 fi
 
-mv $INSTALLER_FOLDER/Moonlight.dmg $INSTALLER_FOLDER/Moonlight-$VERSION.dmg
+if [ "$DMG_BASENAME" == "" ]; then
+  DMG_BASENAME=Moonlight
+fi
+mv "$DMG_FILE" "$INSTALLER_FOLDER/$DMG_BASENAME-$VERSION.dmg" || fail "Renaming the DMG failed!"
 echo Build successful

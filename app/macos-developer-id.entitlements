@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Entitlements for the fork's Developer ID-signed (hardened runtime) macOS build only
+  (scripts/generate-dmg.sh with CODESIGN_ENTITLEMENTS, used by .github/workflows/macos-signed.yml).
+  Unsigned builds and upstream-style local signing do not use this file.
+
+  Intentionally empty: upstream Moonlight ships its notarized hardened-runtime app with no
+  entitlements at all, and nothing the fork adds needs one. Keys considered and left out:
+  - com.apple.security.cs.allow-jit / allow-unsigned-executable-memory: no JIT in the app's
+    code. FFmpeg, dav1d and opus use static assembly; libplacebo/MoltenVK/PyroWave compile
+    shaders for the GPU (Metal), not CPU code; Qt's QML engine falls back to its interpreter
+    when it cannot map JIT memory (same as upstream's release build).
+  - com.apple.security.cs.disable-library-validation: every bundled framework, dylib and plugin
+    (Qt, FFmpeg, SDL, libplacebo, MoltenVK, ...) is re-signed with our team identity by
+    scripts/codesign-macos-app.sh, and MoltenVK is dlopen()ed from Contents/Frameworks. Only
+    the developer override GRANITE_VULKAN_LIBRARY (a foreign libvulkan) would be refused.
+  - com.apple.security.device.audio-input: the app never captures audio (the CoreAudio
+    renderer explicitly disables AUHAL input; there is no microphone passthrough).
+  - App Sandbox keys: not sandboxed (Developer ID, not the Mac App Store).
+  Local network access (macOS 14+) needs no entitlement; app/Info.plist already carries
+  NSLocalNetworkUsageDescription and NSBonjourServices (_nvstream._tcp).
+  Add a key here only with a comment saying which code needs it.
+-->
+<plist version="1.0">
+<dict>
+</dict>
+</plist>

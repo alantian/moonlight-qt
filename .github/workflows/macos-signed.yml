@@ -1,0 +1,181 @@
+# Fork-only workflow: Developer ID-signed + notarized macOS DMG ("Moonlight Vibe",
+# bundle id io.github.alantian.moonlight) for vibe release tags. release.yml attaches the DMG to
+# the tag's GitHub Release next to the unsigned CI DMG (Moonlight-<sha>.dmg from Build).
+# Never runs on pull requests or branch pushes. Setup, secrets and rotation:
+# docs in the workspace repo (alantian/moonlight-workspace, docs/macos-signing.md).
+#
+# Secrets (set by the owner; every one is required, the job fails up front if one is missing):
+#   MATCH_GIT_PRIVATE_KEY  SSH private key of a read-only deploy key on the match storage repo
+#   MATCH_PASSWORD         match storage passphrase
+#   ASC_KEY_P8             App Store Connect API key, raw PEM contents of AuthKey_<id>.p8
+#   ASC_KEY_ID, ASC_ISSUER_ID, APPLE_TEAM_ID
+#
+# Third-party code that runs in this job: jurplel/install-qt-action and ruby/setup-ruby (pinned
+# by commit sha, both run before any secret is used), aqtinstall (pinned sha, as in Build),
+# create-dmg from npm (whole tree pinned with integrity hashes by .github/macos-signed/package-lock.json),
+# fastlane + dependencies (fastlane/Gemfile.lock with checksums), the prebuilt dependency zip from
+# moonlight-stream/moonlight-qt-deps (setup-deps.py, as in every macOS build). Caches are off so
+# nothing from other refs is restored into a signed build. Everything in the job shares one runner,
+# so all of it must be trusted: the unlocked signing keychain exists from the signing setup to the
+# cleanup step. The match deploy key only lives (in an ssh-agent) inside the signing setup step.
+name: macOS Signed
+permissions:
+  contents: read
+
+on:
+  push:
+    tags:
+      - 'v*-vibe.*'
+  workflow_dispatch:
+
+concurrency:
+  group: macos-signed-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  signed-dmg:
+    runs-on: macos-26
+    timeout-minutes: 120
+    env:
+      QT_VERSION: 6.11.3
+      BUNDLE_ID_OVERRIDE: io.github.alantian.moonlight
+      BUNDLE_NAME_OVERRIDE: Moonlight Vibe
+      DMG_BASENAME: Moonlight-Vibe
+    steps:
+      - name: Check required secrets
+        env:
+          MATCH_GIT_PRIVATE_KEY: ${{ secrets.MATCH_GIT_PRIVATE_KEY }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          missing=
+          for name in MATCH_GIT_PRIVATE_KEY MATCH_PASSWORD ASC_KEY_P8 ASC_KEY_ID ASC_ISSUER_ID APPLE_TEAM_ID; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing GitHub Actions secrets:$missing (Settings > Secrets and variables > Actions)"
+            exit 1
+          fi
+
+      - name: Checkout Repository
+        uses: actions/checkout@v5
+        with:
+          submodules: 'recursive'
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set version
+        run: |
+          # Tag builds: Moonlight-Vibe-<tag>.dmg; manual runs: Moonlight-Vibe-<sha6>.dmg
+          if [ "$GITHUB_REF_TYPE" = tag ]; then v=$GITHUB_REF_NAME; else v=$(echo "$GITHUB_SHA" | cut -c1-6); fi
+          echo "CI_VERSION=$v" >> "$GITHUB_ENV"
+
+      - name: Install create-dmg (lockfile)
+        run: |
+          brew install node
+          dir="$RUNNER_TEMP/create-dmg"
+          mkdir -p "$dir"
+          cp .github/macos-signed/package.json .github/macos-signed/package-lock.json "$dir/"
+          npm ci --prefix "$dir" --no-audit --no-fund
+          echo "$dir/node_modules/.bin" >> "$GITHUB_PATH"
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          cache: false
+          set-env: true
+          add-tools-to-path: true
+          version: ${{ env.QT_VERSION }}
+          aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@073e34d7c2ab4ae6961ed7cca690b3abd5ba5a7e'
+
+      - name: Install fastlane
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0 (same as moonlight-ios)
+        env:
+          BUNDLE_GEMFILE: ${{ github.workspace }}/fastlane/Gemfile
+        with:
+          ruby-version: '3.4'
+          bundler-cache: false
+
+      - name: Install fastlane gems (frozen lockfile)
+        env:
+          BUNDLE_GEMFILE: ${{ github.workspace }}/fastlane/Gemfile
+          BUNDLE_FROZEN: 'true'
+          BUNDLE_PATH: ${{ runner.temp }}/fastlane-gems
+        run: bundle install --jobs 4
+
+      - name: Signing setup (fastlane match, read-only)
+        # The deploy key is loaded into an ssh-agent that exists only for this step (killed on exit,
+        # never exported via $GITHUB_ENV), like the iOS workflow: nothing later can reach the match repo.
+        env:
+          MATCH_GIT_PRIVATE_KEY: ${{ secrets.MATCH_GIT_PRIVATE_KEY }}
+          BUNDLE_GEMFILE: ${{ github.workspace }}/fastlane/Gemfile
+          BUNDLE_FROZEN: 'true'
+          BUNDLE_PATH: ${{ runner.temp }}/fastlane-gems
+          FASTLANE_SKIP_UPDATE_CHECK: '1'
+          FASTLANE_HIDE_CHANGELOG: '1'
+          FASTLANE_OPT_OUT_USAGE: '1'
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          GIT_SSH_COMMAND: ssh -o StrictHostKeyChecking=yes -o BatchMode=yes
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          # github.com host keys, pinned (https://api.github.com/meta "ssh_keys")
+          cat >> ~/.ssh/known_hosts <<'EOF'
+          github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+          github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=
+          github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=
+          EOF
+          eval "$(ssh-agent -s -a "$RUNNER_TEMP/ssh-agent.sock")" >/dev/null
+          trap 'ssh-agent -k >/dev/null 2>&1 || true' EXIT
+          printf '%s\n' "$MATCH_GIT_PRIVATE_KEY" | tr -d '\r' | ssh-add - >/dev/null 2>&1 || true
+          unset MATCH_GIT_PRIVATE_KEY
+          ssh-add -l >/dev/null || { echo "::error::MATCH_GIT_PRIVATE_KEY could not be loaded into ssh-agent"; exit 1; }
+          bundle exec fastlane mac developer_id_setup
+          # The keychain must stay unlocked through the (long) universal LTO build that precedes signing
+          security set-keychain-settings "$HOME/Library/Keychains/fastlane_tmp_keychain-db"
+
+      - name: Build, sign, notarize and staple
+        env:
+          CODESIGN_ENTITLEMENTS: ${{ github.workspace }}/app/macos-developer-id.entitlements
+        run: bash scripts/generate-dmg.sh Release
+
+      - name: Verify
+        run: |
+          app="build/build-Release/app/$BUNDLE_NAME_OVERRIDE.app"
+          dmg="build/installer-Release/$DMG_BASENAME-$CI_VERSION.dmg"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = "$BUNDLE_ID_OVERRIDE"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dvv "$app" 2>&1 | grep -E '^(Identifier|Authority|TeamIdentifier|Timestamp|Runtime)'
+          codesign -dvv "$app" 2>&1 | grep -E "^TeamIdentifier=$SIGNING_TEAM_ID\$"
+          spctl -a -vv -t exec "$app"
+          codesign --verify --strict --verbose=2 "$dmg"
+          spctl -a -vv -t open --context context:primary-signature "$dmg"
+          xcrun stapler validate "$dmg"
+
+      - name: Remove signing material
+        if: always()
+        run: |
+          security default-keychain -s "$HOME/Library/Keychains/login.keychain-db" || true
+          security delete-keychain "$HOME/Library/Keychains/fastlane_tmp_keychain-db" || true
+          rm -rf ~/.appstoreconnect || true
+
+      - name: Upload signed DMG
+        uses: actions/upload-artifact@v6
+        with:
+          name: Moonlight-Vibe-macOS-signed-${{ env.CI_VERSION }}
+          path: build/installer-Release/*.dmg
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Upload Symbols
+        uses: actions/upload-artifact@v6
+        with:
+          name: zDevDbgSyms-macOS-signed-${{ env.CI_VERSION }}
+          path: build/installer-Release/*.dsym/*
+          if-no-files-found: error

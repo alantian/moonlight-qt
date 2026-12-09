@@ -10,3 +10,7 @@ config.tests/*/Makefile
 
 # Stray local test build output
 build-*/
+fastlane/report.xml
+fastlane/Preview.html
+fastlane/README.md
+fastlane/test_output/
