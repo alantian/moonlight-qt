@@ -1,0 +1,8 @@
+{
+  "name": "moonlight-macos-signed-tools",
+  "private": true,
+  "description": "create-dmg for .github/workflows/macos-signed.yml, installed with npm ci from the lockfile",
+  "dependencies": {
+    "create-dmg": "8.1.0"
+  }
+}

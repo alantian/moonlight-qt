@@ -21,9 +21,11 @@ permissions:
   contents: write
   actions: read
 
-# Serialize the Build and macOS Signed publications of one tag (create vs. upload)
+# Serialize the Build and macOS Signed publications of one tag (create vs. upload). Every other run
+# (branch pushes, pull requests incl. forks' — all skipped by the job condition) gets its own group,
+# so none of them can replace a pending tag publication.
 concurrency:
-  group: release-${{ github.event.inputs.tag || github.event.workflow_run.head_branch }}
+  group: release-${{ github.event.inputs.tag || (github.event.workflow_run.event == 'push' && contains(github.event.workflow_run.head_branch, '-vibe.') && github.event.workflow_run.head_branch) || github.run_id }}
   cancel-in-progress: false
 
 jobs:

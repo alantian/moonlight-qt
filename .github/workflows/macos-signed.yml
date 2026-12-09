@@ -12,9 +12,12 @@
 #
 # Third-party code that runs in this job: jurplel/install-qt-action and ruby/setup-ruby (pinned
 # by commit sha, both run before any secret is used), aqtinstall (pinned sha, as in Build),
-# create-dmg from npm (pinned version), fastlane + dependencies (fastlane/Gemfile.lock with
-# checksums), the prebuilt dependency zip from moonlight-stream/moonlight-qt-deps (setup-deps.py,
-# as in every macOS build). Caches are off so nothing from other refs is restored into a signed build.
+# create-dmg from npm (whole tree pinned with integrity hashes by .github/macos-signed/package-lock.json),
+# fastlane + dependencies (fastlane/Gemfile.lock with checksums), the prebuilt dependency zip from
+# moonlight-stream/moonlight-qt-deps (setup-deps.py, as in every macOS build). Caches are off so
+# nothing from other refs is restored into a signed build. Everything in the job shares one runner,
+# so all of it must be trusted: the unlocked signing keychain exists from the signing setup to the
+# cleanup step. The match deploy key only lives (in an ssh-agent) inside the signing setup step.
 name: macOS Signed
 permissions:
   contents: read
@@ -70,10 +73,14 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then v=$GITHUB_REF_NAME; else v=$(echo "$GITHUB_SHA" | cut -c1-6); fi
           echo "CI_VERSION=$v" >> "$GITHUB_ENV"
 
-      - name: Install create-dmg
+      - name: Install create-dmg (lockfile)
         run: |
           brew install node
-          npm install --global create-dmg@8.1.0
+          dir="$RUNNER_TEMP/create-dmg"
+          mkdir -p "$dir"
+          cp .github/macos-signed/package.json .github/macos-signed/package-lock.json "$dir/"
+          npm ci --prefix "$dir" --no-audit --no-fund
+          echo "$dir/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Install Qt
         uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
@@ -85,7 +92,7 @@ jobs:
           aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@073e34d7c2ab4ae6961ed7cca690b3abd5ba5a7e'
 
       - name: Install fastlane
-        uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0 (same as moonlight-ios)
         env:
           BUNDLE_GEMFILE: ${{ github.workspace }}/fastlane/Gemfile
         with:
@@ -99,29 +106,11 @@ jobs:
           BUNDLE_PATH: ${{ runner.temp }}/fastlane-gems
         run: bundle install --jobs 4
 
-      - name: Load match storage deploy key
+      - name: Signing setup (fastlane match, read-only)
+        # The deploy key is loaded into an ssh-agent that exists only for this step (killed on exit,
+        # never exported via $GITHUB_ENV), like the iOS workflow: nothing later can reach the match repo.
         env:
           MATCH_GIT_PRIVATE_KEY: ${{ secrets.MATCH_GIT_PRIVATE_KEY }}
-        run: |
-          mkdir -p ~/.ssh && chmod 700 ~/.ssh
-          # github.com host keys, pinned (https://api.github.com/meta "ssh_keys")
-          cat >> ~/.ssh/known_hosts <<'EOF'
-          github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
-          github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=
-          github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=
-          EOF
-          eval "$(ssh-agent -s)" >/dev/null
-          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK" >> "$GITHUB_ENV"
-          echo "SSH_AGENT_PID=$SSH_AGENT_PID" >> "$GITHUB_ENV"
-          keyfile=$(umask 077 && mktemp "$RUNNER_TEMP/deploykey.XXXXXX")
-          printf '%s\n' "$MATCH_GIT_PRIVATE_KEY" | tr -d '\r' > "$keyfile"
-          ssh-add -q "$keyfile" >/dev/null 2>&1 || true
-          rm -f "$keyfile"
-          ssh-add -l >/dev/null || { echo "::error::MATCH_GIT_PRIVATE_KEY could not be loaded into ssh-agent"; exit 1; }
-          echo "GIT_SSH_COMMAND=ssh -o StrictHostKeyChecking=yes -o BatchMode=yes" >> "$GITHUB_ENV"
-
-      - name: Signing setup (fastlane match, read-only)
-        env:
           BUNDLE_GEMFILE: ${{ github.workspace }}/fastlane/Gemfile
           BUNDLE_FROZEN: 'true'
           BUNDLE_PATH: ${{ runner.temp }}/fastlane-gems
@@ -133,7 +122,20 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          GIT_SSH_COMMAND: ssh -o StrictHostKeyChecking=yes -o BatchMode=yes
         run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          # github.com host keys, pinned (https://api.github.com/meta "ssh_keys")
+          cat >> ~/.ssh/known_hosts <<'EOF'
+          github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+          github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=
+          github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=
+          EOF
+          eval "$(ssh-agent -s -a "$RUNNER_TEMP/ssh-agent.sock")" >/dev/null
+          trap 'ssh-agent -k >/dev/null 2>&1 || true' EXIT
+          printf '%s\n' "$MATCH_GIT_PRIVATE_KEY" | tr -d '\r' | ssh-add - >/dev/null 2>&1 || true
+          unset MATCH_GIT_PRIVATE_KEY
+          ssh-add -l >/dev/null || { echo "::error::MATCH_GIT_PRIVATE_KEY could not be loaded into ssh-agent"; exit 1; }
           bundle exec fastlane mac developer_id_setup
           # The keychain must stay unlocked through the (long) universal LTO build that precedes signing
           security set-keychain-settings "$HOME/Library/Keychains/fastlane_tmp_keychain-db"
@@ -153,13 +155,12 @@ jobs:
           codesign -dvv "$app" 2>&1 | grep -E "^TeamIdentifier=$SIGNING_TEAM_ID\$"
           spctl -a -vv -t exec "$app"
           codesign --verify --strict --verbose=2 "$dmg"
-          spctl -a -vv -t install "$dmg"
+          spctl -a -vv -t open --context context:primary-signature "$dmg"
           xcrun stapler validate "$dmg"
 
       - name: Remove signing material
         if: always()
         run: |
-          if [ -n "$SSH_AGENT_PID" ]; then ssh-agent -k >/dev/null || true; fi
           security default-keychain -s "$HOME/Library/Keychains/login.keychain-db" || true
           security delete-keychain "$HOME/Library/Keychains/fastlane_tmp_keychain-db" || true
           rm -rf ~/.appstoreconnect || true
