@@ -1,0 +1,97 @@
+# Developer ID signing setup for the fork's notarized macOS DMG ("Moonlight Vibe").
+# Runs only on CI (.github/workflows/macos-signed.yml):
+#   BUNDLE_GEMFILE=fastlane/Gemfile bundle exec fastlane mac developer_id_setup
+#
+# Inputs (environment, from GitHub Actions secrets — never echoed):
+#   ASC_KEY_ID, ASC_ISSUER_ID  App Store Connect API key id / issuer id
+#   ASC_KEY_P8                 raw PEM contents of the AuthKey_<id>.p8 file (same encoding as
+#                              the fork's iOS workflow; not base64)
+#   APPLE_TEAM_ID              team of the Developer ID Application certificate
+#   MATCH_PASSWORD             decrypts the match storage
+#   the match storage deploy key must already be loaded into ssh-agent (MATCH_GIT_PRIVATE_KEY).
+#
+# Outputs (appended to $GITHUB_ENV), consumed by scripts/generate-dmg.sh:
+#   SIGNING_IDENTITY           SHA-1 of the "Developer ID Application: ... (<team>)" identity
+#   SIGNING_IDENTITY_NAME      its common name (for logs)
+#   SIGNING_TEAM_ID            the team id (for verification)
+#   NOTARY_KEYCHAIN_PROFILE, NOTARY_KEYCHAIN   notarytool credentials stored from the API key
+#   MOONLIGHT_SIGNING_KEYCHAIN the temporary keychain (deleted by the workflow's cleanup step)
+#
+# match runs read-only (Matchfile): it never creates, renews or revokes certificates, and
+# skips provisioning profiles (a Developer ID app without restricted entitlements needs none).
+
+require "fileutils"
+require "tmpdir"
+
+default_platform(:mac)
+
+NOTARY_PROFILE = "moonlight-vibe-notary".freeze
+TEMP_KEYCHAIN = "fastlane_tmp_keychain".freeze # the name setup_ci uses
+
+platform :mac do
+  desc "CI only: temporary keychain, Developer ID Application identity (match, read-only), notarytool profile"
+  lane :developer_id_setup do
+    required = %w[ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 APPLE_TEAM_ID MATCH_PASSWORD]
+    missing = required.select { |name| ENV[name].to_s.strip.empty? }
+    UI.user_error!("Missing required secrets/environment: #{missing.join(', ')}") unless missing.empty?
+    UI.user_error!("developer_id_setup creates a temporary keychain and only runs on CI") unless is_ci
+
+    team = ENV["APPLE_TEAM_ID"].strip
+    # Tolerate a secret pasted with literal "\n" sequences instead of line breaks
+    key_pem = ENV["ASC_KEY_P8"].include?("\n") ? ENV["ASC_KEY_P8"] : ENV["ASC_KEY_P8"].gsub('\n', "\n")
+    unless key_pem.include?("-----BEGIN PRIVATE KEY-----")
+      UI.user_error!("ASC_KEY_P8 must hold the raw contents of the .p8 file, including the -----BEGIN PRIVATE KEY----- line (not base64)")
+    end
+
+    # Temporary, unlocked default keychain; sets MATCH_KEYCHAIN_NAME/PASSWORD for match
+    setup_ci(force: true)
+    keychain = File.expand_path("~/Library/Keychains/#{TEMP_KEYCHAIN}-db")
+
+    api_key = app_store_connect_api_key(
+      key_id: ENV["ASC_KEY_ID"],
+      issuer_id: ENV["ASC_ISSUER_ID"],
+      key_content: key_pem,
+      is_key_content_base64: false,
+      in_house: false
+    )
+
+    # Options from the Matchfile (git storage, developer_id, macos, readonly)
+    match(api_key: api_key, team_id: team, readonly: true, skip_provisioning_profiles: true)
+
+    # Pick the identity from the temporary keychain only
+    listing = sh("security", "find-identity", "-v", "-p", "codesigning", keychain, log: false)
+    identities = listing.scan(/^\s*\d+\)\s+([0-9A-F]{40})\s+"(Developer ID Application: .+ \(#{Regexp.escape(team)}\))"/).uniq
+    if identities.length != 1
+      UI.user_error!("Expected exactly one valid 'Developer ID Application: ... (#{team})' identity in the match " \
+                     "storage, found #{identities.length}: #{identities.map(&:last).join('; ')}")
+    end
+    sha1, name = identities.first
+    UI.success("Signing identity: #{name}")
+
+    # notarytool credentials from the same API key; the .p8 only exists for this call
+    key_dir = Dir.mktmpdir("asc-key")
+    begin
+      key_path = File.join(key_dir, "AuthKey.p8")
+      File.open(key_path, File::WRONLY | File::CREAT | File::EXCL, 0o600) { |f| f.write(key_pem) }
+      sh("xcrun", "notarytool", "store-credentials", NOTARY_PROFILE,
+         "--key", key_path, "--key-id", ENV["ASC_KEY_ID"], "--issuer", ENV["ASC_ISSUER_ID"],
+         "--keychain", keychain, log: false)
+    ensure
+      FileUtils.rm_rf(key_dir)
+    end
+
+    outputs = {
+      "SIGNING_IDENTITY" => sha1,
+      "SIGNING_IDENTITY_NAME" => name,
+      "SIGNING_TEAM_ID" => team,
+      "NOTARY_KEYCHAIN_PROFILE" => NOTARY_PROFILE,
+      "NOTARY_KEYCHAIN" => keychain,
+      "MOONLIGHT_SIGNING_KEYCHAIN" => keychain
+    }
+    if ENV["GITHUB_ENV"].to_s.empty?
+      outputs.each { |k, v| UI.message("#{k}=#{v}") }
+    else
+      File.open(ENV["GITHUB_ENV"], "a") { |f| outputs.each { |k, v| f.puts("#{k}=#{v}") } }
+    end
+  end
+end

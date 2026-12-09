@@ -1,9 +1,12 @@
 # Publishes a GitHub Release with the CI-built binaries whenever the Build workflow succeeds
-# for a vibe tag (e.g. v6.2.0-vibe.1). Fork-only workflow (upstream publishes releases manually).
+# for a vibe tag (e.g. v6.2.0-vibe.1), and adds the Developer ID-signed + notarized macOS DMG
+# (Moonlight-Vibe-<tag>.dmg) when the "macOS Signed" workflow succeeds for the same tag. Either
+# run may finish first; each one creates the release or uploads into the existing one.
+# Fork-only workflow (upstream publishes releases manually).
 name: Release
 on:
   workflow_run:
-    workflows: [Build]
+    workflows: [Build, macOS Signed]
     types: [completed]
   workflow_dispatch:
     inputs:
@@ -17,6 +20,11 @@ on:
 permissions:
   contents: write
   actions: read
+
+# Serialize the Build and macOS Signed publications of one tag (create vs. upload)
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -68,4 +76,5 @@ jobs:
             gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY" || \
             gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
               --title "$TAG" \
-              --notes "Snapshot of the \`vibe\` fork built by CI (run $RUN_ID). See the README for what this fork adds over upstream. Builds pass CI on all platforms; report problems in this repository."
+              --notes "Snapshot of the \`vibe\` fork built by CI (run $RUN_ID). See the README for what this fork adds over upstream. Builds pass CI on all platforms; report problems in this repository. macOS: \`Moonlight-Vibe-$TAG.dmg\` is Developer ID-signed and notarized (attached when its separate workflow finishes); \`Moonlight-<commit>.dmg\` is the unsigned build." || \
+            gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"

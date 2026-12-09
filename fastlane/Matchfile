@@ -1,0 +1,12 @@
+# fastlane match: READ-ONLY use of the team's existing Developer ID Application certificate
+# (certs/developer_id_application in the storage repo). CI never creates or revokes certificates.
+# Access: SSH deploy key (secret MATCH_GIT_PRIVATE_KEY, loaded into ssh-agent by the workflow);
+# decryption: secret MATCH_PASSWORD (read by match from the environment).
+storage_mode("git")
+git_url("git@github.com:jerryli27/apl_cred.git")
+git_branch("main")
+type("developer_id")
+platform("macos")
+readonly(true)
+app_identifier(["io.github.alantian.moonlight"])
+team_id(ENV["APPLE_TEAM_ID"] || "654S6DYXS8")

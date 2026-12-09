@@ -9,7 +9,9 @@ Sunshine and GFE (every addition is feature-detected and falls back to upstream 
 
 **Download:** [latest release](https://github.com/alantian/moonlight-qt/releases/latest) — Windows (x64 / arm64) · macOS · Linux AppImage · Steam Link. Every push to `vibe` is also built by [CI](https://github.com/alantian/moonlight-qt/actions/workflows/build.yml?query=branch%3Avibe) (development builds under *Artifacts*; GitHub login required).
 
-**macOS install / update without the Gatekeeper prompt** (builds aren't Developer-ID signed; downloads made this way aren't quarantined):
+**macOS:** releases include `Moonlight-Vibe-<tag>.dmg`, a Developer ID-signed and notarized build that opens without a Gatekeeper prompt. It installs as **Moonlight Vibe** (bundle ID `io.github.alantian.moonlight`), so it can sit next to upstream's Moonlight. Settings, paired hosts and the pairing identity carry over: they are stored by organization domain, not bundle ID, and are shared with any other Moonlight build on the Mac. macOS asks once more for Local Network access (and for any other privacy permission you had granted to the old app), because those are tied to the app's identity. `Moonlight-<commit>.dmg` is the unsigned build of the same tag.
+
+**Unsigned macOS build: install / update without the Gatekeeper prompt** (also for CI builds; downloads made this way aren't quarantined):
 ```sh
 curl -fsSL https://raw.githubusercontent.com/alantian/moonlight-qt/vibe/scripts/install-macos.sh | bash            # latest release
 curl -fsSL https://raw.githubusercontent.com/alantian/moonlight-qt/vibe/scripts/install-macos.sh | bash -s -- --ci # newest CI build of vibe (needs `gh auth login`)
@@ -86,7 +88,7 @@ How to turn on and use these features (settings, shortcuts per operating system,
 
 ## Builds, branches, provenance
 
-- **Builds:** each `v<upstream>-vibe.<n>` tag (e.g. `v6.2.0-vibe.1`) is published automatically as a [GitHub Release](https://github.com/alantian/moonlight-qt/releases) with the CI-built binaries.
+- **Builds:** each `v<upstream>-vibe.<n>` tag (e.g. `v6.2.0-vibe.1`) is published automatically as a [GitHub Release](https://github.com/alantian/moonlight-qt/releases) with the CI-built binaries, plus the signed and notarized macOS DMG from the [macOS Signed](https://github.com/alantian/moonlight-qt/actions/workflows/macos-signed.yml) workflow (Developer ID via fastlane match, read-only; `fastlane/`, `scripts/codesign-macos-app.sh`).
 - **Branches:** `vibe` = this fork (default). `master` = exact mirror of upstream (only fast-forwarded,
   e.g. via GitHub's "Sync fork"). Upstream is merged into `vibe` (never rebased), so history stays intact.
 - **Provenance:** features from other repos are cherry-picked with `-x` keeping their original authors
