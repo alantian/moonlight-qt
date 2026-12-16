@@ -302,8 +302,20 @@ void Session::clConnectionTerminated(int errorCode)
         return;
     }
 
-    // Display the termination dialog if this was not intended
-    s_ActiveSession->displayTerminationError(errorCode);
+    if (errorCode == -1) {
+        // The control stream dropped without a termination message. Vibeshine (and
+        // Sunshine) send the termination and drop the ENet peer right after it when a
+        // game exits on the host; if both arrive in one ENet service round, ENet discards
+        // the termination and common-c reports -1. Hold the error until the session is
+        // cleaned up and ask the host then whether its game is still running
+        // (DeferredSessionCleanupTask): no game means the game ended on the host.
+        s_ActiveSession->m_UnexpectedTermination = true;
+        s_ActiveSession->m_PendingUnexpectedDisconnect = true;
+    }
+    else {
+        // Display the termination dialog if this was not intended
+        s_ActiveSession->displayTerminationError(errorCode);
+    }
 
     SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                  "Connection terminated: %d",
@@ -314,6 +326,50 @@ void Session::clConnectionTerminated(int errorCode)
     event.type = SDL_QUIT;
     event.quit.timestamp = SDL_GetTicks();
     SDL_PushEvent(&event);
+}
+
+bool Session::hostHasNoRunningGame()
+{
+    // Asked after the control stream dropped with -1 (no termination message).
+    // Only an authenticated /serverinfo answer (PairStatus 1) counts: the unpaired
+    // HTTP view never reports a running game. A host still tearing the game down may
+    // report it for a moment longer, so a non-zero game is asked about once more a
+    // second later. No answer means the connection really broke: return false
+    // right away so a reconnect isn't delayed.
+    for (int attempt = 0; attempt < 2; attempt++) {
+        if (attempt > 0) {
+            QThread::msleep(1000);
+        }
+
+        QString serverInfo;
+        try {
+            NvHTTP http(m_Computer);
+            serverInfo = http.getServerInfo(NvHTTP::NVLL_NONE, true);
+        } catch (...) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Connection dropped (-1) and the host did not answer /serverinfo");
+            return false;
+        }
+
+        if (NvHTTP::getXmlString(serverInfo, "PairStatus") != "1") {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Connection dropped (-1); /serverinfo answer is not authenticated");
+            return false;
+        }
+
+        int currentGame = NvHTTP::getCurrentGame(serverInfo);
+        if (currentGame == 0) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Connection dropped (-1), but the host runs no game any more: the game ended on the host");
+            return true;
+        }
+
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Connection dropped (-1); host current game: %d",
+                    currentGame);
+    }
+
+    return false;
 }
 
 void Session::stopWithVideoError(const QString& message)
@@ -1989,6 +2045,15 @@ private:
                 m_Session->m_Preferences->quitAppAfter &&
                 !m_Session->m_App.isHostControl();
 
+        // The -1 held back in clConnectionTerminated: show it only if the host
+        // still runs a game or didn't answer. No game means it ended on the host.
+        if (m_Session->m_PendingUnexpectedDisconnect) {
+            m_Session->m_PendingUnexpectedDisconnect = false;
+            if (!m_Session->hostHasNoRunningGame()) {
+                m_Session->displayTerminationError(-1);
+            }
+        }
+
         // Notify the UI
         if (shouldQuit) {
             emit m_Session->quitStarting();
@@ -3534,16 +3599,26 @@ void Session::exec()
             // before tearing the session down.
             if (m_ConnectionInterrupted && !m_ShouldExit) {
                 m_ConnectionInterrupted = false;
-                if (tryReconnect()) {
-                    // Streaming resumed; keep running the event loop
-                    continue;
-                }
 
-                // Reconnect gave up or was cancelled. Show the original
-                // termination error (unless the user asked to quit) and
-                // fall through to cleanup.
-                if (!m_ShouldExit) {
-                    displayTerminationError(m_LastTerminationErrorCode);
+                // A -1 can also be a game that exited on the host (see
+                // clConnectionTerminated). Then there is nothing to resume:
+                // end the stream like a normal game exit, without an error.
+                if (m_LastTerminationErrorCode == -1 && hostHasNoRunningGame()) {
+                    // No game left to quit on the host
+                    m_UnexpectedTermination = true;
+                }
+                else {
+                    if (tryReconnect()) {
+                        // Streaming resumed; keep running the event loop
+                        continue;
+                    }
+
+                    // Reconnect gave up or was cancelled. Show the original
+                    // termination error (unless the user asked to quit) and
+                    // fall through to cleanup.
+                    if (!m_ShouldExit) {
+                        displayTerminationError(m_LastTerminationErrorCode);
+                    }
                 }
             }
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,

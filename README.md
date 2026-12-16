@@ -74,6 +74,7 @@ How to turn on and use these features (settings, shortcuts per operating system,
 
 **Connection**
 - Auto-reconnect after a dropped stream, with fresh input-encryption keys per attempt — from [qiin2333/moonlight-qt](https://github.com/qiin2333/moonlight-qt) ([how to use](adds-doc.md#auto-reconnect))
+- A game that exits on the host (quit from inside the game) ends the stream like a normal game exit instead of "Connection terminated, error -1" and is not auto-reconnected: on -1 Moonlight asks the host's /serverinfo whether a game is still running (any host; no answer or a running game keeps the old behaviour) — same rule on Qt, Android and iOS, from [FoggyBytes/StreamLight](https://github.com/FoggyBytes/StreamLight)
 - `moonlight://stream?host=…&app=…` deep links (paired hosts only, by name — spaces and non-ASCII allowed — UUID or address, with confirmation) — from [MrOz59/Hestia](https://github.com/MrOz59/Hestia) ([how to use](adds-doc.md#deep-links))
 
 **Settings & HUD**
