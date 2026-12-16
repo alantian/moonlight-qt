@@ -195,7 +195,10 @@ void logToLoggerStream(QString& message)
     }
 #endif
 
-    // Strip session encryption keys and IVs from the logs
+    // Strip session encryption keys, IVs, and client certificate from the logs
+    //
+    // NB: The client certificate is redacted for log line length reasons, since
+    // certificates (especially PQC ones) can be particularly massive.
     message.replace(k_RikeyRegex, "&rikey=REDACTED");
     message.replace(k_RikeyIdRegex, "&rikeyid=REDACTED");
     message.replace(k_PairingParamRegex, "\\1=REDACTED");
@@ -222,6 +225,18 @@ void logToLoggerStream(QString& message)
         // Log the message immediately
         LoggerTask(message, normalOutput).run();
     }
+}
+
+void liLogMessage(const char* format, ...)
+{
+    va_list ap;
+
+    va_start(ap, format);
+    SDL_LogMessageV(SDL_LOG_CATEGORY_APPLICATION,
+                    SDL_LOG_PRIORITY_INFO,
+                    format,
+                    ap);
+    va_end(ap);
 }
 
 void sdlLogToDiskHandler(void*, int category, SDL_LogPriority priority, const char* message)
@@ -684,6 +699,7 @@ int main(int argc, char *argv[])
 #ifdef HAVE_FFMPEG
     av_log_set_callback(ffmpegLogToDiskHandler);
 #endif
+    LiSetLoggingCallback(liLogMessage);
 
 #ifdef Q_OS_WIN32
     // Create a crash dump when we crash on Windows

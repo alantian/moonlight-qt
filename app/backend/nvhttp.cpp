@@ -104,6 +104,11 @@ uint16_t NvHTTP::httpsPort()
     return m_BaseUrlHttps.port();
 }
 
+bool NvHTTP::useTrueUid()
+{
+    return m_UseTrueUid;
+}
+
 QVector<int>
 NvHTTP::parseQuad(QString quad)
 {
@@ -775,6 +780,20 @@ NvHTTP::openConnectionToString(QUrl baseUrl,
     return ret;
 }
 
+QByteArray
+NvHTTP::openConnectionToByteArray(QUrl url,
+                                  const QByteArray* postBody,
+                                  QString contentType,
+                                  int timeoutMs,
+                                  NvLogLevel logLevel)
+{
+    QNetworkReply* reply = openConnection(url, postBody, contentType, timeoutMs, logLevel);
+    QByteArray ret = reply->readAll();
+    delete reply;
+
+    return ret;
+}
+
 QNetworkReply*
 NvHTTP::openConnection(QUrl baseUrl,
                        QString command,
@@ -787,9 +806,6 @@ NvHTTP::openConnection(QUrl baseUrl,
                        int* httpStatus,
                        const std::function<QString(QNetworkReply*)>& receiveHeaders)
 {
-    // Port must be set
-    Q_ASSERT(baseUrl.port(0) != 0);
-
     // Build a URL for the request
     QUrl url(baseUrl);
     url.setPath("/" + command);
@@ -802,6 +818,27 @@ NvHTTP::openConnection(QUrl baseUrl,
     } else url.setQuery("uniqueid=" + (m_UseTrueUid ? IdentityManager::get()->getUniqueId() : "0123456789ABCDEF") +
                  "&uuid=" + QUuid::createUuid().toRfc4122().toHex() +
                  ((arguments != nullptr) ? ("&" + arguments) : ""));
+
+    return openConnection(url, nullptr, QString(), timeoutMs, logLevel,
+                          powerAction, operation, pairedServerCert, httpStatus, receiveHeaders);
+}
+
+QNetworkReply*
+NvHTTP::openConnection(QUrl url,
+                       const QByteArray* postBody,
+                       QString contentType,
+                       int timeoutMs,
+                       NvLogLevel logLevel,
+                       bool powerAction,
+                       QNetworkAccessManager::Operation operation,
+                       QSslCertificate pairedServerCert,
+                       int* httpStatus,
+                       const std::function<QString(QNetworkReply*)>& receiveHeaders)
+{
+    // Port must be set
+    Q_ASSERT(url.port(0) != 0);
+
+    const QString command = url.path().mid(1);
 
     QNetworkRequest request(url);
     if (powerAction) {
@@ -869,8 +906,17 @@ NvHTTP::openConnection(QUrl baseUrl,
     } else {
         sslErrorsConnection = connect(network, &QNetworkAccessManager::sslErrors, this, &NvHTTP::handleSslErrors);
     }
-    QNetworkReply* reply = operation == QNetworkAccessManager::PostOperation
-        ? network->post(request, QByteArray()) : network->get(request);
+    QNetworkReply* reply;
+    if (postBody != nullptr) {
+        if (!contentType.isEmpty()) {
+            request.setHeader(QNetworkRequest::ContentTypeHeader, contentType);
+        }
+        reply = network->post(request, *postBody);
+    }
+    else {
+        reply = operation == QNetworkAccessManager::PostOperation
+            ? network->post(request, QByteArray()) : network->get(request);
+    }
     if (powerAction) connect(reply, &QObject::destroyed, network, &QObject::deleteLater);
 
     QEventLoop loop;
@@ -994,7 +1040,7 @@ NvHTTP::openConnection(QUrl baseUrl,
             throw exception;
         }
         if (logLevel >= NvLogLevel::NVLL_ERROR) {
-            qWarning() << command << "request failed with error:" << reply->error();
+            qWarning() << url.path() << "request failed with error:" << reply->error();
         }
 
         if (reply->error() == QNetworkReply::SslHandshakeFailedError) {
