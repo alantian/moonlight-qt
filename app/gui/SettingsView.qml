@@ -731,6 +731,37 @@ Flickable {
                     }
                 }
 
+                // Optional, off by default: resolve the mode at launch from the
+                // screen the stream opens on (laptops moving between displays).
+                // Command line --resolution/--720.../--fps still win.
+                CheckBox {
+                    id: followDisplayResolutionCheck
+                    width: parent.width
+                    text: qsTr("Match the display's resolution")
+                    font.pointSize: 12
+                    checked: StreamingPreferences.followDisplayResolution
+                    onCheckedChanged: StreamingPreferences.followDisplayResolution = checked
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 8000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Stream at the native resolution of the display the stream opens on, read each time a stream starts. The resolution chosen above is used if the display's can't be read or the decoder doesn't support it. A default bitrate follows the resolution used.")
+                }
+
+                CheckBox {
+                    id: followDisplayFpsCheck
+                    width: parent.width
+                    text: qsTr("Match the display's refresh rate")
+                    font.pointSize: 12
+                    checked: StreamingPreferences.followDisplayFps
+                    onCheckedChanged: StreamingPreferences.followDisplayFps = checked
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 8000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Stream at the current refresh rate of the display the stream opens on (59.94 Hz becomes 60 FPS), read each time a stream starts. The frame rate chosen above is used if it can't be read. A default bitrate follows the frame rate used.")
+                }
+
                 Label {
                     width: parent.width
                     id: resVCCTitle

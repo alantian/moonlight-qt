@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QQmlEngine>
 #include <QVariantList>
+#include <QSize>
 #include "vrrtimingoptions.h"
 #include "pyrowavebandwidth.h"
 
@@ -195,6 +196,10 @@ public:
     Q_PROPERTY(int height MEMBER height NOTIFY displayModeChanged)
     Q_PROPERTY(int fps MEMBER fps NOTIFY displayModeChanged)
     Q_PROPERTY(bool customFps MEMBER customFps NOTIFY displayModeChanged)
+    // Resolve the stream resolution / frame rate at launch from the screen the
+    // stream opens on instead of using width/height/fps (both default off).
+    Q_PROPERTY(bool followDisplayResolution MEMBER followDisplayResolution NOTIFY displayModeChanged)
+    Q_PROPERTY(bool followDisplayFps MEMBER followDisplayFps NOTIFY displayModeChanged)
     Q_PROPERTY(int bitrateKbps MEMBER bitrateKbps NOTIFY bitrateChanged)
     // Calibrated PyroWave frame pace (0 = let the host choose); see PyroWaveLink::searchPace.
     Q_PROPERTY(int pyroWavePaceMbps MEMBER pyroWavePaceMbps NOTIFY bitrateChanged)
@@ -291,11 +296,32 @@ public:
     QString getEffectiveClientName() const;
     static QString getDefaultClientName();
 
+    // "Match the display" helpers (pure; see Session::initialize()).
+    // A display's native size usable as the stream resolution: rounded down to
+    // even dimensions, or an empty QSize when it is unknown, implausible or has
+    // more pixels than the decoder's maximum (an empty maximum means no limit).
+    static QSize followedDisplayResolution(const QSize& native, const QSize& decoderMax);
+    // A display refresh rate usable as the stream frame rate (59.94 -> 60), or 0.
+    static int followedDisplayFps(double refreshRate);
+    // Bitrate for a launch whose mode differs from width/height/fps: the
+    // automatic default (autoAdjustBitrate) follows the launched mode, a
+    // bitrate chosen by hand is kept.
+    int bitrateForLaunchMode(int launchWidth, int launchHeight, int launchFps) const;
+    // Resolution / FPS is following the display for the next launch, i.e. the
+    // setting is on and no --resolution / --fps command line option overrides it.
+    bool followsDisplayResolutionForLaunch() const { return followDisplayResolution && !cliResolutionOverride; }
+    bool followsDisplayFpsForLaunch() const { return followDisplayFps && !cliFpsOverride; }
+
     // Directly accessible members for preferences
     int width;
     int height;
     int fps;
     bool customFps;
+    bool followDisplayResolution;
+    bool followDisplayFps;
+    // Set by the command line parser (never saved): an explicit resolution / FPS wins.
+    bool cliResolutionOverride = false;
+    bool cliFpsOverride = false;
     int bitrateKbps;
     bool unlockBitrate;
     bool autoAdjustBitrate;

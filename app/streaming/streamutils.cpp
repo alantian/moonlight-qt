@@ -3,6 +3,7 @@
 #include <Qt>
 #include <QAtomicInt>
 #include <QDir>
+#include <QScreen>
 
 #if defined(Q_OS_WIN) && !defined(Q_OS_WINRT) && defined(HAVE_FFMPEG)
 #include "video/ffmpeg-renderers/d3d11composition.h"
@@ -355,6 +356,68 @@ bool StreamUtils::hasFastAes()
     #warning Unknown 64-bit platform. Assuming AES is fast on this CPU.
     return true;
 #endif
+}
+
+bool StreamUtils::getNativeModeForScreen(QScreen* screen, QSize& native, QSize& safeArea)
+{
+    if (screen == nullptr) {
+        return false;
+    }
+
+    const QPoint origin = screen->geometry().topLeft();
+    int displayIndex = -1;
+
+#ifdef Q_OS_DARWIN
+    // Runs before SDL's video subsystem starts (Session::initialize() needs the
+    // mode for its notch handling), so match the CoreGraphics display list that
+    // getNativeDesktopMode() indexes. Both use global top-left-origin points.
+    CGDirectDisplayID displayIds[16];
+    uint32_t displayCount = 0;
+    if (CGGetActiveDisplayList(16, displayIds, &displayCount) != kCGErrorSuccess) {
+        return false;
+    }
+    for (uint32_t i = 0; i < displayCount; i++) {
+        const CGRect bounds = CGDisplayBounds(displayIds[i]);
+        if (qRound(bounds.origin.x) == origin.x() && qRound(bounds.origin.y) == origin.y()) {
+            displayIndex = (int)i;
+            break;
+        }
+    }
+#else
+    if (!SDL_WasInit(SDL_INIT_VIDEO)) {
+        return false;
+    }
+    // Same match as Session::getWindowDimensions(), which places the stream
+    // window on display 0 when nothing matches.
+    displayIndex = 0;
+    for (int i = 0; i < SDL_GetNumVideoDisplays(); i++) {
+        SDL_Rect bounds;
+        if (SDL_GetDisplayBounds(i, &bounds) == 0 && bounds.x == origin.x() && bounds.y == origin.y()) {
+            displayIndex = i;
+            break;
+        }
+    }
+#endif
+
+    SDL_DisplayMode mode;
+    SDL_Rect safeRect;
+    if (displayIndex < 0 || !getNativeDesktopMode(displayIndex, &mode, &safeRect) ||
+            mode.w <= 0 || mode.h <= 0) {
+        return false;
+    }
+
+    native = QSize(mode.w, mode.h);
+    safeArea = QSize(safeRect.w, safeRect.h);
+
+#ifdef Q_OS_DARWIN
+    // CoreGraphics lists a rotated display's modes in its unrotated orientation
+    if (qRound(CGDisplayRotation(displayIds[displayIndex])) % 180 != 0) {
+        native.transpose();
+        safeArea.transpose();
+    }
+#endif
+
+    return true;
 }
 
 bool StreamUtils::getNativeDesktopMode(int displayIndex, SDL_DisplayMode* mode, SDL_Rect* safeArea)

@@ -378,6 +378,108 @@ private slots:
         QFETCH(int, expected);
         QCOMPARE(StreamingPreferences::getDefaultBitrate(width, height, fps, yuv444), expected);
     }
+
+    // "Match the display's resolution / refresh rate": opt-in, saved, and the
+    // command line overrides are per-run only.
+    void followDisplayStored()
+    {
+        StreamingPreferences* p = load({});
+        QVERIFY(!p->followDisplayResolution);
+        QVERIFY(!p->followDisplayFps);
+        QVERIFY(!p->followsDisplayResolutionForLaunch());
+        QVERIFY(!p->followsDisplayFpsForLaunch());
+
+        p->followDisplayResolution = true;
+        p->followDisplayFps = true;
+        p->cliResolutionOverride = true;
+        p->save();
+        QCOMPARE(stored(QStringLiteral("followdisplayres")).toBool(), true);
+        QCOMPARE(stored(QStringLiteral("followdisplayfps")).toBool(), true);
+        QVERIFY(!QSettings().contains(QStringLiteral("cliResolutionOverride")));
+
+        QVERIFY(!p->followsDisplayResolutionForLaunch());  // --resolution wins
+        QVERIFY(p->followsDisplayFpsForLaunch());
+        p->cliResolutionOverride = false;
+        p->cliFpsOverride = true;
+        QVERIFY(p->followsDisplayResolutionForLaunch());
+        QVERIFY(!p->followsDisplayFpsForLaunch());        // --fps wins
+        p->cliFpsOverride = false;
+
+        p->followDisplayResolution = p->followDisplayFps = false;
+        p->reload();
+        QVERIFY(p->followDisplayResolution);
+        QVERIFY(p->followDisplayFps);
+        load({});
+    }
+
+    void followedDisplayResolution_data()
+    {
+        QTest::addColumn<QSize>("native");
+        QTest::addColumn<QSize>("decoderMax");
+        QTest::addColumn<QSize>("expected");
+        QTest::newRow("1080p, no decoder limit") << QSize(1920, 1080) << QSize() << QSize(1920, 1080);
+        QTest::newRow("1080p, zero decoder limit") << QSize(1920, 1080) << QSize(0, 0) << QSize(1920, 1080);
+        QTest::newRow("odd size rounded to even") << QSize(1366, 767) << QSize() << QSize(1366, 766);
+        QTest::newRow("notched MacBook safe area") << QSize(3024, 1890) << QSize(8192, 8192) << QSize(3024, 1890);
+        QTest::newRow("portrait") << QSize(1080, 1920) << QSize(3840, 2160) << QSize(1080, 1920);
+        QTest::newRow("5K over 4K decoder") << QSize(5120, 2880) << QSize(3840, 2160) << QSize();
+        QTest::newRow("same pixels as decoder") << QSize(2160, 3840) << QSize(3840, 2160) << QSize(2160, 3840);
+        QTest::newRow("unknown") << QSize() << QSize() << QSize();
+        QTest::newRow("too small") << QSize(200, 1080) << QSize() << QSize();
+        QTest::newRow("too large") << QSize(10240, 4320) << QSize() << QSize();
+    }
+    void followedDisplayResolution()
+    {
+        QFETCH(QSize, native);
+        QFETCH(QSize, decoderMax);
+        QFETCH(QSize, expected);
+        QCOMPARE(StreamingPreferences::followedDisplayResolution(native, decoderMax), expected);
+    }
+
+    void followedDisplayFps_data()
+    {
+        QTest::addColumn<double>("refresh");
+        QTest::addColumn<int>("expected");
+        QTest::newRow("60") << 60.0 << 60;
+        QTest::newRow("59.94") << 59.94 << 60;
+        QTest::newRow("143.9") << 143.9 << 144;
+        QTest::newRow("165") << 165.0 << 165;
+        QTest::newRow("unknown") << 0.0 << 0;
+        QTest::newRow("bogus low") << 1.0 << 0;
+        QTest::newRow("bogus high") << 1000.0 << 0;
+        QTest::newRow("nan") << qQNaN() << 0;
+    }
+    void followedDisplayFps()
+    {
+        QFETCH(double, refresh);
+        QFETCH(int, expected);
+        QCOMPARE(StreamingPreferences::followedDisplayFps(refresh), expected);
+    }
+
+    void bitrateForLaunchMode()
+    {
+        StreamingPreferences* p = load({});
+        QVERIFY(p->autoAdjustBitrate);
+        QCOMPARE(p->bitrateKbps, 20000);
+        // Same mode as saved: the saved bitrate
+        QCOMPARE(p->bitrateForLaunchMode(1920, 1080, 60), 20000);
+        // Automatic default follows the display's mode
+        QCOMPARE(p->bitrateForLaunchMode(2560, 1440, 60),
+                 StreamingPreferences::getDefaultBitrate(2560, 1440, 60, false));
+        QCOMPARE(p->bitrateForLaunchMode(1920, 1080, 144),
+                 StreamingPreferences::getDefaultBitrate(1920, 1080, 144, false));
+        p->enableYUV444 = true;
+        QCOMPARE(p->bitrateForLaunchMode(2560, 1440, 60),
+                 StreamingPreferences::getDefaultBitrate(2560, 1440, 60, true));
+        p->videoCodecConfig = StreamingPreferences::VCC_FORCE_PYROWAVE;
+        QCOMPARE(p->bitrateForLaunchMode(3840, 2160, 60),
+                 StreamingPreferences::getDefaultPyroWaveBitrate(3840, 2160, 60, true, false));
+        // A bitrate chosen by hand (slider, --bitrate, calibration) is kept
+        p->autoAdjustBitrate = false;
+        p->bitrateKbps = 55000;
+        QCOMPARE(p->bitrateForLaunchMode(3840, 2160, 120), 55000);
+        load({});
+    }
 };
 
 QTEST_GUILESS_MAIN(TestStreamingPreferences)

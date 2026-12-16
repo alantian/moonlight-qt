@@ -187,7 +187,8 @@ Item {
             SdlGamepadKeyNavigation.disable()
 
             // Initialize the session and probe for host/client capabilities
-            if (!session.initialize(window)) {
+            // The decoder maximum also caps a resolution taken from the display
+            if (!session.initialize(window, SystemProperties.maximumResolution)) {
                 sessionFinished(0);
                 sessionReadyForDeletion();
                 return;

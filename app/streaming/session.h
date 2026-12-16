@@ -113,7 +113,9 @@ public:
     explicit Session(NvComputer* computer, NvApp& app, StreamingPreferences *preferences = nullptr);
     virtual ~Session();
 
-    Q_INVOKABLE bool initialize(QQuickWindow* qtWindow);
+    // decoderMaxResolution: SystemProperties.maximumResolution (empty = unknown),
+    // the cap for a resolution taken from the display ("Match the display").
+    Q_INVOKABLE bool initialize(QQuickWindow* qtWindow, QSize decoderMaxResolution = QSize());
     Q_INVOKABLE void start();
     Q_INVOKABLE void interrupt();
     Q_PROPERTY(QStringList launchWarnings MEMBER m_LaunchWarnings NOTIFY launchWarningsChanged);
@@ -401,6 +403,13 @@ private:
     bool m_AudioMuted;
     Uint32 m_FullScreenFlag;
     QQuickWindow* m_QtWindow;
+
+    // Stream mode chosen at launch: the saved width/height/fps, or the
+    // display's with "Match the display" (resolveLaunchDisplayMode()).
+    void resolveLaunchDisplayMode(const QSize& decoderMaxResolution);
+    int m_LaunchWidth = 0;
+    int m_LaunchHeight = 0;
+    int m_LaunchFps = 0;
     bool m_UnexpectedTermination;
     SdlInputHandler* m_InputHandler;
     int m_MouseEmulationRefCount;

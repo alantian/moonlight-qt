@@ -409,6 +409,9 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
     static QRegularExpression resolutionRexExp("^(720|1080|1440|4K|resolution)$");
     QStringList resoOptions = parser.optionNames().filter(resolutionRexExp);
     bool displaySet = !resoOptions.isEmpty();
+    // An explicit resolution / FPS wins over "Match the display"
+    preferences->cliResolutionOverride = displaySet;
+    preferences->cliFpsOverride = parser.isSet("fps");
     if (displaySet) {
         QString name = resoOptions.last();
         if (name == "720") {

@@ -1130,11 +1130,85 @@ void Session::snapshotPresentationSettings(SDL_Window* window)
                 static_cast<int>(m_PresentationSettings.effectiveWindowMode));
 }
 
-bool Session::initialize(QQuickWindow* qtWindow)
+void Session::resolveLaunchDisplayMode(const QSize& decoderMaxResolution)
+{
+    m_LaunchWidth = m_Preferences->width;
+    m_LaunchHeight = m_Preferences->height;
+    m_LaunchFps = m_Preferences->fps;
+
+    const bool followResolution = m_Preferences->followsDisplayResolutionForLaunch();
+    const bool followFps = m_Preferences->followsDisplayFpsForLaunch();
+    if (!followResolution && !followFps) {
+        return;
+    }
+
+    // The stream window opens on the screen showing Moonlight's UI
+    QScreen* screen = m_QtWindow != nullptr ? m_QtWindow->screen() : nullptr;
+    if (screen == nullptr) {
+        screen = QGuiApplication::primaryScreen();
+    }
+    if (screen == nullptr) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                    "Match the display: no screen; using the saved %dx%d at %d FPS",
+                    m_LaunchWidth, m_LaunchHeight, m_LaunchFps);
+        return;
+    }
+
+    if (followResolution) {
+        QSize native, safeArea;
+        QSize followed;
+        if (StreamUtils::getNativeModeForScreen(screen, native, safeArea)) {
+            // A notched Mac: below the notch, as Moonlight places a
+            // non-exclusive fullscreen stream by default; the whole panel
+            // with exclusive fullscreen (see the notch handling below).
+            const QSize display = (safeArea.isValid() && safeArea != native &&
+                                   m_Preferences->windowMode != StreamingPreferences::WM_FULLSCREEN) ?
+                                      safeArea : native;
+            followed = StreamingPreferences::followedDisplayResolution(display, decoderMaxResolution);
+            if (!followed.isValid()) {
+                SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                            "Match the display: %dx%d is unsupported (decoder maximum %dx%d); using the saved resolution",
+                            display.width(), display.height(),
+                            decoderMaxResolution.width(), decoderMaxResolution.height());
+            }
+        }
+        else {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                        "Match the display: no native mode for screen '%s'; using the saved resolution",
+                        qPrintable(screen->name()));
+        }
+        if (followed.isValid()) {
+            m_LaunchWidth = followed.width();
+            m_LaunchHeight = followed.height();
+        }
+    }
+
+    if (followFps) {
+        const int followed = StreamingPreferences::followedDisplayFps(screen->refreshRate());
+        if (followed > 0) {
+            m_LaunchFps = followed;
+        }
+        else {
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                        "Match the display: refresh rate %.2f Hz is unusable; using the saved frame rate",
+                        screen->refreshRate());
+        }
+    }
+
+    SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                "Match the display (screen '%s'): streaming %dx%d at %d FPS (saved setting %dx%d at %d FPS)",
+                qPrintable(screen->name()), m_LaunchWidth, m_LaunchHeight, m_LaunchFps,
+                m_Preferences->width, m_Preferences->height, m_Preferences->fps);
+}
+
+bool Session::initialize(QQuickWindow* qtWindow, QSize decoderMaxResolution)
 {
     m_QtWindow = qtWindow;
 
 #ifdef Q_OS_DARWIN
+    // The notch handling below needs the launch resolution before SDL starts
+    resolveLaunchDisplayMode(decoderMaxResolution);
+
     if (qEnvironmentVariableIntValue("I_WANT_BUGGY_FULLSCREEN") == 0) {
         // If we have a notch and the user specified one of the two native display modes
         // (notched or notchless), override the fullscreen mode to ensure it works as expected.
@@ -1147,13 +1221,13 @@ bool Session::initialize(QQuickWindow* qtWindow)
             // Check if this display has a notch (safeArea != desktopMode)
             if (desktopMode.h != safeArea.h || desktopMode.w != safeArea.w) {
                 // Check if we're trying to stream at the full native resolution (including notch)
-                if (m_Preferences->width == desktopMode.w && m_Preferences->height == desktopMode.h) {
+                if (m_LaunchWidth == desktopMode.w && m_LaunchHeight == desktopMode.h) {
                     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                                 "Overriding default fullscreen mode for native fullscreen resolution");
                     shouldUseFullScreenSpaces = false;
                     break;
                 }
-                else if (m_Preferences->width == safeArea.w && m_Preferences->height == safeArea.h) {
+                else if (m_LaunchWidth == safeArea.w && m_LaunchHeight == safeArea.h) {
                     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                                 "Overriding default fullscreen mode for native safe area resolution");
                     shouldUseFullScreenSpaces = true;
@@ -1197,9 +1271,14 @@ bool Session::initialize(QQuickWindow* qtWindow)
     // on macOS.
     SDL_StopTextInput();
 
+#ifndef Q_OS_DARWIN
+    // Outside macOS the display's native mode comes from SDL
+    resolveLaunchDisplayMode(decoderMaxResolution);
+#endif
+
     LiInitializeStreamConfiguration(&m_StreamConfig);
-    m_StreamConfig.width = m_Preferences->width;
-    m_StreamConfig.height = m_Preferences->height;
+    m_StreamConfig.width = m_LaunchWidth;
+    m_StreamConfig.height = m_LaunchHeight;
 
     int x, y, width, height;
     getWindowDimensions(m_StreamConfig.width, m_StreamConfig.height, false, x, y, width, height);
@@ -1226,9 +1305,10 @@ bool Session::initialize(QQuickWindow* qtWindow)
     LiInitializeVideoCallbacks(&m_VideoCallbacks);
     m_VideoCallbacks.setup = drSetup;
 
-    m_StreamConfig.fps = m_Preferences->fps;
+    m_StreamConfig.fps = m_LaunchFps;
     snapshotPresentationSettings(testWindow);
-    m_StreamConfig.bitrate = m_Preferences->bitrateKbps;
+    // The automatic default bitrate follows a mode taken from the display
+    m_StreamConfig.bitrate = m_Preferences->bitrateForLaunchMode(m_LaunchWidth, m_LaunchHeight, m_LaunchFps);
 
 #ifndef STEAM_LINK
     // Opt-in to all encryption features if we detect that the platform
@@ -4164,8 +4244,8 @@ void Session::logDebugStreamSummary()
 {
     QStringList parts;
     parts << QString("requested %1x%2@%3 %4 kbps (codec setting %5, decoder setting %6, renderer setting %7, window mode %8)")
-                 .arg(m_Preferences->width).arg(m_Preferences->height).arg(m_Preferences->fps)
-                 .arg(m_Preferences->bitrateKbps).arg(int(m_Preferences->videoCodecConfig))
+                 .arg(m_LaunchWidth).arg(m_LaunchHeight).arg(m_LaunchFps)
+                 .arg(m_Preferences->bitrateForLaunchMode(m_LaunchWidth, m_LaunchHeight, m_LaunchFps)).arg(int(m_Preferences->videoCodecConfig))
                  .arg(int(m_Preferences->videoDecoderSelection)).arg(int(m_Preferences->rendererSelection))
                  .arg(int(m_Preferences->windowMode));
     parts << QString("sent to host %1x%2@%3 %4 kbps")
