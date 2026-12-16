@@ -981,7 +981,13 @@ NvHTTP::openConnection(QUrl url,
     // Abort the request if it timed out
     if (!reply->isFinished() && !completeProbeBody)
     {
-        if (logLevel >= NvLogLevel::NVLL_ERROR) {
+        if (m_ReconnectBudget && m_ReconnectBudget->stopped()) {
+            // Not a timeout: the reconnect was cancelled or ran out of time
+            if (logLevel >= NvLogLevel::NVLL_ERROR) {
+                qWarning() << "Aborting request for" << url.toString() << "(reconnect stopped)";
+            }
+        }
+        else if (logLevel >= NvLogLevel::NVLL_ERROR) {
             qWarning() << "Aborting timed out request for" << url.toString();
             if (command == "pyrowave-udp-probe") {
                 qWarning() << "PyroWave probe HTTP progress: status"
