@@ -8,6 +8,7 @@
 TEMPLATE = subdirs
 SUBDIRS = \
     adaptiveaudiobuffer \
+    axisfold \
     capability \
     deeplink \
     gamepadgrace \
