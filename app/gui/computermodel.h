@@ -49,7 +49,7 @@ public:
     Q_INVOKABLE void wakeComputer(int computerIndex);
 
     // Vibeshine power action v1 (only offered when serverinfo advertises it)
-    Q_INVOKABLE bool requestHostSleep(int computerIndex);
+    Q_INVOKABLE bool requestHostSleep(int computerIndex, bool quitFirst = false);
 
     Q_INVOKABLE void renameComputer(int computerIndex, QString name);
 

@@ -240,7 +240,8 @@ public:
 
     void quitRunningApp(NvComputer* computer);
 
-    bool requestHostSleep(NvComputer* computer);
+    // quitFirst: Quit and Sleep (quit the running app via /cancel, then sleep only if that worked)
+    bool requestHostSleep(NvComputer* computer, bool quitFirst = false);
 
     // Vibeshine Disconnect Monitor/Input / Terminate tiles (see NvHTTP::performHostAction).
     // If autoConfirm is set and the host asks for the tile to be launched again to

@@ -12,6 +12,7 @@
 #include <QEventLoop>
 #include <QTimer>
 #include <QElapsedTimer>
+#include <QThread>
 #include <QXmlStreamReader>
 #include <QImageReader>
 #include <QtEndian>
@@ -29,6 +30,8 @@
 #define LAUNCH_TIMEOUT_MS 120000
 #define RESUME_TIMEOUT_MS 30000
 #define QUIT_TIMEOUT_MS 30000
+// Quit and Sleep: how often / how long discovery is re-read while the host finishes tearing down
+#define SLEEP_AVAILABILITY_POLL_MS 500
 
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
 #define XML_NAME_EQUALS(x, y) ((x) == (y))
@@ -731,19 +734,31 @@ void NvHTTP::handleSslErrors(QNetworkReply* reply, const QList<QSslError>& error
     }
 }
 
-void NvHTTP::requestHostSleep()
+void NvHTTP::requestHostSleep(int availabilityWaitMs)
 {
     // Keep both requests bound to the endpoint and identity confirmed by the user.
     const auto pairedServerCert = m_ServerCert;
     const auto endpoint = m_BaseUrlHttps;
     if (pairedServerCert.isNull()) throw std::runtime_error("Pair with the host before requesting sleep.");
     // Tokens are obtained only after confirmation and never retained for a retry.
-    auto* discovery = openConnection(endpoint, "power-actions/v1", {},
-                                     REQUEST_TIMEOUT_MS, NVLL_NONE, true,
-                                     QNetworkAccessManager::GetOperation, pairedServerCert);
-    const QString capabilityXml = QString::fromUtf8(discovery->readAll());
-    const int discoveryStatus = discovery->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-    delete discovery;
+    // A newer discovery replaces the previous token on the host, so only the last one is used.
+    QElapsedTimer availabilityTimer;
+    availabilityTimer.start();
+    QString capabilityXml;
+    int discoveryStatus;
+    for (;;) {
+        auto* discovery = openConnection(endpoint, "power-actions/v1", {},
+                                         REQUEST_TIMEOUT_MS, NVLL_NONE, true,
+                                         QNetworkAccessManager::GetOperation, pairedServerCert);
+        capabilityXml = QString::fromUtf8(discovery->readAll());
+        discoveryStatus = discovery->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        delete discovery;
+        if (discoveryStatus != 200 || !PowerActions::grantedButBusy(capabilityXml) ||
+            availabilityTimer.elapsed() + SLEEP_AVAILABILITY_POLL_MS > availabilityWaitMs) {
+            break;
+        }
+        QThread::msleep(SLEEP_AVAILABILITY_POLL_MS);
+    }
     if (discoveryStatus != 200) throw std::runtime_error("The host rejected sleep discovery.");
     const QString token = PowerActions::confirmedToken(capabilityXml);
     auto* action = openConnection(endpoint, "power-actions/v1/sleep", "token=" + token,

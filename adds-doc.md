@@ -88,8 +88,10 @@ active for a stream.
 
 1. On the Computers page, open the menu of the PC tile: right-click the tile, press and hold it on a
    touchscreen, press the Menu key, or press X on a gamepad.
-2. Choose **Sleep Host**.
-3. Confirm the question. All apps and streaming sessions on the host must be closed first.
+2. Choose **Sleep Host**. If an app is still running on the host (for example the game you just
+   streamed, kept open for Resume), the item is called **Quit App and Sleep Host** instead: it quits
+   that app first (unsaved progress in it is lost) and asks the host to sleep only if quitting worked.
+3. Confirm the question. Streaming sessions on the host (including other devices' apps) must be closed first.
 
 A message tells you whether the host accepted the request. To wake the host again you need
 Wake-on-LAN (the **Wake PC** item in the same menu, shown while the PC is offline) or physical access.

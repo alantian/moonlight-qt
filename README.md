@@ -27,7 +27,7 @@ How to turn on and use these features (settings, shortcuts per operating system,
 - Request VRR from host — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt) ([how to use](adds-doc.md#request-vrr-from-host))
 - Host warnings shown in-stream — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
 - PlayStation controller hint (`psmap`) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
-- Sleep host from the PC tile menu (sleep request from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)) ([how to use](adds-doc.md#sleep-host))
+- Sleep host from the PC tile menu (sleep request from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)); "Quit App and Sleep Host" while an app is still running (idea from [craigmdennis/moonlight-tvos](https://github.com/craigmdennis/moonlight-tvos)) ([how to use](adds-doc.md#sleep-host))
 - Runtime bitrate change with Ctrl+Alt+Shift+Up/Down (above 500 Mbps on hosts that allow it) ([how to use](adds-doc.md#change-the-bitrate-while-streaming))
 - Gamepad stream menu (Select+L1+R1+A, drawn in the status overlay): Increase / Decrease / Set Bitrate and Resolution... / Frame Rate... (reconnects with the new values for this stream only; from kiyor/moonlight-ios via our iOS client) on Vibeshine hosts that advertise runtime bitrate, Disconnect and Quit App and Exit Moonlight on every host — same items and gating as the Android and iOS stream menus ([how to use](adds-doc.md#gamepad-stream-menu))
 - Host CPU/GPU/encoder metrics and frame-limiter info in the stats overlay ([how to use](adds-doc.md#stats-overlay-and-frametime-graph))

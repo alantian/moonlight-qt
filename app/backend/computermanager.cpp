@@ -737,17 +737,40 @@ class PendingSleepTask : public QObject, public QRunnable
 {
     Q_OBJECT
 public:
-    PendingSleepTask(NvAddress address, uint16_t port, QSslCertificate certificate)
-        : m_Address(address), m_Port(port), m_Certificate(certificate) {}
+    PendingSleepTask(NvAddress address, uint16_t port, QSslCertificate certificate, bool quitFirst)
+        : m_Address(address), m_Port(port), m_Certificate(certificate), m_QuitFirst(quitFirst) {}
 signals:
     void completed(QString error);
 private:
+    // Vibeshine refuses sleep while an app is retained for Resume. Quit and Sleep ends
+    // that app first and only asks for a sleep token once the quit has succeeded.
+    static const int k_QuitAvailabilityWaitMs = 5000;
+
     void run() override
     {
         QString error;
+        NvHTTP http(m_Address, m_Port, m_Certificate, true);
+        if (m_QuitFirst) {
+            try {
+                http.quitApp();
+            } catch (const GfeHttpResponseException& e) {
+                if (e.getStatusCode() == 599) {
+                    error = tr("The running game wasn't started by this PC. "
+                               "You must quit the game on the host PC manually or use the device that originally started the game.");
+                }
+                else {
+                    error = e.toQString();
+                }
+            } catch (const QtNetworkReplyException& e) {
+                error = e.toQString();
+            }
+            if (!error.isEmpty()) {
+                emit completed(tr("Quitting the running app failed, so the host was not put to sleep:\n%1").arg(error));
+                return;
+            }
+        }
         try {
-            NvHTTP http(m_Address, m_Port, m_Certificate, true);
-            http.requestHostSleep();
+            http.requestHostSleep(m_QuitFirst ? k_QuitAvailabilityWaitMs : 0);
         } catch (const std::exception& e) {
             error = tr("Sleep was not acknowledged: %1\nThe host may be offline. No automatic retry will occur.").arg(QString::fromUtf8(e.what()));
         }
@@ -756,9 +779,10 @@ private:
     NvAddress m_Address;
     uint16_t m_Port;
     QSslCertificate m_Certificate;
+    bool m_QuitFirst;
 };
 
-bool ComputerManager::requestHostSleep(NvComputer* computer)
+bool ComputerManager::requestHostSleep(NvComputer* computer, bool quitFirst)
 {
     QReadLocker lock(&computer->lock);
     const QString uuid = computer->uuid;
@@ -766,7 +790,7 @@ bool ComputerManager::requestHostSleep(NvComputer* computer)
         computer->pairState != NvComputer::PS_PAIRED || !computer->sleepActionSupportedAndAllowed) return false;
     m_PendingSleepRequests.insert(uuid);
     // Snapshot transport state; the worker never retains a possibly deleted computer.
-    auto* task = new PendingSleepTask(computer->activeAddress, computer->activeHttpsPort, computer->serverCert);
+    auto* task = new PendingSleepTask(computer->activeAddress, computer->activeHttpsPort, computer->serverCert, quitFirst);
     connect(task, &PendingSleepTask::completed, this, [this, uuid](const QString& error) {
         m_PendingSleepRequests.remove(uuid);
         emit hostSleepCompleted(uuid, error);

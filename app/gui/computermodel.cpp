@@ -225,11 +225,11 @@ void ComputerModel::wakeComputer(int computerIndex)
     QThreadPool::globalInstance()->start(wakeTask);
 }
 
-bool ComputerModel::requestHostSleep(int computerIndex)
+bool ComputerModel::requestHostSleep(int computerIndex, bool quitFirst)
 {
     Q_ASSERT(computerIndex >= 0 && computerIndex < m_Computers.count());
 
-    return m_ComputerManager->requestHostSleep(m_Computers[computerIndex]);
+    return m_ComputerManager->requestHostSleep(m_Computers[computerIndex], quitFirst);
 }
 
 void ComputerModel::renameComputer(int computerIndex, QString name)

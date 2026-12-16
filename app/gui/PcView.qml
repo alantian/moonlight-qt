@@ -197,9 +197,21 @@ CenteredGridView {
                     onTriggered: {
                         sleepPcDialog.pcIndex = index
                         sleepPcDialog.pcName = model.name
+                        sleepPcDialog.quitFirst = false
                         sleepPcDialog.open()
                     }
-                    visible: model.sleepSupported
+                    visible: model.sleepSupported && !model.busy
+                }
+                NavigableMenuItem {
+                    // The host refuses sleep while an app is kept running for Resume
+                    text: qsTr("Quit App and Sleep Host")
+                    onTriggered: {
+                        sleepPcDialog.pcIndex = index
+                        sleepPcDialog.pcName = model.name
+                        sleepPcDialog.quitFirst = true
+                        sleepPcDialog.open()
+                    }
+                    visible: model.sleepSupported && model.busy
                 }
                 NavigableMenuItem {
                     text: qsTr("Test Network")
@@ -335,12 +347,15 @@ CenteredGridView {
         id: sleepPcDialog
         property int pcIndex : -1
         property string pcName : ""
-        title: qsTr("Sleep Host")
-        text: qsTr("Put '%1' to sleep? All host applications and streaming sessions must be closed first. You will need Wake-on-LAN or physical access to wake it again.").arg(pcName)
+        property bool quitFirst : false
+        title: quitFirst ? qsTr("Quit App and Sleep Host") : qsTr("Sleep Host")
+        text: quitFirst ?
+                  qsTr("Quit the running app on '%1' and then put it to sleep? Any unsaved progress in the app will be lost. You will need Wake-on-LAN or physical access to wake it again.").arg(pcName) :
+                  qsTr("Put '%1' to sleep? All host applications and streaming sessions must be closed first. You will need Wake-on-LAN or physical access to wake it again.").arg(pcName)
         standardButtons: Dialog.Yes | Dialog.No
 
         onAccepted: {
-            if (!computerModel.requestHostSleep(pcIndex)) {
+            if (!computerModel.requestHostSleep(pcIndex, quitFirst)) {
                 sleepResultDialog.sleepComplete(pcName, qsTr("Sleep is unavailable or a request is already pending."))
             }
         }

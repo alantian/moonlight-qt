@@ -12,6 +12,7 @@ SUBDIRS = \
     deeplink \
     gamepadgrace \
     penmath \
+    poweractions \
     qml \
     steamcontroller \
     streamingpreferences \

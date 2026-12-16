@@ -189,7 +189,9 @@ public:
     parseQuad(QString quad);
 
     // Call only after explicit user confirmation. Exactly one GET and one POST; no retries.
-    void requestHostSleep();
+    // availabilityWaitMs > 0: re-read discovery (never the sleep POST) while the host
+    // reports the grant but is still busy, e.g. tearing down an app we just quit.
+    void requestHostSleep(int availabilityWaitMs = 0);
 
     void
     quitApp();
