@@ -2532,6 +2532,7 @@ bool FFmpegVideoDecoder::initializePyroWave(PDECODER_PARAMETERS params)
     config.height = params->height;
     config.chroma444 = (params->videoFormat & VIDEO_FORMAT_MASK_YUV444) != 0;
     config.tenBit = (params->videoFormat & VIDEO_FORMAT_MASK_10BIT) != 0;
+    config.gpuBoost = !m_TestOnly && Session::get() != nullptr && Session::get()->pyroWaveGpuBoostEnabled();
 #ifdef Q_OS_DARWIN
     // Apple-family GPUs decode natively on the presenter's Metal queue; others
     // (or PYROWAVE_MOLTENVK=1) decode through MoltenVK into shared planes. The

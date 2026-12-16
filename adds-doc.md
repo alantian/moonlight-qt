@@ -258,6 +258,12 @@ These settings appear under the bitrate slider while PyroWave is selected:
   steps of 50, and a change applies to the next stream.
 - **Hold Last Good PyroWave Frame** is off by default. When packets are missing, Moonlight keeps
   showing the last complete frame for up to about 100 ms instead of a damaged one.
+- <a id="pyrowave-gpu-boost"></a>**PyroWave GPU boost** (Windows and Linux) is off by default. Some
+  GPUs, such as AMD's integrated Radeon graphics, power down when they have had nothing to do for a
+  few milliseconds, so each PyroWave frame then decodes slowly. With this on, Moonlight gives the GPU
+  a little work whenever it has been idle for 5 ms, so it stays ready. It uses slightly more power.
+  Try it if the decode time in the stats overlay is high or jumpy at frame rates under about
+  100 FPS. Not shown on Macs. The same option is on Android.
 - **Enable YUV 4:4:4** (above the bitrate slider) also applies to PyroWave. It gives sharper text
   and needs a higher bitrate.
 - **Windows only:** if your network adapter's settings can cause packet loss at these bitrates, an
