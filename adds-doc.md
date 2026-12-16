@@ -527,6 +527,10 @@ When the network connection to the host is lost during a stream, Moonlight shows
 Reconnecting (attempt 1 of …)..." and tries to resume the same session a few times before it gives
 up. It does not reconnect when you end the stream yourself or when the host ends it.
 
+If the connection drops because the game exited on the host (for example you quit it from inside the game),
+Moonlight asks the host whether a game is still running. If none is, the stream ends like a normal game exit,
+without reconnecting and without an error message.
+
 ## Deep links
 
 **Hosts:** any host that is already paired.

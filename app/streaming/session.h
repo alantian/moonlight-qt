@@ -228,6 +228,10 @@ private:
     // unexpected network interruption, or (settingsChange) to apply new stream
     // settings from the stream menu. Returns true if streaming resumed.
     bool tryReconnect(bool settingsChange = false);
+
+    // True if the host answers /serverinfo (authenticated) with no running game:
+    // a -1 disconnect was then the game exiting on the host, not a broken link.
+    bool hostHasNoRunningGame();
     // Applies m_PendingStream* to the stream config (see requestStreamSettingsChange)
     void applyPendingStreamSettings();
     void renderReconnectOverlay(const QString& text);
@@ -408,6 +412,7 @@ private:
     bool m_ShouldExit;
 
     // Graceful reconnect state
+    bool m_PendingUnexpectedDisconnect = false; // -1 held until cleanup asks the host for its current game
     bool m_ConnectionInterrupted;        // set by clConnectionTerminated for recoverable errors
     bool m_SuppressConnectionErrorDialog; // suppress error dialogs during reconnect attempts
     bool m_Reconnecting;                 // forces /resume while tryReconnect() runs
