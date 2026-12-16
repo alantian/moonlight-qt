@@ -6,6 +6,7 @@
 #include "SDL_compat.h"
 #include "settings/mappingmanager.h"
 #include "utils.h"
+#include "streaming/input/controllermodel.h"
 #include "streaming/input/dualsensehaptics.h"
 #include "streaming/input/steamcontroller/steamcontrollerhost.h"
 #include "streaming/input/steamcontroller/steamcontrollerinput.h"
@@ -639,6 +640,26 @@ uint8_t SdlInputHandler::moonlightControllerType(SDL_GameController* controller)
     }
 }
 
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+static ControllerModel::PadKind controllerModelKind(SDL_GameController* controller)
+{
+    switch (SDL_GameControllerGetType(controller)) {
+    case SDL_CONTROLLER_TYPE_XBOX360:
+        return ControllerModel::PadKind::Xbox360;
+    case SDL_CONTROLLER_TYPE_XBOXONE:
+        return ControllerModel::PadKind::XboxOne;
+    case SDL_CONTROLLER_TYPE_PS4:
+        return ControllerModel::PadKind::PS4;
+    case SDL_CONTROLLER_TYPE_PS5:
+        return ControllerModel::PadKind::PS5;
+    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO:
+        return ControllerModel::PadKind::SwitchPro;
+    default:
+        return ControllerModel::PadKind::Other;
+    }
+}
+#endif
+
 void SdlInputHandler::sendControllerArrival(GamepadState* state)
 {
 #if SDL_VERSION_ATLEAST(2, 0, 14)
@@ -696,10 +717,17 @@ void SdlInputHandler::sendControllerArrival(GamepadState* state)
     if (state->speakerPcmAttached && speakerOwner && type == LI_CTYPE_PS)
       capabilities |= LI_CCAP_PS_SPEAKER_PCM;
 
+    // The model (high nibble) reaches only hosts that advertise LI_FF_CONTROLLER_MODEL;
+    // moonlight-common-c sends everyone else the plain family.
+    const uint8_t arrivalType = ControllerModel::arrivalType(type, controllerModelKind(state->controller),
+                                                             SDL_GameControllerGetVendor(state->controller),
+                                                             SDL_GameControllerGetProduct(state->controller),
+                                                             SDL_GameControllerHasButton(state->controller, SDL_CONTROLLER_BUTTON_MISC1));
+
     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                "Sending controller arrival: player %d type %u caps 0x%x buttons 0x%x",
-                state->index, type, capabilities, supportedButtonFlags);
-    LiSendControllerSpeakerArrivalEvent(state->index, m_GamepadMask, type, supportedButtonFlags, capabilities, speakerOwner);
+                "Sending controller arrival: player %d type %u model %u caps 0x%x buttons 0x%x",
+                state->index, type, LI_CTYPE_MODEL(arrivalType), capabilities, supportedButtonFlags);
+    LiSendControllerSpeakerArrivalEvent(state->index, m_GamepadMask, arrivalType, supportedButtonFlags, capabilities, speakerOwner);
 #else
     Q_UNUSED(state);
 #endif

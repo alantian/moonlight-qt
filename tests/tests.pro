@@ -9,6 +9,7 @@ TEMPLATE = subdirs
 SUBDIRS = \
     adaptiveaudiobuffer \
     capability \
+    controllermodel \
     deeplink \
     gamepadgrace \
     penmath \
