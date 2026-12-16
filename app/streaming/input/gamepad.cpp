@@ -1,4 +1,5 @@
 #include "streaming/session.h"
+#include "streaming/input/axisfold.h"
 
 #include <Limelight.h>
 #include "SDL_compat.h"
@@ -221,7 +222,36 @@ void SdlInputHandler::handleControllerAxisEvent(SDL_ControllerAxisEvent* event)
         return;
     }
 
-    // Batch all pending axis motion events for this gamepad to save CPU time
+    // Batch pending axis motion events for this gamepad to save CPU time. We can only
+    // batch the ones queued before any other event (except raw joystick events), otherwise
+    // we'd send newer axis values before an earlier button press.
+    int foldable;
+    {
+        SDL_Event queuedEvents[AxisFold::k_MaxPeek];
+        AxisFold::QueuedEvent queue[AxisFold::k_MaxPeek];
+        int count = SDL_PeepEvents(queuedEvents, AxisFold::k_MaxPeek, SDL_PEEKEVENT, SDL_FIRSTEVENT, SDL_LASTEVENT);
+
+        for (int i = 0; i < count; i++) {
+            switch (queuedEvents[i].type) {
+            case SDL_CONTROLLERAXISMOTION:
+                queue[i] = { AxisFold::Kind::ControllerAxis, (int)queuedEvents[i].caxis.which };
+                break;
+            case SDL_JOYAXISMOTION:
+            case SDL_JOYBALLMOTION:
+            case SDL_JOYHATMOTION:
+            case SDL_JOYBUTTONDOWN:
+            case SDL_JOYBUTTONUP:
+                queue[i] = { AxisFold::Kind::RawJoystickInput, -1 };
+                break;
+            default:
+                queue[i] = { AxisFold::Kind::Other, -1 };
+                break;
+            }
+        }
+
+        foldable = AxisFold::countFoldable(queue, qMax(count, 0), gameControllerId);
+    }
+
     SDL_Event nextEvent;
     bool dirty = false;
     for (;;) {
@@ -257,19 +287,14 @@ void SdlInputHandler::handleControllerAxisEvent(SDL_ControllerAxisEvent* event)
                 return;
         }
 
-        // Check for another event to batch with
-        if (SDL_PeepEvents(&nextEvent, 1, SDL_PEEKEVENT, SDL_CONTROLLERAXISMOTION, SDL_CONTROLLERAXISMOTION) <= 0) {
+        // Remove the next event to batch. Since no other controller axis event is queued
+        // ahead of the ones we counted, the first one in the queue is the next of them.
+        if (foldable-- <= 0 ||
+                SDL_PeepEvents(&nextEvent, 1, SDL_GETEVENT, SDL_CONTROLLERAXISMOTION, SDL_CONTROLLERAXISMOTION) <= 0) {
             break;
         }
 
         event = &nextEvent.caxis;
-        if (event->which != gameControllerId) {
-            // Stop batching if a different gamepad interrupts us
-            break;
-        }
-
-        // Remove the next event to batch
-        SDL_PeepEvents(&nextEvent, 1, SDL_GETEVENT, SDL_CONTROLLERAXISMOTION, SDL_CONTROLLERAXISMOTION);
     }
 
     // Only send the gamepad state to the host if it's not in mouse emulation mode
