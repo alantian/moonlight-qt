@@ -527,6 +527,12 @@ When the network connection to the host is lost during a stream, Moonlight shows
 Reconnecting (attempt 1 of …)..." and tries to resume the same session a few times before it gives
 up. It does not reconnect when you end the stream yourself or when the host ends it.
 
+To stop reconnecting and leave the stream, press **Esc**, controller **B** or **Select**, close the
+stream window, or use the disconnect shortcut: the three modifier keys + **Q**. Moonlight returns to the
+app list without an error message and does not quit the game on the host. The three modifier keys +
+**E** also closes Moonlight. The cancel takes effect within a fraction of a second, even while Moonlight
+is still waiting for the host to answer.
+
 If the connection drops because the game exited on the host (for example you quit it from inside the game),
 Moonlight asks the host whether a game is still running. If none is, the stream ends like a normal game exit,
 without reconnecting and without an error message.

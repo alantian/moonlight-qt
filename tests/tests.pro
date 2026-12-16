@@ -13,6 +13,7 @@ SUBDIRS = \
     gamepadgrace \
     penmath \
     qml \
+    reconnect_budget \
     steamcontroller \
     streamingpreferences \
     vrrratepolicy
