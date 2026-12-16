@@ -11,6 +11,7 @@ SUBDIRS = \
     capability \
     deeplink \
     gamepadgrace \
+    gamepadpollthread \
     penmath \
     qml \
     steamcontroller \

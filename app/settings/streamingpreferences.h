@@ -251,6 +251,7 @@ public:
     Q_PROPERTY(bool adaptiveAudioBuffer MEMBER adaptiveAudioBuffer NOTIFY adaptiveAudioBufferChanged)
     Q_PROPERTY(bool backgroundGamepad MEMBER backgroundGamepad NOTIFY backgroundGamepadChanged)
     Q_PROPERTY(bool dualSenseHaptics MEMBER dualSenseHaptics NOTIFY dualSenseHapticsChanged)
+    Q_PROPERTY(bool gamepadPollThread MEMBER gamepadPollThread NOTIFY gamepadPollThreadChanged)
     Q_PROPERTY(QString rumbleFeel MEMBER rumbleFeel NOTIFY rumbleFeelChanged)
     Q_PROPERTY(int controllerRumbleIntensity MEMBER controllerRumbleIntensity NOTIFY controllerRumbleIntensityChanged)
     Q_PROPERTY(bool reverseScrollDirection MEMBER reverseScrollDirection NOTIFY reverseScrollDirectionChanged)
@@ -348,6 +349,8 @@ public:
     // Only controls whether this client offers the capabilities; hosts that
     // don't know them ignore the flags.
     bool dualSenseHaptics;
+    // Read gamepads on their own thread during a stream (streaming/input/gamepadpollthread.h)
+    bool gamepadPollThread;
     // Rumble feel (RumbleShaper::FEEL_ORIGINAL = stock, or FEEL_HAPTIC) and controller
     // rumble intensity (percent, 0-200; 100 = stock). Same names and values as Android.
     QString rumbleFeel;
@@ -440,6 +443,7 @@ signals:
     void adaptiveAudioBufferChanged();
     void backgroundGamepadChanged();
     void dualSenseHapticsChanged();
+    void gamepadPollThreadChanged();
     void rumbleFeelChanged();
     void controllerRumbleIntensityChanged();
     void reverseScrollDirectionChanged();

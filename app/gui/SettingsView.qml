@@ -3242,6 +3242,22 @@ Flickable {
                 }
 
                 CheckBox {
+                    id: gamepadPollThreadCheck
+                    width: parent.width
+                    text: qsTr("Read controllers on their own thread")
+                    font.pointSize: 12
+                    checked: StreamingPreferences.gamepadPollThread
+                    onCheckedChanged: {
+                        StreamingPreferences.gamepadPollThread = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Reads gamepads every quarter millisecond on a thread of their own instead of every millisecond with the rest of the stream, so a press reaches the host a little sooner. Costs some CPU while a gamepad is connected. Takes effect at the next stream.")
+                }
+
+                CheckBox {
                     id: dualSenseHapticsCheck
                     width: parent.width
                     text: qsTr("Native DualSense haptics and speaker audio (Vibeshine hosts)")
