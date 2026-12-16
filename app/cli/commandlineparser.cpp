@@ -379,6 +379,7 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
     parser.addToggleOption("mute-on-focus-loss", "mute audio when Moonlight window loses focus");
     parser.addToggleOption("adaptive-audio-buffer", "adaptive audio buffer (more audio latency after a network stall, fewer crackles)");
     parser.addToggleOption("background-gamepad", "background gamepad input");
+    parser.addToggleOption("gamepad-poll-thread", "reading gamepads on their own thread");
     parser.addToggleOption("reverse-scroll-direction", "inverted scroll direction");
     parser.addToggleOption("swap-gamepad-buttons", "swap A/B and X/Y gamepad buttons (Nintendo-style)");
     parser.addToggleOption("steam-controller", "the direct driver for a Steam Controller (2026) (USB, wireless puck or Bluetooth LE)");
@@ -509,6 +510,9 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
 
     // Resolve --background-gamepad and --no-background-gamepad options
     preferences->backgroundGamepad = parser.getToggleOptionValue("background-gamepad", preferences->backgroundGamepad);
+
+    // Resolve --gamepad-poll-thread and --no-gamepad-poll-thread options
+    preferences->gamepadPollThread = parser.getToggleOptionValue("gamepad-poll-thread", preferences->gamepadPollThread);
 
     // Resolve --reverse-scroll-direction and --no-reverse-scroll-direction options
     preferences->reverseScrollDirection = parser.getToggleOptionValue("reverse-scroll-direction", preferences->reverseScrollDirection);
