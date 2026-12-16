@@ -6,10 +6,20 @@
 
 #include <Limelight.h>
 
-// Only NvHTTP::startApp() (never called here) needs moonlight-common-c.
+// Only NvHTTP::startApp() and IdentityManager's credential generation (both never
+// called here: no request is made) need moonlight-common-c.
 extern "C" const char* LiGetLaunchUrlQueryParameters(void)
 {
     return "";
+}
+
+extern "C" PCLIENT_KEYPAIR LiGenerateClientKeyPair(const CLIENT_KEYPAIR_CONFIG*)
+{
+    return nullptr;
+}
+
+extern "C" void LiFreeClientKeyPair(PCLIENT_KEYPAIR)
+{
 }
 
 class TestCapability : public QObject
