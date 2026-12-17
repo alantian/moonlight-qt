@@ -248,6 +248,7 @@ HEADERS += \
     streaming/input/steamcontroller/steamcontrollercore.h \
     streaming/input/steamcontroller/steamcontrollerlink.h \
     streaming/input/rumbleroute.h \
+    streaming/input/controllermodel.h \
     streaming/input/gamepadgrace.h \
     streaming/input/steamcontroller/steamcontrollerhost.h \
     streaming/input/steamcontroller/steamcontrollerinput.h \
