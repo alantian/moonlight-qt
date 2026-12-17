@@ -29,6 +29,8 @@
 #define SER_BITRATE "bitrate"
 #define SER_UNLOCK_BITRATE "unlockbitrate"
 #define SER_AUTOADJUSTBITRATE "autoadjustbitrate"
+#define SER_FOLLOWDISPLAYRES "followdisplayres"
+#define SER_FOLLOWDISPLAYFPS "followdisplayfps"
 #define SER_FULLSCREEN "fullscreen"
 #define SER_VSYNC "vsync"
 #define SER_ENABLEVRR "enablevrr"
@@ -183,6 +185,8 @@ void StreamingPreferences::reload()
     height = settings.value(SER_HEIGHT, 1080).toInt();
     fps = settings.value(SER_FPS, 60).toInt();
     customFps = settings.value("customfps", false).toBool();
+    followDisplayResolution = settings.value(SER_FOLLOWDISPLAYRES, false).toBool();
+    followDisplayFps = settings.value(SER_FOLLOWDISPLAYFPS, false).toBool();
     enableYUV444 = settings.value(SER_YUV444, false).toBool();
     bitrateKbps = settings.value(SER_BITRATE, getDefaultBitrate(width, height, fps, enableYUV444)).toInt();
     unlockBitrate = settings.value(SER_UNLOCK_BITRATE, false).toBool();
@@ -521,6 +525,8 @@ void StreamingPreferences::save()
     settings.setValue(SER_HEIGHT, height);
     settings.setValue(SER_FPS, fps);
     settings.setValue("customfps", customFps);
+    settings.setValue(SER_FOLLOWDISPLAYRES, followDisplayResolution);
+    settings.setValue(SER_FOLLOWDISPLAYFPS, followDisplayFps);
     settings.setValue(SER_BITRATE, bitrateKbps);
     settings.setValue(SER_UNLOCK_BITRATE, unlockBitrate);
     settings.setValue(SER_AUTOADJUSTBITRATE, autoAdjustBitrate);
@@ -719,6 +725,48 @@ bool StreamingPreferences::shouldLockPointerRegion(bool absoluteMouseMode,
     default:
         return defaultFullscreenLock;
     }
+}
+
+QSize StreamingPreferences::followedDisplayResolution(const QSize& native, const QSize& decoderMax)
+{
+    // Same plausibility bounds as a custom resolution in Settings
+    if (native.width() < 256 || native.height() < 256 ||
+            native.width() > 8192 || native.height() > 8192) {
+        return QSize();
+    }
+
+    // Decoders and encoders want even dimensions
+    const QSize even(native.width() & ~1, native.height() & ~1);
+
+    // Settings hides resolutions above the decoder's maximum; don't pick one here either
+    if (decoderMax.width() > 0 && decoderMax.height() > 0 &&
+            qint64(even.width()) * even.height() > qint64(decoderMax.width()) * decoderMax.height()) {
+        return QSize();
+    }
+
+    return even;
+}
+
+int StreamingPreferences::followedDisplayFps(double refreshRate)
+{
+    // Same range the command line accepts without a warning
+    if (!(refreshRate >= 10.0 && refreshRate <= 480.0)) {
+        return 0;
+    }
+    return qRound(refreshRate);
+}
+
+int StreamingPreferences::bitrateForLaunchMode(int launchWidth, int launchHeight, int launchFps) const
+{
+    const bool automatic = !cliBitrateOverride && (autoAdjustBitrate || cliDefaultBitrate);
+    if (!automatic ||
+            (launchWidth == width && launchHeight == height && launchFps == fps)) {
+        return bitrateKbps;
+    }
+    if (videoCodecConfig == VCC_FORCE_PYROWAVE) {
+        return getDefaultPyroWaveBitrate(launchWidth, launchHeight, launchFps, enableYUV444, enableHdr);
+    }
+    return getDefaultBitrate(launchWidth, launchHeight, launchFps, enableYUV444);
 }
 
 int StreamingPreferences::getDefaultBitrate(int width, int height, int fps, bool yuv444)

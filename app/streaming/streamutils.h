@@ -2,6 +2,10 @@
 
 #include "SDL_compat.h"
 
+#include <QSize>
+
+class QScreen;
+
 class StreamUtils
 {
 public:
@@ -22,6 +26,14 @@ public:
 
     static
     bool getNativeDesktopMode(int displayIndex, SDL_DisplayMode* mode, SDL_Rect* safeArea);
+
+    // Native resolution of the display showing a Qt screen, as the Settings
+    // "Native" / "Native (Excluding Notch)" entries compute it; safeArea equals
+    // native unless the display has a notch. Picks the same SDL display the
+    // stream window opens on. Outside macOS the SDL video subsystem must be
+    // initialized. Returns false if the display is unknown.
+    static
+    bool getNativeModeForScreen(QScreen* screen, QSize& native, QSize& safeArea);
 
     static
     int getDisplayRefreshRate(SDL_Window* window);

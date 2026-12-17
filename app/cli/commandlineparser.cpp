@@ -410,6 +410,9 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
     static QRegularExpression resolutionRexExp("^(720|1080|1440|4K|resolution)$");
     QStringList resoOptions = parser.optionNames().filter(resolutionRexExp);
     bool displaySet = !resoOptions.isEmpty();
+    // An explicit resolution / FPS wins over "Match the display"
+    preferences->cliResolutionOverride = displaySet;
+    preferences->cliFpsOverride = parser.isSet("fps");
     if (displaySet) {
         QString name = resoOptions.last();
         if (name == "720") {
@@ -442,9 +445,13 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
     // Resolve --bitrate option
     if (parser.isSet("bitrate")) {
         preferences->bitrateKbps = parser.getIntOption("bitrate");
+        // An explicit bitrate also wins over "Match the display"
+        preferences->cliBitrateOverride = true;
     } else if (displaySet || parser.isSet("fps")) {
         preferences->bitrateKbps = preferences->getDefaultBitrate(
             preferences->width, preferences->height, preferences->fps, preferences->enableYUV444);
+        // A default computed here follows a mode taken from the display
+        preferences->cliDefaultBitrate = true;
     }
 
     // Resolve --packet-size option

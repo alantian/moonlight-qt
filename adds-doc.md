@@ -49,6 +49,7 @@ Contents:
 - [Adaptive audio buffer](#adaptive-audio-buffer)
 - [Auto-reconnect](#auto-reconnect)
 - [Deep links](#deep-links)
+- [Match the display's resolution and refresh rate](#match-the-displays-resolution-and-refresh-rate)
 - [Video bitrate range](#video-bitrate-range)
 - [Coarse bitrate steps in Settings](#coarse-bitrate-steps-in-settings)
 - [Debug logging and log export](#debug-logging-and-log-export)
@@ -605,6 +606,41 @@ test a link from a terminal:
 - Windows: `start "" "moonlight://stream?host=gaming-pc&app=Desktop"`
 - macOS: `open "moonlight://stream?host=gaming-pc&app=Desktop"`
 - Linux: `xdg-open "moonlight://stream?host=gaming-pc&app=Desktop"`
+
+## Match the display's resolution and refresh rate
+
+**Hosts:** any host. The host just receives an ordinary resolution and frame rate request.
+
+Useful on a laptop that you use on its own screen and on an external monitor: the stream follows
+the display it opens on instead of one fixed choice.
+
+1. Open **Settings > Basic Settings**. Under **Resolution and FPS**, turn on
+   **Match the display's resolution**, **Match the display's refresh rate**, or both. Both are off
+   by default.
+2. Keep a sensible resolution and frame rate selected in the two lists above them. They are used
+   when the display can't be read, and when its resolution is above what this PC's decoder
+   supports.
+3. Move the Moonlight window to the display you want to stream on and start the stream.
+
+Each time a stream starts, Moonlight reads the display that shows its window (the stream opens on
+the same display):
+
+- **Resolution:** the display's native resolution, the same value as the "Native" entry in the
+  resolution list, read at that moment rather than when Settings was opened. On a Mac with a notch,
+  the resolution below the notch ("Native (Excluding Notch)") is used unless **Display mode** is
+  **Fullscreen**, which uses the whole screen.
+- **Refresh rate:** the display's current refresh rate, rounded (59.94 Hz becomes 60 FPS).
+- **Bitrate:** if the bitrate is the default (you haven't moved the slider, or clicked **Use
+  Default**), it is the default for the resolution and frame rate actually used. A bitrate you
+  chose yourself is kept.
+
+The command-line options `--720`, `--1080`, `--1440`, `--4K`, `--resolution` and `--fps` win over
+these settings for that stream, and a bitrate given with `--bitrate` is used as given.
+
+**How to tell it works:** turn on the stats overlay while streaming; the video line shows the
+stream's resolution and frame rate. Moonlight's log (see
+[Debug logging and log export](#debug-logging-and-log-export)) has a line starting with "Match the
+display" that names the screen and the mode used.
 
 ## Video bitrate range
 
