@@ -1,4 +1,5 @@
 #include "pyrowavedecoder.h"
+#include "pyrowavekeepwarm.h"
 #ifdef __APPLE__
 #include "pyrowavemetaldecoder.h"
 #endif
@@ -10,11 +11,13 @@
 #include <SDL.h>
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 
 #ifdef _WIN32
 #include <array>
 #include <deque>
-#include <mutex>
 #include <windows.h>
 #endif
 
@@ -195,8 +198,96 @@ struct PyroWaveDecoder::Impl {
     PyroWaveFraming::Frame parsed;
     bool reportDiagnostics = false;
 
+    // PyroWave GPU boost (pyrowavekeepwarm.h). While its thread runs, deviceLock
+    // is held around every call on device: all of decode() and each keep-warm job.
+    std::mutex deviceLock;
+    std::condition_variable keepWarmWake;
+    std::thread keepWarmThread;
+    PyroWaveKeepWarm::Settings keepWarm;
+    // Under deviceLock
+    bool keepWarmStop = false;
+    bool keepWarmSleeping = false;
+    bool decoded = false;
+    PyroWaveKeepWarm::Clock::time_point lastDecode;
+    PyroWaveKeepWarm::Clock::time_point lastSubmit;
+    uint64_t keepWarmJobs = 0;
+    uint64_t decodesSubmitted = 0;
+
+    void startKeepWarm(bool enabled)
+    {
+        if (!PyroWaveKeepWarm::resolve(enabled, SDL_getenv("PYROWAVE_KEEP_WARM_US"),
+                                       SDL_getenv("PYROWAVE_KEEP_WARM_BYTES"), keepWarm)) {
+            return;
+        }
+        keepWarmThread = std::thread(&Impl::keepWarmLoop, this);
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "PyroWave GPU boost: a %zu byte keep-warm job after %lld us without a submission",
+                    keepWarm.bytes, (long long)keepWarm.idle.count());
+    }
+
+    void stopKeepWarm()
+    {
+        if (!keepWarmThread.joinable()) {
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(deviceLock);
+            keepWarmStop = true;
+        }
+        keepWarmWake.notify_all();
+        keepWarmThread.join();
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "PyroWave GPU boost: %llu keep-warm jobs alongside %llu decodes",
+                    (unsigned long long)keepWarmJobs, (unsigned long long)decodesSubmitted);
+    }
+
+    // A decode was submitted; deviceLock is held
+    void noteDecodeSubmitted()
+    {
+        decoded = true;
+        lastDecode = lastSubmit = PyroWaveKeepWarm::Clock::now();
+        decodesSubmitted++;
+        if (keepWarmSleeping) {
+            keepWarmWake.notify_one();
+        }
+    }
+
+    void keepWarmLoop()
+    {
+        std::unique_lock<std::mutex> lock(deviceLock);
+        while (!keepWarmStop) {
+            PyroWaveKeepWarm::Clock::time_point wakeAt;
+            switch (PyroWaveKeepWarm::next(PyroWaveKeepWarm::Clock::now(), decoded, lastDecode,
+                                           lastSubmit, keepWarm.idle, wakeAt)) {
+            case PyroWaveKeepWarm::Action::Sleep:
+                keepWarmSleeping = true;
+                keepWarmWake.wait(lock);
+                keepWarmSleeping = false;
+                break;
+            case PyroWaveKeepWarm::Action::Wait:
+                // Woken early only to stop. A decode in the meantime moves the time due.
+                keepWarmWake.wait_until(lock, wakeAt);
+                break;
+            case PyroWaveKeepWarm::Action::Submit: {
+                const pyrowave_result result = pyrowave_device_keep_warm(device, keepWarm.bytes);
+                if (result != PYROWAVE_SUCCESS) {
+                    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                                "PyroWave GPU boost: keep-warm job failed (%s); stopped",
+                                resultString(result));
+                    return;
+                }
+                keepWarmJobs++;
+                lastSubmit = PyroWaveKeepWarm::Clock::now();
+                break;
+            }
+            }
+        }
+    }
+
     ~Impl()
     {
+        // Its jobs use the device
+        stopKeepWarm();
         // Destroying the decoder waits for its GPU work to finish.
         if (decoder != nullptr) {
             pyrowave_decoder_destroy(decoder);
@@ -698,6 +789,12 @@ bool PyroWaveDecoder::initialize(const Config& config, IPyroWaveSurfacePool* poo
                 impl->fragmentPath ? " (fragment path)" : "");
 #endif
 
+#ifndef __APPLE__
+    // Not with Metal (no clock-down measured on Apple GPUs, and the native
+    // decoder returned above) nor MoltenVK
+    impl->startKeepWarm(config.gpuBoost);
+#endif
+
     m_Impl = std::move(impl);
     return true;
 }
@@ -705,6 +802,24 @@ bool PyroWaveDecoder::initialize(const Config& config, IPyroWaveSurfacePool* poo
 bool PyroWaveDecoder::decode(const uint8_t* data, size_t size,
                              const std::vector<PyroWaveFraming::Segment>& packets, size_t criticalPackets,
                              AVFrame* frame, DecodeDiagnostics* diagnostics)
+{
+    Impl& impl = *m_Impl;
+    if (!impl.keepWarmThread.joinable()) {
+        return decodeFrame(data, size, packets, criticalPackets, frame, diagnostics);
+    }
+
+    // The keep-warm jobs must not overlap any call on the device
+    std::lock_guard<std::mutex> lock(impl.deviceLock);
+    const bool decoded = decodeFrame(data, size, packets, criticalPackets, frame, diagnostics);
+    if (decoded) {
+        impl.noteDecodeSubmitted();
+    }
+    return decoded;
+}
+
+bool PyroWaveDecoder::decodeFrame(const uint8_t* data, size_t size,
+                                  const std::vector<PyroWaveFraming::Segment>& packets, size_t criticalPackets,
+                                  AVFrame* frame, DecodeDiagnostics* diagnostics)
 {
     Impl& impl = *m_Impl;
     DecodePhaseTimer phase(diagnostics);

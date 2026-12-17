@@ -13,6 +13,7 @@ SUBDIRS = \
     gamepadgrace \
     penmath \
     poweractions \
+    pyrowavekeepwarm \
     qml \
     steamcontroller \
     streamingpreferences \

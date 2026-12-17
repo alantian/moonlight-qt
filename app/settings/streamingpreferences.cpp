@@ -72,6 +72,7 @@
 #define SER_PYROWAVEPACE "pyrowavepacembps"
 // Shared with Android / iOS: PyroWaveHoldLastFrame::SettingKey
 #define SER_PYROWAVEHOLDLASTFRAME "pyroWaveHoldLastFrame"
+#define SER_PYROWAVEGPUBOOST "pyrowavegpuboost"
 #define SER_DETECTNETBLOCKING "detectnetblocking"
 #define SER_SHOWPERFOVERLAY "showperfoverlay"
 #define SER_SHOWFRAMETIMEGRAPH "showframetimegraph"
@@ -287,6 +288,7 @@ void StreamingPreferences::reload()
     packetSize = settings.value(SER_PACKETSIZE, 0).toInt();
     pyroWavePaceMbps = settings.value(SER_PYROWAVEPACE, 0).toInt();
     pyroWaveHoldLastFrame = settings.value(SER_PYROWAVEHOLDLASTFRAME, false).toBool();
+    pyroWaveGpuBoost = settings.value(SER_PYROWAVEGPUBOOST, false).toBool();
     swapMouseButtons = settings.value(SER_SWAPMOUSEBUTTONS, false).toBool();
     stylusAsPen = settings.value(SER_STYLUSASPEN, false).toBool();
     muteOnFocusLoss = settings.value(SER_MUTEONFOCUSLOSS, false).toBool();
@@ -556,6 +558,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_PACKETSIZE, packetSize);
     settings.setValue(SER_PYROWAVEPACE, pyroWavePaceMbps);
     settings.setValue(SER_PYROWAVEHOLDLASTFRAME, pyroWaveHoldLastFrame);
+    settings.setValue(SER_PYROWAVEGPUBOOST, pyroWaveGpuBoost);
     settings.setValue(SER_DETECTNETBLOCKING, detectNetworkBlocking);
     settings.setValue(SER_SHOWPERFOVERLAY, showPerformanceOverlay);
     settings.setValue(SER_SHOWFRAMETIMEGRAPH, showFrametimeGraph);

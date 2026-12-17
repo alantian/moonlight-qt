@@ -19,7 +19,8 @@ extern "C" {
 // port on the presenter's command queue (PyroWaveMetalDecoder) instead.
 // Diagnostics can instead read planes to the CPU.
 // Not thread safe: decode() must be called from one thread. Frames it produces
-// may be freed from any thread.
+// may be freed from any thread. With Config::gpuBoost, a thread of its own
+// submits keep-warm jobs to the codec device between decode() calls.
 class PyroWaveDecoder
 {
 public:
@@ -30,6 +31,9 @@ public:
         bool tenBit = false;
         // Negotiated with a host that supports independent LZ4 detail groups.
         bool compression = false;
+        // "PyroWave GPU boost": keep the GPU from powering down between frames
+        // (pyrowavekeepwarm.h). Vulkan only; ignored on Apple platforms.
+        bool gpuBoost = false;
 #ifndef _WIN32
         // Optional; without it frames are read back into system memory
         IPyroWaveVulkanPool* vulkanPool = nullptr;
@@ -115,6 +119,11 @@ public:
     int negotiatedHeight() const;
 
 private:
+    // decode() without the GPU boost bookkeeping
+    bool decodeFrame(const uint8_t* data, size_t size,
+                     const std::vector<PyroWaveFraming::Segment>& packets, size_t criticalPackets,
+                     AVFrame* frame, DecodeDiagnostics* diagnostics);
+
     // Follows a sequence header size change seen by the last parse. Returns
     // true if the decoder now matches it and the frame should be parsed again.
     bool followGeometryChange();

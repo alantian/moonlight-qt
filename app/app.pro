@@ -621,6 +621,7 @@ pyrowave {
         streaming/video/pyrowave/pyrowavedecoder.cpp
     HEADERS += \
         streaming/video/pyrowave/pyrowavedecoder.h \
+        streaming/video/pyrowave/pyrowavekeepwarm.h \
         streaming/video/pyrowave/pyrowavesurfaces.h
     linux {
         SOURCES += streaming/video/pyrowave/pyrowaveplacebo.cpp
