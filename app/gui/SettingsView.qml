@@ -1060,6 +1060,24 @@ Flickable {
                     ToolTip.text: qsTr("Briefly holds the most recent complete frame when packets are missing. If loss continues, Moonlight resumes decoding partial frames after about 100 ms.")
                 }
 
+                CheckBox {
+                    id: pyroWaveGpuBoostCheck
+                    width: parent.width
+                    text: qsTr("PyroWave GPU boost")
+                    font.pointSize: 12
+                    // Vulkan decoding only: Macs decode PyroWave with Metal
+                    visible: SystemProperties.hasPyroWave && slider.pyroWave && Qt.platform.os !== "osx"
+                    checked: StreamingPreferences.pyroWaveGpuBoost
+                    onCheckedChanged: {
+                        StreamingPreferences.pyroWaveGpuBoost = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 10000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Gives the GPU a little work whenever it has been idle for 5 ms, so it doesn't power down between frames and start decoding each one slowly. Helps on GPUs that do this, such as AMD's integrated Radeon graphics, at frame rates under about 100 FPS. Uses slightly more power.")
+                }
+
                 Column {
                     width: parent.width
                     spacing: 5

@@ -201,6 +201,9 @@ public:
     // Hold the last complete PyroWave frame (up to 100 ms) instead of showing damaged
     // ones; same key, label and default (off) on every client (pyrowaveholdlastframe.h).
     Q_PROPERTY(bool pyroWaveHoldLastFrame MEMBER pyroWaveHoldLastFrame NOTIFY pyroWaveHoldLastFrameChanged)
+    // "PyroWave GPU boost": keep the GPU from powering down between PyroWave frames
+    // (pyrowavekeepwarm.h); Android's checkbox_pyrowave_gpu_boost. Off by default.
+    Q_PROPERTY(bool pyroWaveGpuBoost MEMBER pyroWaveGpuBoost NOTIFY pyroWaveGpuBoostChanged)
     Q_PROPERTY(bool unlockBitrate MEMBER unlockBitrate NOTIFY unlockBitrateChanged)
     Q_PROPERTY(bool autoAdjustBitrate MEMBER autoAdjustBitrate NOTIFY autoAdjustBitrateChanged)
     Q_PROPERTY(bool enableVsync MEMBER enableVsync NOTIFY enableVsyncChanged)
@@ -360,6 +363,7 @@ public:
     int packetSize;
     int pyroWavePaceMbps;
     bool pyroWaveHoldLastFrame;
+    bool pyroWaveGpuBoost;
     AudioConfig audioConfig;
     SpatialAudioConfig spatialAudioConfig;
     VideoCodecConfig videoCodecConfig;
@@ -428,6 +432,7 @@ signals:
     void connectionWarningsChanged();
     void hideVrrBufferWarningsChanged();
     void pyroWaveHoldLastFrameChanged();
+    void pyroWaveGpuBoostChanged();
     void configurationWarningsChanged();
     void richPresenceChanged();
     void gamepadMouseChanged();

@@ -150,6 +150,7 @@ public:
     bool connectionWarningsEnabled() const { return m_Preferences->connectionWarnings; }
     bool clientPacingWarningsEnabled() const { return m_Preferences->connectionWarnings && !m_Preferences->hideVrrBufferWarnings; }
     bool pyroWaveHoldLastFrameEnabled() const { return m_Preferences->pyroWaveHoldLastFrame; }
+    bool pyroWaveGpuBoostEnabled() const { return m_Preferences->pyroWaveGpuBoost; }
     ClientPacingWarning& clientPacingWarning() { return m_ClientPacingWarning; }
     bool hevcPacingAlternative() const { return m_HevcPacingAlternative; }
 
