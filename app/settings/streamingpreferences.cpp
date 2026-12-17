@@ -65,6 +65,7 @@
 #define SER_GAMEPADMOUSE "gamepadmouse"
 #define SER_DUALSENSEHAPTICS "dualsensehaptics"
 #define SER_DUALSENSEHAPTICSREVISION "dualsensehapticsrevision"
+#define SER_GAMEPADPOLLTHREAD "gamepadpollthread"
 #define SER_RUMBLEFEEL "rumblefeel"
 #define SER_CONTROLLERRUMBLEINTENSITY "controllerrumbleintensity"
 #define SER_DEFAULTVER "defaultver"
@@ -300,6 +301,7 @@ void StreamingPreferences::reload()
         settings.setValue(SER_DUALSENSEHAPTICSREVISION, CURRENT_DUALSENSE_HAPTICS_REVISION);
     }
     dualSenseHaptics = settings.value(SER_DUALSENSEHAPTICS, false).toBool();
+    gamepadPollThread = settings.value(SER_GAMEPADPOLLTHREAD, false).toBool();
     rumbleFeel = settings.value(SER_RUMBLEFEEL, RumbleShaper::FEEL_ORIGINAL).toString();
     if (rumbleFeel != QLatin1String(RumbleShaper::FEEL_HAPTIC)) {
         rumbleFeel = RumbleShaper::FEEL_ORIGINAL;
@@ -586,6 +588,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_BACKGROUNDGAMEPAD, backgroundGamepad);
     settings.setValue(SER_DUALSENSEHAPTICS, dualSenseHaptics);
     settings.setValue(SER_DUALSENSEHAPTICSREVISION, CURRENT_DUALSENSE_HAPTICS_REVISION);
+    settings.setValue(SER_GAMEPADPOLLTHREAD, gamepadPollThread);
     settings.setValue(SER_RUMBLEFEEL, rumbleFeel);
     settings.setValue(SER_CONTROLLERRUMBLEINTENSITY, controllerRumbleIntensity);
     settings.setValue(SER_REVERSESCROLL, reverseScrollDirection);

@@ -208,6 +208,7 @@ SOURCES += \
     streaming/input/steamcontroller/steamcontrollercore.cpp \
     streaming/input/steamcontroller/steamcontrollerlink.cpp \
     streaming/input/steamcontroller/steamcontrollerhost.cpp \
+    streaming/input/gamepadpollthread.cpp \
     streaming/input/steamcontroller/steamcontrollersdl.cpp \
     streaming/input/input.cpp \
     streaming/input/keyboard.cpp \
@@ -250,6 +251,7 @@ HEADERS += \
     streaming/input/rumbleroute.h \
     streaming/input/controllermodel.h \
     streaming/input/gamepadgrace.h \
+    streaming/input/gamepadpollthread.h \
     streaming/input/steamcontroller/steamcontrollerhost.h \
     streaming/input/steamcontroller/steamcontrollerinput.h \
     streaming/input/steamcontroller/steamcontrollersdl.h \

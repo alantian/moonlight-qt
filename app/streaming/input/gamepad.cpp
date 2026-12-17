@@ -1582,6 +1582,17 @@ int SdlInputHandler::getAttachedGamepadMask()
     return mask;
 }
 
+int SdlInputHandler::getOpenGamepadCount() const
+{
+    int count = 0;
+    for (int i = 0; i < MAX_GAMEPADS; i++) {
+        if (m_GamepadState[i].controller != nullptr) {
+            count++;
+        }
+    }
+    return count;
+}
+
 int SdlInputHandler::getAttachedPlayStationGamepadMask()
 {
     int count = 0;

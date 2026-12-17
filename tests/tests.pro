@@ -13,6 +13,7 @@ SUBDIRS = \
     controllermodel \
     deeplink \
     gamepadgrace \
+    gamepadpollthread \
     penmath \
     poweractions \
     pyrowavekeepwarm \

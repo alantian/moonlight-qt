@@ -1,4 +1,5 @@
 #include "streaming/input/dualsensehaptics.h"
+#include "streaming/input/gamepadpollthread.h"
 #include "streaming/input/steamcontroller/steamcontrollerhost.h"
 #include <QNetworkInterface>
 #include <QSysInfo>
@@ -3600,6 +3601,21 @@ void Session::exec()
     // Debug mode only: periodic frame-flow heartbeat (no-op otherwise)
     DebugMode::startStreamHeartbeat();
 
+    // Optional: gamepads read on a thread of their own (gamepadpollthread.h). While it runs, this
+    // thread holds SDL_LockJoysticks() whenever it isn't waiting for events.
+    std::unique_ptr<GamepadPollThread> gamepadPoll;
+#if SDL_VERSION_ATLEAST(2, 0, 18) && !defined(STEAM_LINK)
+    if (m_Preferences->gamepadPollThread) {
+        if (GamepadPoll::supported()) {
+            gamepadPoll.reset(new GamepadPollThread(GamepadPoll::sdlHooks(), m_InputHandler->getOpenGamepadCount()));
+        }
+        else {
+            SDL_LogInfo(SDL_LOG_CATEGORY_INPUT,
+                        "Reading gamepads on their own thread needs sdl2-compat (SDL3); reading them on the main thread");
+        }
+    }
+#endif
+
     for (;;) {
         DebugMode::noteMainLoopIteration();
         if (hostWarningVisible && std::chrono::steady_clock::now() >= hostWarningExpiresAt) {
@@ -3607,6 +3623,22 @@ void Session::exec()
             hostWarningVisible = false;
         }
 #if SDL_VERSION_ATLEAST(2, 0, 18) && !defined(STEAM_LINK)
+        if (gamepadPoll) {
+            gamepadPoll->setOpenGamepads(m_InputHandler->getOpenGamepadCount());
+
+            // Wait without taking the event out: sdl2-compat converts it on the way out,
+            // reading the joystick lists the gamepad thread may be rebuilding
+            gamepadPoll->mainWaiting();
+            if (!SDL_WaitEventTimeout(nullptr, 1000)) {
+                presence.runCallbacks();
+                continue;
+            }
+            gamepadPoll->mainHandling();
+            if (!SDL_PollEvent(&event)) {
+                // Only SDL's poll sentinel was ahead of it; the next wait returns at once
+                continue;
+            }
+        }
         // SDL 2.0.18 has a proper wait event implementation that uses platform
         // support to block on events rather than polling on Windows, macOS, X11,
         // and Wayland. It will fall back to 1 ms polling if a joystick is
@@ -3616,7 +3648,7 @@ void Session::exec()
         // NB: This behavior was introduced in SDL 2.0.16, but had a few critical
         // issues that could cause indefinite timeouts, delayed joystick detection,
         // and other problems.
-        if (!SDL_WaitEventTimeout(&event, 1000)) {
+        else if (!SDL_WaitEventTimeout(&event, 1000)) {
             presence.runCallbacks();
             continue;
         }
@@ -3686,6 +3718,11 @@ void Session::exec()
             switch (event.user.code) {
             case SDL_CODE_FRAME_READY:
                 if (m_VideoDecoder != nullptr) {
+                    if (gamepadPoll) {
+                        // No joystick calls in rendering; don't hold the gamepad thread up
+                        // while a present waits for vsync
+                        gamepadPoll->mainWaiting();
+                    }
                     m_VideoDecoder->renderFrameOnMainThread();
                 }
                 break;
@@ -4109,6 +4146,8 @@ void Session::exec()
     }
 
 DispatchDeferredCleanup:
+    // Before the input handler and SDL's joysticks go; releases this thread's hold first
+    gamepadPoll.reset();
     DebugMode::stopStreamHeartbeat();
     m_OverlayManager.setStatusMessage(Overlay::StatusSource::HostLaunch, "");
     m_HostLaunchWarning.clear();

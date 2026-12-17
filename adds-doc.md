@@ -43,6 +43,7 @@ Contents:
 - [DualSense haptics and speaker audio](#dualsense-haptics-and-speaker-audio)
 - [Rumble feel and intensity](#rumble-feel-and-intensity)
 - [Steam Controller (2026)](#steam-controller-2026)
+- [Read controllers on their own thread](#read-controllers-on-their-own-thread)
 - [Pen input (Windows)](#pen-input-windows)
 - [Spatial audio (macOS)](#spatial-audio-macos)
 - [Adaptive audio buffer](#adaptive-audio-buffer)
@@ -452,6 +453,30 @@ Do not start a controller firmware update from Steam while streaming. Update wit
 connected to a computer that runs Steam. More detail, including log lines, is in
 [docs/steam_controller.md](docs/steam_controller.md).
 
+## Read controllers on their own thread
+
+**Hosts:** any host. Windows, macOS and Linux builds that use SDL3 (all current builds; not Steam Link).
+
+Normally Moonlight reads your gamepads once per millisecond, together with the rest of the
+stream's events, so a button press waits about half a millisecond on average before it is even
+read. With this setting a separate thread reads them every quarter millisecond and hands the
+input over at once. The gain is small (a few tenths of a millisecond); it is meant for players who
+care about every bit of input latency, for example with a 1000 Hz controller.
+
+1. In **Settings > Gamepad Settings**, tick **Read controllers on their own thread**. It is off by default.
+2. Start a stream. The setting takes effect from the next stream.
+
+What to expect: nothing changes in how the controllers behave (key combinations, mouse mode,
+rumble, hot-plugging are as before). It costs a little CPU while a gamepad is connected; without
+a gamepad the thread only checks every 20 ms. Controllers driven by Moonlight's own Steam
+Controller (2026) driver are already read on their own threads and are not affected.
+
+To see it working, turn on [debug logging](#debug-logging-and-log-export): the log shows
+`Reading gamepads on their own thread, every 250 us` at the start of the stream. If your build
+uses the older SDL2 library, it shows `Reading gamepads on their own thread needs sdl2-compat
+(SDL3)` instead and gamepads are read as usual.
+For a single stream from the command line, use `--gamepad-poll-thread` / `--no-gamepad-poll-thread`.
+
 ## Pen input (Windows)
 
 **Hosts:** Sunshine or Vibeshine hosts that support pen input. On GeForce Experience and older
@@ -655,4 +680,5 @@ These options are added to Moonlight's `stream` command, for example
 | `--steam-controller` / `--no-steam-controller` | Turn the [Steam Controller (2026)](#steam-controller-2026) driver on or off. Its options have `--steam-controller-…` switches too, listed in [docs/steam_controller.md](docs/steam_controller.md#preferences-settings-gamepad-settings). |
 | `--auto-reconnect` / `--no-auto-reconnect` | Turn [auto-reconnect](#auto-reconnect) on or off. |
 | `--adaptive-audio-buffer` / `--no-adaptive-audio-buffer` | Turn the [adaptive audio buffer](#adaptive-audio-buffer) on or off. |
+| `--gamepad-poll-thread` / `--no-gamepad-poll-thread` | Turn [reading controllers on their own thread](#read-controllers-on-their-own-thread) on or off. |
 | `--debug` | Turn [debug logging](#debug-logging-and-log-export) on for this run. It works with every command. |

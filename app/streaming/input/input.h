@@ -188,6 +188,9 @@ public:
 
     int getAttachedGamepadMask();
 
+    // Gamepads opened through SDL (for the gamepad poll thread's idle interval)
+    int getOpenGamepadCount() const;
+
     int getAttachedPlayStationGamepadMask();
 
     void raiseAllKeys();
