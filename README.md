@@ -67,8 +67,9 @@ How to turn on and use these features (settings, shortcuts per operating system,
 - Controller model sent with the controller arrival (Xbox 360 / Xbox One / Xbox Series, DualShock 4, DualSense, Switch Pro), so a Sunshine host with gamepad type "auto" emulates the matching model; only to hosts that advertise it (Sunshine 2026.12+), others get the plain controller family as before (automatic; same on Android) — for [SunshineStream/Sunshine](https://github.com/SunshineStream/Sunshine)@6537135 (#6251)
 - A gamepad that drops out (wireless hiccup, or the gone/back/gone sequence of a pad switching off) stays plugged in on the host for 5 seconds with nothing pressed; back by then, it carries on and the game never loses it (automatic; with "Force gamepad #1 always connected" the host's pad never unplugs anyway; no protocol change, any host) — from [bobbe3636/moonlight-qt_PenPressure](https://github.com/bobbe3636/moonlight-qt_PenPressure)
 
-**Pen input**
+**Pen and touch input**
 - Windows pen tablets and pen displays as a real pen on the host: pressure, tilt, eraser, side buttons and hover, read natively from Windows (Settings > Input Settings > "Treat stylus as pen", off by default; only with hosts that support pen input, others keep the pen as a mouse) — from [bobbe3636/moonlight-qt_PenPressure](https://github.com/bobbe3636/moonlight-qt_PenPressure) ([how to use](adds-doc.md#pen-input-windows))
+- Windows touchscreens: while the stream is fullscreen, edge swipes and three-finger swipes (Action Center, Widgets, Task View) go to the host instead of being taken by Windows (automatic, any host; set per stream window, nothing changes in Windows settings; leave fullscreen to use them on the client again) — from [Nonary/moonlight-qt](https://github.com/Nonary/moonlight-qt)
 
 **Audio**
 - macOS spatial audio for 5.1/7.1 streams on headphones and built-in speakers via a native CoreAudio renderer (Settings > Audio Settings > "Spatial audio (surround on headphones and built-in speakers)", off by default) — from [andygrundman/moonlight-qt](https://github.com/andygrundman/moonlight-qt) ([how to use](adds-doc.md#spatial-audio-macos))
