@@ -13,6 +13,7 @@ SUBDIRS = \
     deeplink \
     gamepadgrace \
     penmath \
+    poweractions \
     pyrowavekeepwarm \
     qml \
     reconnect_budget \

@@ -48,6 +48,16 @@ inline bool advertised(const QString& xml)
     } catch (const std::exception&) { return false; }
 }
 
+// The host grants sleep but still has an app or session (for example one being torn down
+// right after a quit). Only then is a short wait for availability worthwhile.
+inline bool grantedButBusy(const QString& xml)
+{
+    try {
+        const auto response = parse(xml);
+        return advertised(xml) && response.fields.value("SleepAvailable") == "0";
+    } catch (const std::exception&) { return false; }
+}
+
 inline QString confirmedToken(const QString& xml)
 {
     const auto response = parse(xml);
