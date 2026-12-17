@@ -752,7 +752,8 @@ int StreamingPreferences::followedDisplayFps(double refreshRate)
 
 int StreamingPreferences::bitrateForLaunchMode(int launchWidth, int launchHeight, int launchFps) const
 {
-    if (!autoAdjustBitrate ||
+    const bool automatic = !cliBitrateOverride && (autoAdjustBitrate || cliDefaultBitrate);
+    if (!automatic ||
             (launchWidth == width && launchHeight == height && launchFps == fps)) {
         return bitrateKbps;
     }

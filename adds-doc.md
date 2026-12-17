@@ -596,7 +596,7 @@ the same display):
   chose yourself is kept.
 
 The command-line options `--720`, `--1080`, `--1440`, `--4K`, `--resolution` and `--fps` win over
-these settings for that stream.
+these settings for that stream, and a bitrate given with `--bitrate` is used as given.
 
 **How to tell it works:** turn on the stats overlay while streaming; the video line shows the
 stream's resolution and frame rate. Moonlight's log (see

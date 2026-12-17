@@ -304,8 +304,9 @@ public:
     // A display refresh rate usable as the stream frame rate (59.94 -> 60), or 0.
     static int followedDisplayFps(double refreshRate);
     // Bitrate for a launch whose mode differs from width/height/fps: the
-    // automatic default (autoAdjustBitrate) follows the launched mode, a
-    // bitrate chosen by hand is kept.
+    // automatic default (autoAdjustBitrate, or a default the command line
+    // parser computed) follows the launched mode, a bitrate chosen by hand
+    // (slider, calibration, --bitrate) is kept.
     int bitrateForLaunchMode(int launchWidth, int launchHeight, int launchFps) const;
     // Resolution / FPS is following the display for the next launch, i.e. the
     // setting is on and no --resolution / --fps command line option overrides it.
@@ -322,6 +323,10 @@ public:
     // Set by the command line parser (never saved): an explicit resolution / FPS wins.
     bool cliResolutionOverride = false;
     bool cliFpsOverride = false;
+    // Set by the command line parser (never saved): --bitrate is kept as given;
+    // a default the parser computed for --resolution / --fps stays automatic.
+    bool cliBitrateOverride = false;
+    bool cliDefaultBitrate = false;
     int bitrateKbps;
     bool unlockBitrate;
     bool autoAdjustBitrate;

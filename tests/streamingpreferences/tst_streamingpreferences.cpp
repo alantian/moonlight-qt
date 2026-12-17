@@ -474,10 +474,21 @@ private slots:
         p->videoCodecConfig = StreamingPreferences::VCC_FORCE_PYROWAVE;
         QCOMPARE(p->bitrateForLaunchMode(3840, 2160, 60),
                  StreamingPreferences::getDefaultPyroWaveBitrate(3840, 2160, 60, true, false));
-        // A bitrate chosen by hand (slider, --bitrate, calibration) is kept
+        // --bitrate is kept even though the saved bitrate is automatic
+        p->videoCodecConfig = StreamingPreferences::VCC_AUTO;
+        p->cliBitrateOverride = true;
+        p->bitrateKbps = 30000;
+        QCOMPARE(p->bitrateForLaunchMode(3840, 2160, 120), 30000);
+        p->cliBitrateOverride = false;
+        // A bitrate chosen by hand (slider, calibration) is kept
         p->autoAdjustBitrate = false;
         p->bitrateKbps = 55000;
         QCOMPARE(p->bitrateForLaunchMode(3840, 2160, 120), 55000);
+        // ...unless --resolution / --fps made the parser compute a default
+        p->cliDefaultBitrate = true;
+        QCOMPARE(p->bitrateForLaunchMode(3840, 2160, 120),
+                 StreamingPreferences::getDefaultBitrate(3840, 2160, 120, true));
+        p->cliDefaultBitrate = false;
         load({});
     }
 };
