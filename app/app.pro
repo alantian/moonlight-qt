@@ -283,6 +283,7 @@ HEADERS += \
     streaming/input/input.h \
     streaming/input/penmath.h \
     streaming/input/rumbleshaper.h \
+    streaming/input/axisfold.h \
     streaming/session.h \
     streaming/videocallbacks.h \
     streaming/hostruntimecontrol.h \
