@@ -2,6 +2,7 @@
 #include "nvcomputer.h"
 #include "poweractions.h"
 #include "pyrowaveudpprobe.h"
+#include "reconnectbudget.h"
 #include <Limelight.h>
 
 #include <QCoreApplication>
@@ -806,6 +807,9 @@ NvHTTP::openConnection(QUrl baseUrl,
                        int* httpStatus,
                        const std::function<QString(QNetworkReply*)>& receiveHeaders)
 {
+    if (m_ReconnectBudget && m_ReconnectBudget->stopped()) {
+        throw QtNetworkReplyException(QNetworkReply::OperationCanceledError, "Reconnect stopped");
+    }
     // Build a URL for the request
     QUrl url(baseUrl);
     url.setPath("/" + command);
@@ -966,12 +970,24 @@ NvHTTP::openConnection(QUrl url,
     if (logLevel >= NvLogLevel::NVLL_VERBOSE) {
         qInfo() << "Executing request:" << url.toString();
     }
-    loop.exec(QEventLoop::ExcludeUserInputEvents);
+    if (!reply->isFinished()) {
+        if (m_ReconnectBudget) {
+            m_ReconnectBudget->waitForRequest(loop);
+        } else {
+            loop.exec(QEventLoop::ExcludeUserInputEvents);
+        }
+    }
 
     // Abort the request if it timed out
     if (!reply->isFinished() && !completeProbeBody)
     {
-        if (logLevel >= NvLogLevel::NVLL_ERROR) {
+        if (m_ReconnectBudget && m_ReconnectBudget->stopped()) {
+            // Not a timeout: the reconnect was cancelled or ran out of time
+            if (logLevel >= NvLogLevel::NVLL_ERROR) {
+                qWarning() << "Aborting request for" << url.toString() << "(reconnect stopped)";
+            }
+        }
+        else if (logLevel >= NvLogLevel::NVLL_ERROR) {
             qWarning() << "Aborting timed out request for" << url.toString();
             if (command == "pyrowave-udp-probe") {
                 qWarning() << "PyroWave probe HTTP progress: status"

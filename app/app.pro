@@ -265,6 +265,7 @@ HEADERS += \
     backend/identitymanager.h \
     backend/nvcomputer.h \
     backend/nvhttp.h \
+    backend/reconnectbudget.h \
     backend/poweractions.h \
     backend/launchwarning.h \
     backend/pyrowaveudpprobe.h \

@@ -15,6 +15,7 @@ SUBDIRS = \
     penmath \
     pyrowavekeepwarm \
     qml \
+    reconnect_budget \
     steamcontroller \
     streamingpreferences \
     vrrratepolicy

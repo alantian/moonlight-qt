@@ -101,6 +101,8 @@ public:
     }
 };
 
+class ReconnectBudget;
+
 class Session : public QObject
 {
     Q_OBJECT
@@ -223,7 +225,7 @@ signals:
 private:
     void exec();
 
-    bool startConnectionAsync();
+    bool startConnectionAsync(const ReconnectBudget* budget);
 
     // Attempt to silently re-establish a streaming session after an
     // unexpected network interruption, or (settingsChange) to apply new stream
@@ -410,12 +412,21 @@ private:
     int m_VirtualDisplayRequest;
     int m_VirtualDisplayScaleFactor;
     QString m_HostLaunchWarning;
-    bool m_ShouldExit;
+    std::atomic_bool m_ShouldExit;
 
     // Graceful reconnect state
     bool m_PendingUnexpectedDisconnect = false; // -1 held until cleanup asks the host for its current game
-    bool m_ConnectionInterrupted;        // set by clConnectionTerminated for recoverable errors
-    bool m_SuppressConnectionErrorDialog; // suppress error dialogs during reconnect attempts
+    std::atomic_bool m_ConnectionInterrupted; // set by clConnectionTerminated for recoverable errors
+    // Error dialogs are suppressed while not Inactive. Terminated: the attempt's
+    // connection ended before tryReconnect() accepted it.
+    enum class ReconnectState
+    {
+        Inactive,
+        Attempt,
+        Terminated
+    };
+    std::atomic<ReconnectState> m_ReconnectState{ ReconnectState::Inactive };
+    bool isReconnecting() const { return m_ReconnectState.load() != ReconnectState::Inactive; }
     bool m_Reconnecting;                 // forces /resume while tryReconnect() runs
     SDL_Renderer* m_ReconnectRenderer;   // temporary renderer for the reconnect overlay
     bool m_ReconnectRendererFailed;
