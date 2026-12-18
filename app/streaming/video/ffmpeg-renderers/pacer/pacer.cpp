@@ -290,6 +290,14 @@ void Pacer::handleVsync(int timeUntilNextVsyncMillis)
 
     m_FrameQueueLock.lock();
 
+    // Fractional V-Sync: on a display at a whole multiple of the stream rate,
+    // a frame only goes out once the previous one has had all its refreshes.
+    // Frames that arrive early wait in the pacing queue for their turn.
+    if (m_FractionalHold.tickAndShouldWait()) {
+        m_FrameQueueLock.unlock();
+        return;
+    }
+
     // If the queue length history entries are large, be strict
     // about dropping excess frames.
     int frameDropTarget = 1;
@@ -345,6 +353,7 @@ void Pacer::handleVsync(int timeUntilNextVsyncMillis)
     }
 
     // Place the first frame on the render queue
+    m_FractionalHold.released();
     enqueueFrameForRenderingAndUnlock(m_PacingQueue.dequeue());
 }
 
@@ -352,7 +361,8 @@ bool Pacer::initialize(SDL_Window* window, int maxVideoFps,
                        bool enablePacing, bool enableVsync,
                        bool enableVrr, int vrrDisplayRefreshHz,
                        bool smoothVrrFrameTiming, const QString& calibrationKey,
-                       int vrrLatencyMode, VrrTimingOptions vrrTimingOptions, bool ultraLowLatencyVrr)
+                       int vrrLatencyMode, VrrTimingOptions vrrTimingOptions, bool ultraLowLatencyVrr,
+                       bool fractionalVsync)
 {
     m_MaxVideoFps = maxVideoFps;
     m_CaptureLatencyRequested = enableVrr;
@@ -476,6 +486,21 @@ bool Pacer::initialize(SDL_Window* window, int maxVideoFps,
                     "Frame pacing: target %d Hz with %d FPS stream",
                     m_DisplayFps, m_MaxVideoFps);
 
+        // Fractional V-Sync only applies to this fixed-refresh path; the VRR
+        // worker returned above and never consults it.
+        m_FractionalHold = FractionalVsync::Hold(
+            FractionalVsync::refreshesPerFrame(m_DisplayFps, m_MaxVideoFps, false, fractionalVsync));
+        if (m_FractionalHold.active()) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Fractional V-Sync: holding each frame for %d refreshes",
+                        m_FractionalHold.refreshes());
+        }
+        else if (fractionalVsync) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Fractional V-Sync: inactive (%d Hz is not 2-4x the %d FPS stream)",
+                        m_DisplayFps, m_MaxVideoFps);
+        }
+
         SDL_SysWMinfo info;
         SDL_VERSION(&info.version);
         if (!SDL_GetWindowWMInfo(window, &info)) {
@@ -556,6 +581,7 @@ void Pacer::notifyWindowChanged(PWINDOW_STATE_CHANGE_INFO info)
         QMutexLocker lock(&m_FrameQueueLock);
         m_LegacyCaptureStarts.clear();
         m_Telemetry.resetCaptureLatency();
+        m_FractionalHold.reset();
     }
 
     // Legacy pacing has no additional window-state work. The VRR worker

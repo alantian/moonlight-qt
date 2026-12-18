@@ -72,6 +72,7 @@ private slots:
         QVERIFY(!p->unlockBitrate);
         QVERIFY(!p->dualSenseHaptics);
         QVERIFY(!p->stylusAsPen);  // opt-in native pen input (Windows)
+        QVERIFY(!p->fractionalVsync);  // opt-in even cadence at 2-4x refresh
         QCOMPARE(p->virtualDisplayScale, 100);
         QCOMPARE(p->videoCodecConfig, StreamingPreferences::VCC_AUTO);
     }

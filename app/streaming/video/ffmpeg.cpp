@@ -957,7 +957,8 @@ bool FFmpegVideoDecoder::finishRenderInitialization(PDECODER_PARAMETERS params)
                                  .arg(m_VideoDecoderCtx != nullptr && m_VideoDecoderCtx->codec != nullptr ?
                                           m_VideoDecoderCtx->codec->name : "pyrowave"),
                              params->vrrLatencyMode, params->vrrTimingOptions,
-                             params->ultraLowLatencyVrr)) {
+                             params->ultraLowLatencyVrr,
+                             params->fractionalVsync)) {
         return false;
     }
 

@@ -3,6 +3,7 @@
 #include "../../decoder.h"
 #include "../renderer.h"
 #include "pacertelemetry.h"
+#include "fractionalvsync.h"
 #include "vrr/vrrtypes.h"
 
 #include <QHash>
@@ -66,7 +67,8 @@ public:
                     bool smoothVrrFrameTiming = true,
                     const QString& calibrationKey = QString(),
                     int vrrLatencyMode = 0, VrrTimingOptions vrrTimingOptions = {},
-                    bool ultraLowLatencyVrr = false);
+                    bool ultraLowLatencyVrr = false,
+                    bool fractionalVsync = false);
 
     void notifyWindowChanged(PWINDOW_STATE_CHANGE_INFO info);
 
@@ -112,4 +114,6 @@ private:
     bool m_CaptureLatencyRequested = false;
     PacerTelemetry m_Telemetry;
     std::unique_ptr<VrrPacingWorker> m_VrrWorker;
+    // Fractional V-Sync (fixed pacing only; owned by m_FrameQueueLock).
+    FractionalVsync::Hold m_FractionalHold;
 };

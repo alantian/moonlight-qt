@@ -12,6 +12,7 @@ SUBDIRS = \
     capability \
     controllermodel \
     deeplink \
+    fractionalvsync \
     gamepadgrace \
     gamepadpollthread \
     penmath \
