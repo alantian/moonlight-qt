@@ -587,7 +587,8 @@ address here and **Wake PC** wakes the PC through both.
 3. Type the MAC addresses, separated by commas or spaces: `00:11:22:33:44:55`, `00-11-22-33-44-55` and
    `001122334455` all work, up to 8. Press **OK**. Leave the field empty to remove them.
 
-A MAC address that is not valid is refused with a message and nothing is saved. The addresses are
+A MAC address that is not valid is refused and nothing is saved: the dialog opens again with a message
+and what you typed. The addresses are
 listed in the tile's **View Details** and are removed with the PC. On Windows, the MAC address of an
 adapter is the "Physical address" in `ipconfig /all`; the adapter must have Wake-on-LAN turned on.
 

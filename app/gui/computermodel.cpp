@@ -242,23 +242,39 @@ void ComputerModel::renameComputer(int computerIndex, QString name)
     m_ComputerManager->renameHost(m_Computers[computerIndex], name);
 }
 
-QString ComputerModel::extraWakeAddresses(int computerIndex) const
+NvComputer* ComputerModel::computerWithUuid(const QString& uuid) const
 {
-    if (computerIndex < 0 || computerIndex >= m_Computers.count()) return {};
-    QReadLocker lock(&m_Computers[computerIndex]->lock);
-    return WakeAddresses::format(m_Computers[computerIndex]->extraWakeMacs, QStringLiteral("\n"));
+    if (uuid.isEmpty()) return nullptr;
+    for (NvComputer* computer : m_Computers) {
+        QReadLocker lock(&computer->lock);
+        if (computer->uuid == uuid) {
+            return computer;
+        }
+    }
+    return nullptr;
 }
 
-bool ComputerModel::setExtraWakeAddresses(int computerIndex, QString text)
+QString ComputerModel::extraWakeAddresses(QString uuid) const
 {
-    if (computerIndex < 0 || computerIndex >= m_Computers.count()) return false;
+    NvComputer* computer = computerWithUuid(uuid);
+    if (computer == nullptr) return {};
+    QReadLocker lock(&computer->lock);
+    return WakeAddresses::format(computer->extraWakeMacs, QStringLiteral("\n"));
+}
 
+bool ComputerModel::setExtraWakeAddresses(QString uuid, QString text)
+{
     QVector<QByteArray> macs;
     if (!WakeAddresses::parse(text, &macs)) {
         return false;
     }
 
-    m_ComputerManager->setExtraWakeMacs(m_Computers[computerIndex], macs);
+    // By UUID, not by row: the list is sorted by name and can change (a PC found on the
+    // network, a host renamed) while the dialog is open
+    NvComputer* computer = computerWithUuid(uuid);
+    if (computer != nullptr) {
+        m_ComputerManager->setExtraWakeMacs(computer, macs);
+    }
     return true;
 }
 
