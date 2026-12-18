@@ -56,8 +56,15 @@ NvHTTP::NvHTTP(NvAddress address, uint16_t httpsPort, QSslCertificate serverCert
     m_Nam->setProxy(noProxy);
 }
 
+// The pairing thread may update the server certificate concurrently
+static QSslCertificate lockedServerCert(NvComputer* computer)
+{
+    QReadLocker lock(&computer->lock);
+    return computer->serverCert;
+}
+
 NvHTTP::NvHTTP(NvComputer* computer, QNetworkAccessManager* nam) :
-    NvHTTP(computer->activeAddress, computer->activeHttpsPort, computer->serverCert, !computer->isNvidiaServerSoftware, nam)
+    NvHTTP(computer->activeAddress, computer->activeHttpsPort, lockedServerCert(computer), !computer->isNvidiaServerSoftware, nam)
 {
 }
 
