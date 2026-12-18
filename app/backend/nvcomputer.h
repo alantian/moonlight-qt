@@ -167,6 +167,9 @@ public:
     NvAddress ipv6Address;
     NvAddress manualAddress;
     QByteArray macAddress;
+    // "Other wake addresses": MACs the user added (the PC's other adapters), woken along
+    // with macAddress. Client-side only; never taken from or overwritten by serverinfo.
+    QVector<QByteArray> extraWakeMacs;
     QString name;
     bool hasCustomName;
     QString uuid;

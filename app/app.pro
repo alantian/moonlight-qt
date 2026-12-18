@@ -270,6 +270,7 @@ HEADERS += \
     backend/nvhttp.h \
     backend/reconnectbudget.h \
     backend/poweractions.h \
+    backend/wakeaddresses.h \
     backend/launchwarning.h \
     backend/pyrowaveudpprobe.h \
     backend/nvpairingmanager.h \

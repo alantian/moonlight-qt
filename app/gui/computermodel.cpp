@@ -1,5 +1,6 @@
 #include "computermodel.h"
 #include "onlinecomputerentries.h"
+#include "backend/wakeaddresses.h"
 
 #include <QRunnable>
 #include <QThreadPool>
@@ -72,7 +73,7 @@ QVariant ComputerModel::data(const QModelIndex& index, int role) const
     case BusyRole:
         return computer->currentGameId != 0;
     case WakeableRole:
-        return !computer->macAddress.isEmpty();
+        return !WakeAddresses::allMacs(computer->macAddress, computer->extraWakeMacs).isEmpty();
     case StatusUnknownRole:
         return computer->state == NvComputer::CS_UNKNOWN;
     case ServerSupportedRole:
@@ -118,6 +119,8 @@ QVariant ComputerModel::data(const QModelIndex& index, int role) const
                tr("IPv6 Address: %1").arg(computer->ipv6Address.toString()) + '\n' +
                tr("Manual Address: %1").arg(computer->manualAddress.toString()) + '\n' +
                tr("MAC Address: %1").arg(computer->macAddress.isEmpty() ? tr("Unknown") : QString(computer->macAddress.toHex(':'))) + '\n' +
+               (!computer->extraWakeMacs.isEmpty() ?
+                    tr("Other Wake Addresses: %1").arg(WakeAddresses::format(computer->extraWakeMacs, QStringLiteral(", "))) + '\n' : QString()) +
                tr("Pair State: %1").arg(pairState) + '\n' +
                tr("Running Game ID: %1").arg(computer->state == NvComputer::CS_ONLINE ? QString::number(computer->currentGameId) : tr("Unknown")) + '\n' +
                tr("HTTPS Port: %1").arg(computer->state == NvComputer::CS_ONLINE ? QString::number(computer->activeHttpsPort) : tr("Unknown")) +
@@ -237,6 +240,42 @@ void ComputerModel::renameComputer(int computerIndex, QString name)
     Q_ASSERT(computerIndex >= 0 && computerIndex < m_Computers.count());
 
     m_ComputerManager->renameHost(m_Computers[computerIndex], name);
+}
+
+NvComputer* ComputerModel::computerWithUuid(const QString& uuid) const
+{
+    if (uuid.isEmpty()) return nullptr;
+    for (NvComputer* computer : m_Computers) {
+        QReadLocker lock(&computer->lock);
+        if (computer->uuid == uuid) {
+            return computer;
+        }
+    }
+    return nullptr;
+}
+
+QString ComputerModel::extraWakeAddresses(QString uuid) const
+{
+    NvComputer* computer = computerWithUuid(uuid);
+    if (computer == nullptr) return {};
+    QReadLocker lock(&computer->lock);
+    return WakeAddresses::format(computer->extraWakeMacs, QStringLiteral("\n"));
+}
+
+bool ComputerModel::setExtraWakeAddresses(QString uuid, QString text)
+{
+    QVector<QByteArray> macs;
+    if (!WakeAddresses::parse(text, &macs)) {
+        return false;
+    }
+
+    // By UUID, not by row: the list is sorted by name and can change (a PC found on the
+    // network, a host renamed) while the dialog is open
+    NvComputer* computer = computerWithUuid(uuid);
+    if (computer != nullptr) {
+        m_ComputerManager->setExtraWakeMacs(computer, macs);
+    }
+    return true;
 }
 
 QString ComputerModel::generatePinString()

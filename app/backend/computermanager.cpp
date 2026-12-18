@@ -587,6 +587,18 @@ void ComputerManager::renameHost(NvComputer* computer, QString name)
     handleComputerStateChanged(computer);
 }
 
+void ComputerManager::setExtraWakeMacs(NvComputer* computer, const QVector<QByteArray>& macs)
+{
+    {
+        QWriteLocker lock(&computer->lock);
+
+        computer->extraWakeMacs = macs;
+    }
+
+    // Notify the UI of the state change (this also saves the host)
+    handleComputerStateChanged(computer);
+}
+
 void ComputerManager::clientSideAttributeUpdated(NvComputer* computer)
 {
     // Notify the UI of the state change

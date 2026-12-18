@@ -51,6 +51,7 @@ Contents:
 - [Adaptive audio buffer](#adaptive-audio-buffer)
 - [Auto-reconnect](#auto-reconnect)
 - [Wait through network dropouts](#wait-through-network-dropouts)
+- [Other Wake Addresses](#other-wake-addresses)
 - [Deep links](#deep-links)
 - [Match the display's resolution and refresh rate](#match-the-displays-resolution-and-refresh-rate)
 - [Video bitrate range](#video-bitrate-range)
@@ -648,6 +649,26 @@ If the wait runs out, the error says "The connection stayed silent for longer th
 wait set in "Wait through network dropouts", or the host ended the session". With [debug
 logging](#debug-logging-and-log-export) on, the log shows `Wait through network dropouts: N s` at
 the start of each connection.
+
+## Other Wake Addresses
+
+**Hosts:** any host (this happens only on your device).
+
+**Wake PC** sends a Wake-on-LAN packet to the MAC address the host reported while it was online.
+If the PC has another network adapter that can wake it while the one used for streaming cannot
+(for example a wired port next to the Wi-Fi card that you stream over), add that adapter's MAC
+address here and **Wake PC** wakes the PC through both.
+
+1. On the Computers page, open the menu of the PC tile: right-click the tile, press and hold it on a
+   touchscreen, press the Menu key, or press X on a gamepad.
+2. Choose **Other Wake Addresses**.
+3. Type the MAC addresses, separated by commas or spaces: `00:11:22:33:44:55`, `00-11-22-33-44-55` and
+   `001122334455` all work, up to 8. Press **OK**. Leave the field empty to remove them.
+
+A MAC address that is not valid is refused and nothing is saved: the dialog opens again with a message
+and what you typed. The addresses are
+listed in the tile's **View Details** and are removed with the PC. On Windows, the MAC address of an
+adapter is the "Physical address" in `ipconfig /all`; the adapter must have Wake-on-LAN turned on.
 
 ## Deep links
 

@@ -25,4 +25,5 @@ SUBDIRS = \
     reconnect_budget \
     steamcontroller \
     streamingpreferences \
-    vrrratepolicy
+    vrrratepolicy \
+    wakeaddresses

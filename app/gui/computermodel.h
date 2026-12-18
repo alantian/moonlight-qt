@@ -53,6 +53,12 @@ public:
 
     Q_INVOKABLE void renameComputer(int computerIndex, QString name);
 
+    // "Other wake addresses": the user's extra MACs for the PC (by UUID), one per line
+    Q_INVOKABLE QString extraWakeAddresses(QString uuid) const;
+
+    // Parses and stores the typed MACs; false (nothing stored) if the text is not valid
+    Q_INVOKABLE bool setExtraWakeAddresses(QString uuid, QString text);
+
     Q_INVOKABLE QString uuidAt(int computerIndex) const;
 
     QVariantList calibrationHosts() const;
@@ -72,6 +78,8 @@ private slots:
     void handlePairingCompleted(NvComputer* computer, QString error);
 
 private:
+    NvComputer* computerWithUuid(const QString& uuid) const;
+
     QVector<NvComputer*> m_Computers;
     ComputerManager* m_ComputerManager;
 };

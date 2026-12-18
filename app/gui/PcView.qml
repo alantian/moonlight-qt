@@ -230,6 +230,15 @@ CenteredGridView {
                     }
                 }
                 NavigableMenuItem {
+                    text: qsTr("Other Wake Addresses")
+                    onTriggered: {
+                        wakeAddressesDialog.pcUuid = computerModel.uuidAt(index)
+                        wakeAddressesDialog.pcName = model.name
+                        wakeAddressesDialog.errorText = ""
+                        wakeAddressesDialog.open()
+                    }
+                }
+                NavigableMenuItem {
                     text: qsTr("Delete PC")
                     onTriggered: {
                         deletePcDialog.pcIndex = index
@@ -452,6 +461,94 @@ CenteredGridView {
 
                 Keys.onEnterPressed: {
                     renamePcDialog.accept()
+                }
+            }
+        }
+    }
+
+    NavigableDialog {
+        id: wakeAddressesDialog
+        property string pcUuid
+        property string pcName
+        // Set when the typed text was refused: the dialog opens again once with it and this message
+        property string errorText : ""
+        property string retryText : ""
+        property bool reopen : false
+
+        standardButtons: Dialog.Ok | Dialog.Cancel
+
+        onOpened: {
+            if (errorText !== "") {
+                wakeAddressesText.text = retryText
+                retryText = ""
+            }
+            else {
+                wakeAddressesText.text = computerModel.extraWakeAddresses(pcUuid).split("\n").join(", ")
+            }
+
+            // Force keyboard focus on the textbox so keyboard navigation works
+            wakeAddressesText.forceActiveFocus()
+        }
+
+        // onOpened always fills the field, so it is not cleared here: with Qt versions that
+        // close the dialog before emitting accepted, the refused text must still be there
+        onClosed: {
+            if (reopen) {
+                // Ask again, keeping what was typed
+                reopen = false
+                open()
+            }
+            else {
+                errorText = ""
+            }
+        }
+
+        onAccepted: {
+            if (!computerModel.setExtraWakeAddresses(pcUuid, wakeAddressesText.text)) {
+                retryText = wakeAddressesText.text
+                errorText = qsTr("Enter up to 8 MAC addresses, such as 00:11:22:33:44:55, separated by commas or spaces.")
+                if (visible) {
+                    // Reopened from onClosed
+                    reopen = true
+                }
+                else {
+                    open()
+                }
+            }
+        }
+
+        ColumnLayout {
+            Label {
+                text: qsTr("Other wake addresses for '%1'").arg(wakeAddressesDialog.pcName)
+                font.bold: true
+            }
+
+            Label {
+                text: qsTr("Wake PC also sends Wake-on-LAN packets to these MAC addresses, for a network adapter of the PC that can wake it when the one used for streaming cannot. Separate them with commas or spaces. Leave empty to remove them.")
+                wrapMode: Text.Wrap
+                Layout.maximumWidth: 500
+            }
+
+            Label {
+                text: wakeAddressesDialog.errorText
+                visible: wakeAddressesDialog.errorText !== ""
+                color: "#ff6060"
+                wrapMode: Text.Wrap
+                Layout.maximumWidth: 500
+            }
+
+            TextField {
+                id: wakeAddressesText
+                placeholderText: "00:11:22:33:44:55"
+                Layout.fillWidth: true
+                focus: true
+
+                Keys.onReturnPressed: {
+                    wakeAddressesDialog.accept()
+                }
+
+                Keys.onEnterPressed: {
+                    wakeAddressesDialog.accept()
                 }
             }
         }
