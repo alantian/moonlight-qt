@@ -77,6 +77,7 @@ public:
                 if (event.computer->pairState == NvComputer::PS_PAIRED) {
                     m_State = StateFailure;
                     QString msg = QObject::tr("%1 is already paired").arg(event.computer->name);
+                    qWarning() << "CLI pairing:" << msg;
                     emit q->failed(msg);
                 }
                 else {
@@ -93,10 +94,12 @@ public:
             if (m_State == StatePairing) {
                 if (event.errorMessage.isEmpty()) {
                     m_State = StateComplete;
+                    qInfo() << "CLI pairing succeeded";
                     emit q->success();
                 }
                 else {
                     m_State = StateFailure;
+                    qWarning() << "CLI pairing failed:" << event.errorMessage;
                     emit q->failed(event.errorMessage);
                 }
             }
@@ -105,6 +108,7 @@ public:
         case Event::Timedout:
             if (m_State == StateSeekComputer) {
                 m_State = StateFailure;
+                qWarning() << "CLI pairing: timed out looking for" << m_ComputerName;
                 emit q->failed(QObject::tr("Failed to connect to %1").arg(m_ComputerName));
             }
             break;
