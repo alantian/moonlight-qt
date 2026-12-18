@@ -62,6 +62,9 @@ struct GamepadState {
 #endif
 
     int buttons;
+    // Held buttons that closed the in-stream menu (or were held then): kept out of the states
+    // sent to the host until each one is released (menuclosemask.h)
+    int menuCloseMask;
     short lsX, lsY;
     short rsX, rsY;
     unsigned char lt, rt;
