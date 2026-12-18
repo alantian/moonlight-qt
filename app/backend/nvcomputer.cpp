@@ -1,5 +1,6 @@
 #include "nvcomputer.h"
 #include "poweractions.h"
+#include "wakeaddresses.h"
 #include "nvapp.h"
 #include "settings/compatfetcher.h"
 
@@ -18,6 +19,7 @@
 #define SER_NAME "hostname"
 #define SER_UUID "uuid"
 #define SER_MAC "mac"
+#define SER_WAKEMACS "wakemacs"
 #define SER_LOCALADDR "localaddress"
 #define SER_LOCALPORT "localport"
 #define SER_REMOTEADDR "remoteaddress"
@@ -38,6 +40,7 @@ NvComputer::NvComputer(QSettings& settings)
     this->uuid = settings.value(SER_UUID).toString();
     this->hasCustomName = settings.value(SER_CUSTOMNAME).toBool();
     this->macAddress = settings.value(SER_MAC).toByteArray();
+    this->extraWakeMacs = WakeAddresses::fromStringList(settings.value(SER_WAKEMACS).toStringList());
     this->localAddress = NvAddress(settings.value(SER_LOCALADDR).toString(),
                                    settings.value(SER_LOCALPORT, QVariant(DEFAULT_HTTP_PORT)).toUInt());
     this->remoteAddress = NvAddress(settings.value(SER_REMOTEADDR).toString(),
@@ -97,6 +100,12 @@ void NvComputer::serialize(QSettings& settings, bool serializeApps) const
     settings.setValue(SER_CUSTOMNAME, hasCustomName);
     settings.setValue(SER_UUID, uuid);
     settings.setValue(SER_MAC, macAddress);
+    if (extraWakeMacs.isEmpty()) {
+        settings.remove(SER_WAKEMACS);
+    }
+    else {
+        settings.setValue(SER_WAKEMACS, WakeAddresses::toStringList(extraWakeMacs));
+    }
     settings.setValue(SER_LOCALADDR, localAddress.address());
     settings.setValue(SER_LOCALPORT, localAddress.port());
     settings.setValue(SER_REMOTEADDR, remoteAddress.address());
@@ -127,6 +136,7 @@ bool NvComputer::isEqualSerialized(const NvComputer &that) const
            this->hasCustomName == that.hasCustomName &&
            this->uuid == that.uuid &&
            this->macAddress == that.macAddress &&
+           this->extraWakeMacs == that.extraWakeMacs &&
            this->localAddress == that.localAddress &&
            this->remoteAddress == that.remoteAddress &&
            this->ipv6Address == that.ipv6Address &&
@@ -270,7 +280,7 @@ NvComputer::NvComputer(NvHTTP& http, QString serverInfo)
 
 bool NvComputer::wake() const
 {
-    QByteArray wolPayload;
+    QVector<QByteArray> wolPayloads;
 
     {
         QReadLocker readLocker(&lock);
@@ -280,17 +290,18 @@ bool NvComputer::wake() const
             return true;
         }
 
-        if (macAddress.isEmpty()) {
+        // The serverinfo MAC plus the user's "Other wake addresses"
+        const auto wakeMacs = WakeAddresses::allMacs(macAddress, extraWakeMacs);
+        if (wakeMacs.isEmpty()) {
             qWarning() << name << "has no MAC address stored";
             return false;
         }
 
-        // Create the WoL payload
-        wolPayload.append(QByteArray::fromHex("FFFFFFFFFFFF"));
-        for (int i = 0; i < 16; i++) {
-            wolPayload.append(macAddress);
+        // Create the WoL payloads
+        for (const QByteArray& mac : wakeMacs) {
+            wolPayloads.append(WakeAddresses::magicPacket(mac));
+            Q_ASSERT(wolPayloads.last().size() == 102);
         }
-        Q_ASSERT(wolPayload.size() == 102);
     }
 
     // Ports used as-is
@@ -371,12 +382,14 @@ bool NvComputer::wake() const
 
             // Send to all static ports
             for (quint16 port : STATIC_WOL_PORTS) {
-                if (sock.writeDatagram(wolPayload, address, port)) {
-                    qInfo().nospace().noquote() << "Sent WoL packet to " << name << " via " << address.toString() << ":" << port;
-                    success = true;
-                }
-                else {
-                    qWarning() << "Send failed:" << sock.error();
+                for (const QByteArray& wolPayload : std::as_const(wolPayloads)) {
+                    if (sock.writeDatagram(wolPayload, address, port)) {
+                        qInfo().nospace().noquote() << "Sent WoL packet to " << name << " via " << address.toString() << ":" << port;
+                        success = true;
+                    }
+                    else {
+                        qWarning() << "Send failed:" << sock.error();
+                    }
                 }
             }
 
@@ -395,12 +408,14 @@ bool NvComputer::wake() const
                 for (quint16 port : DYNAMIC_WOL_PORTS) {
                     port = (port - 47989) + basePort;
 
-                    if (sock.writeDatagram(wolPayload, address, port)) {
-                        qInfo().nospace().noquote() << "Sent WoL packet to " << name << " via " << address.toString() << ":" << port;
-                        success = true;
-                    }
-                    else {
-                        qWarning() << "Send failed:" << sock.error();
+                    for (const QByteArray& wolPayload : std::as_const(wolPayloads)) {
+                        if (sock.writeDatagram(wolPayload, address, port)) {
+                            qInfo().nospace().noquote() << "Sent WoL packet to " << name << " via " << address.toString() << ":" << port;
+                            success = true;
+                        }
+                        else {
+                            qWarning() << "Send failed:" << sock.error();
+                        }
                     }
                 }
             }

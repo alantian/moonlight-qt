@@ -48,6 +48,7 @@ Contents:
 - [Spatial audio (macOS)](#spatial-audio-macos)
 - [Adaptive audio buffer](#adaptive-audio-buffer)
 - [Auto-reconnect](#auto-reconnect)
+- [Other Wake Addresses](#other-wake-addresses)
 - [Deep links](#deep-links)
 - [Match the display's resolution and refresh rate](#match-the-displays-resolution-and-refresh-rate)
 - [Video bitrate range](#video-bitrate-range)
@@ -570,6 +571,25 @@ is still waiting for the host to answer.
 If the connection drops because the game exited on the host (for example you quit it from inside the game),
 Moonlight asks the host whether a game is still running. If none is, the stream ends like a normal game exit,
 without reconnecting and without an error message.
+
+## Other Wake Addresses
+
+**Hosts:** any host (this happens only on your device).
+
+**Wake PC** sends a Wake-on-LAN packet to the MAC address the host reported while it was online.
+If the PC has another network adapter that can wake it while the one used for streaming cannot
+(for example a wired port next to the Wi-Fi card that you stream over), add that adapter's MAC
+address here and **Wake PC** wakes the PC through both.
+
+1. On the Computers page, open the menu of the PC tile: right-click the tile, press and hold it on a
+   touchscreen, press the Menu key, or press X on a gamepad.
+2. Choose **Other Wake Addresses**.
+3. Type the MAC addresses, separated by commas or spaces: `00:11:22:33:44:55`, `00-11-22-33-44-55` and
+   `001122334455` all work, up to 8. Press **OK**. Leave the field empty to remove them.
+
+A MAC address that is not valid is refused with a message and nothing is saved. The addresses are
+listed in the tile's **View Details** and are removed with the PC. On Windows, the MAC address of an
+adapter is the "Physical address" in `ipconfig /all`; the adapter must have Wake-on-LAN turned on.
 
 ## Deep links
 

@@ -258,6 +258,9 @@ public:
 
     void renameHost(NvComputer* computer, QString name);
 
+    // "Other wake addresses" (MACs of the PC's other adapters) for Wake-on-LAN
+    void setExtraWakeMacs(NvComputer* computer, const QVector<QByteArray>& macs);
+
     void clientSideAttributeUpdated(NvComputer* computer);
 
 signals:

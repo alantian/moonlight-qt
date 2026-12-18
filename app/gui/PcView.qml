@@ -230,6 +230,14 @@ CenteredGridView {
                     }
                 }
                 NavigableMenuItem {
+                    text: qsTr("Other Wake Addresses")
+                    onTriggered: {
+                        wakeAddressesDialog.pcIndex = index
+                        wakeAddressesDialog.pcName = model.name
+                        wakeAddressesDialog.open()
+                    }
+                }
+                NavigableMenuItem {
                     text: qsTr("Delete PC")
                     onTriggered: {
                         deletePcDialog.pcIndex = index
@@ -452,6 +460,61 @@ CenteredGridView {
 
                 Keys.onEnterPressed: {
                     renamePcDialog.accept()
+                }
+            }
+        }
+    }
+
+    NavigableDialog {
+        id: wakeAddressesDialog
+        property int pcIndex : -1;
+        property string pcName
+
+        standardButtons: Dialog.Ok | Dialog.Cancel
+
+        onOpened: {
+            wakeAddressesText.text = computerModel.extraWakeAddresses(pcIndex).split("\n").join(", ")
+
+            // Force keyboard focus on the textbox so keyboard navigation works
+            wakeAddressesText.forceActiveFocus()
+        }
+
+        onClosed: {
+            wakeAddressesText.clear()
+        }
+
+        onAccepted: {
+            if (!computerModel.setExtraWakeAddresses(pcIndex, wakeAddressesText.text)) {
+                errorDialog.text = qsTr("Enter up to 8 MAC addresses, such as 00:11:22:33:44:55, separated by commas or spaces.")
+                errorDialog.helpText = ""
+                errorDialog.open()
+            }
+        }
+
+        ColumnLayout {
+            Label {
+                text: qsTr("Other wake addresses for '%1'").arg(wakeAddressesDialog.pcName)
+                font.bold: true
+            }
+
+            Label {
+                text: qsTr("Wake PC also sends Wake-on-LAN packets to these MAC addresses, for a network adapter of the PC that can wake it when the one used for streaming cannot. Separate them with commas or spaces. Leave empty to remove them.")
+                wrapMode: Text.Wrap
+                Layout.maximumWidth: 500
+            }
+
+            TextField {
+                id: wakeAddressesText
+                placeholderText: "00:11:22:33:44:55"
+                Layout.fillWidth: true
+                focus: true
+
+                Keys.onReturnPressed: {
+                    wakeAddressesDialog.accept()
+                }
+
+                Keys.onEnterPressed: {
+                    wakeAddressesDialog.accept()
                 }
             }
         }
