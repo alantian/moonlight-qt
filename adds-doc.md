@@ -42,6 +42,7 @@ Contents:
 - [Video Super Resolution](#video-super-resolution)
 - [DualSense haptics and speaker audio](#dualsense-haptics-and-speaker-audio)
 - [Rumble feel and intensity](#rumble-feel-and-intensity)
+- [Stick outer dead zone and trigger dead zone](#stick-outer-dead-zone-and-trigger-dead-zone)
 - [Steam Controller (2026)](#steam-controller-2026)
 - [Read controllers on their own thread](#read-controllers-on-their-own-thread)
 - [Pen input (Windows)](#pen-input-windows)
@@ -404,6 +405,28 @@ Both settings are in **Settings > Gamepad Settings**.
 - **Controller rumble intensity** is a slider from 0% to 200% in steps of 5%. 100% is the default and
   the original strength, and 0% turns rumble off. It scales both controller and trigger rumble. It
   does not change native DualSense haptics.
+
+## Stick outer dead zone and trigger dead zone
+
+**Hosts:** any host.
+
+Both settings are sliders in **Settings > Gamepad Settings**, below **Controller rumble intensity**. Both
+are 0% (off) by default, which leaves sticks and triggers exactly as before. They apply to every
+gamepad and take effect at the start of the next stream.
+
+- **Stick outer dead zone** (0% to 50%): a stick pushed to (100% − the setting) of its travel already
+  sends full deflection, and the travel below is stretched to match; the direction is kept. Raise it
+  if a worn stick never reaches full speed or a full diagonal. Example: at 10% a stick that only gets
+  to 90% of its range still reaches full. Leave it at 0% otherwise: it leaves less room for fine aim
+  near the edge.
+- **Trigger dead zone** (0% to 30%): light presses up to the setting read as released, and the rest of
+  the travel is stretched so a full pull still sends full. Raise it if a resting trigger presses by
+  itself (a "ghost" trigger in a game). With the Steam Controller (2026) driver, a set value
+  replaces that controller's built-in 13% trigger dead zone (0% keeps the 13%).
+
+To check it, open a gamepad tester on the host (for example the controller page in Steam's settings):
+with the stick held against the rim, the axis should read full once the outer dead zone is above the
+amount the stick falls short.
 
 ## Steam Controller (2026)
 

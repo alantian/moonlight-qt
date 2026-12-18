@@ -77,6 +77,25 @@ private slots:
         QCOMPARE(p->networkDropGrace, 0);  // Wait through network dropouts: Off
     }
 
+    // "Stick outer dead zone" / "Trigger dead zone": off (0) unless set, clamped to 0-50 / 0-30
+    void deadzonesStored()
+    {
+        StreamingPreferences* p = load({});
+        QCOMPARE(p->stickOuterDeadzone, 0);
+        QCOMPARE(p->triggerDeadzone, 0);
+        p = load({{"stickouterdeadzone", 20}, {"triggerdeadzone", 10}});
+        QCOMPARE(p->stickOuterDeadzone, 20);
+        QCOMPARE(p->triggerDeadzone, 10);
+        p = load({{"stickouterdeadzone", 80}, {"triggerdeadzone", -5}});
+        QCOMPARE(p->stickOuterDeadzone, 50);
+        QCOMPARE(p->triggerDeadzone, 0);
+        p = load({{"stickouterdeadzone", 15}, {"triggerdeadzone", 31}});
+        QCOMPARE(p->triggerDeadzone, 30);
+        p->save();
+        QCOMPARE(stored(QStringLiteral("stickouterdeadzone")).toInt(), 15);
+        QCOMPARE(stored(QStringLiteral("triggerdeadzone")).toInt(), 30);
+    }
+
     // Revision 1 made "DualSense waveform haptics" default off. save() writes every key, so a
     // stored true from before may be the old default: it is reset once, later choices stick.
     void hapticsRevision_data()

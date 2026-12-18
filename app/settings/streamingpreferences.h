@@ -262,6 +262,8 @@ public:
     Q_PROPERTY(bool gamepadPollThread MEMBER gamepadPollThread NOTIFY gamepadPollThreadChanged)
     Q_PROPERTY(QString rumbleFeel MEMBER rumbleFeel NOTIFY rumbleFeelChanged)
     Q_PROPERTY(int controllerRumbleIntensity MEMBER controllerRumbleIntensity NOTIFY controllerRumbleIntensityChanged)
+    Q_PROPERTY(int stickOuterDeadzone MEMBER stickOuterDeadzone NOTIFY stickOuterDeadzoneChanged)
+    Q_PROPERTY(int triggerDeadzone MEMBER triggerDeadzone NOTIFY triggerDeadzoneChanged)
     Q_PROPERTY(bool reverseScrollDirection MEMBER reverseScrollDirection NOTIFY reverseScrollDirectionChanged)
     Q_PROPERTY(bool swapFaceButtons MEMBER swapFaceButtons NOTIFY swapFaceButtonsChanged)
     Q_PROPERTY(bool keepAwake MEMBER keepAwake NOTIFY keepAwakeChanged)
@@ -390,6 +392,9 @@ public:
     // rumble intensity (percent, 0-200; 100 = stock). Same names and values as Android.
     QString rumbleFeel;
     int controllerRumbleIntensity;
+    // "Stick outer dead zone" (0-50 %) and "Trigger dead zone" (0-30 %), 0 = off
+    int stickOuterDeadzone;
+    int triggerDeadzone;
     bool reverseScrollDirection;
     bool swapFaceButtons;
     bool keepAwake;
@@ -485,6 +490,8 @@ signals:
     void gamepadPollThreadChanged();
     void rumbleFeelChanged();
     void controllerRumbleIntensityChanged();
+    void stickOuterDeadzoneChanged();
+    void triggerDeadzoneChanged();
     void reverseScrollDirectionChanged();
     void swapFaceButtonsChanged();
     void captureSysKeysModeChanged();

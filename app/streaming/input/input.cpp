@@ -24,6 +24,8 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
       m_SwapMouseButtons(prefs.swapMouseButtons),
       m_ReverseScrollDirection(prefs.reverseScrollDirection),
       m_SwapFaceButtons(prefs.swapFaceButtons),
+      m_StickOuterDeadzone(GamepadDeadzone::clampStickOuter(prefs.stickOuterDeadzone)),
+      m_TriggerDeadzone(GamepadDeadzone::clampTrigger(prefs.triggerDeadzone)),
       m_MouseWasInVideoRegion(false),
       m_PendingMouseButtonsAllUpOnVideoRegionLeave(false),
       m_PointerRegionLockActive(false),
@@ -299,6 +301,7 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
                        prefs.steamControllerGrips == StreamingPreferences::SCG_OFF ? SteamControllerConfig::GripsOff :
                        SteamControllerConfig::GripsPaddles;
         config.stickStretch = prefs.steamControllerStickStretch;
+        config.rawTriggers = GamepadDeadzone::clampTrigger(prefs.triggerDeadzone) > 0;
         config.hapticBoostDb = prefs.steamControllerHapticBoost;
         config.hapticPulseScalePercent = prefs.steamControllerHapticPulseScale;
         config.hapticMasterGainDb = prefs.steamControllerHapticMasterGain;

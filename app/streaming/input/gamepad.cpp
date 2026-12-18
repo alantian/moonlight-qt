@@ -118,6 +118,12 @@ void SdlInputHandler::sendGamepadState(GamepadState* state)
         }
     }
 
+    // "Stick outer dead zone" / "Trigger dead zone" (both off by default), on the merged state
+    GamepadDeadzone::applyStickOuter(lsX, lsY, m_StickOuterDeadzone);
+    GamepadDeadzone::applyStickOuter(rsX, rsY, m_StickOuterDeadzone);
+    lt = GamepadDeadzone::applyTrigger(lt, m_TriggerDeadzone);
+    rt = GamepadDeadzone::applyTrigger(rt, m_TriggerDeadzone);
+
 #if HAVE_STEAM_CONTROLLER_DRIVER
     if (state->steamOwned) {
         // Through the bridge: only while the slot is announced to the current host connection

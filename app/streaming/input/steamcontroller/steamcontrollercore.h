@@ -13,6 +13,9 @@ struct SteamControllerConfig {
     bool splitPads = true;     // both pads as two fingers on touchpad 0 (else DUAL_TOUCHPAD)
     int grips = GripsPaddles;  // what the four grip buttons become
     bool stickStretch = false; // per-axis rim stretch (session-only extents)
+    // "Trigger dead zone" is set: no built-in 13% trigger dead zone here, the user's one replaces it
+    // (applied with its stretch in SdlInputHandler::sendGamepadState, as Android replaces its own)
+    bool rawTriggers = false;
 
     // Bluetooth LE links only (the Android BLE driver's haptic knobs; the defaults leave every
     // report byte-identical to the USB path). The firmware's BLE haptic baseline is low; these

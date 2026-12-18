@@ -491,6 +491,10 @@ static void testCore()
     std::vector<uint8_t> tr = state(0x42); put16(tr, 6, 4000); put16(tr, 8, 4300); put16(tr, 10, -32768); put16(tr, 12, 32767);
     tcore.handleState(tr.data(), 54, 1, false, 0);
     check(tz.lt == 0 && tz.rt == 33 && tz.lsX == -32767 && tz.lsY == 32767, "trigger deadzone 0.13 and stick clamp to +/-32767");
+    SteamControllerConfig raw = cfg; raw.rawTriggers = true;
+    CoreSink rz; SteamControllerCore rcore(raw, &rz);
+    rcore.handleState(tr.data(), 54, 1, false, 0);
+    check(rz.lt == 31 && rz.rt == 33, "a set \"Trigger dead zone\" replaces the built-in 0.13: triggers pass raw (it is applied later)");
 
     // Stick stretch
     SteamControllerConfig stretch = cfg; stretch.stickStretch = true;

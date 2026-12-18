@@ -4,6 +4,7 @@
 #include "streaming/vrrratepolicy.h"
 #include "streaming/networkgrace.h"
 #include "streaming/input/rumbleshaper.h"
+#include "streaming/input/deadzone.h"
 #include "diagnostics/diagnosticcapture.h"
 
 #include <QSettings>
@@ -71,6 +72,8 @@
 #define SER_GAMEPADPOLLTHREAD "gamepadpollthread"
 #define SER_RUMBLEFEEL "rumblefeel"
 #define SER_CONTROLLERRUMBLEINTENSITY "controllerrumbleintensity"
+#define SER_STICKOUTERDEADZONE "stickouterdeadzone"
+#define SER_TRIGGERDEADZONE "triggerdeadzone"
 #define SER_DEFAULTVER "defaultver"
 #define SER_PACKETSIZE "packetsize"
 #define SER_PYROWAVEPACE "pyrowavepacembps"
@@ -314,6 +317,8 @@ void StreamingPreferences::reload()
     }
     controllerRumbleIntensity = RumbleShaper::clampIntensity(
                 settings.value(SER_CONTROLLERRUMBLEINTENSITY, RumbleShaper::INTENSITY_DEFAULT).toInt());
+    stickOuterDeadzone = GamepadDeadzone::clampStickOuter(settings.value(SER_STICKOUTERDEADZONE, 0).toInt());
+    triggerDeadzone = GamepadDeadzone::clampTrigger(settings.value(SER_TRIGGERDEADZONE, 0).toInt());
     reverseScrollDirection = settings.value(SER_REVERSESCROLL, false).toBool();
     swapFaceButtons = settings.value(SER_SWAPFACEBUTTONS, false).toBool();
     keepAwake = settings.value(SER_KEEPAWAKE, true).toBool();
@@ -600,6 +605,8 @@ void StreamingPreferences::save()
     settings.setValue(SER_GAMEPADPOLLTHREAD, gamepadPollThread);
     settings.setValue(SER_RUMBLEFEEL, rumbleFeel);
     settings.setValue(SER_CONTROLLERRUMBLEINTENSITY, controllerRumbleIntensity);
+    settings.setValue(SER_STICKOUTERDEADZONE, stickOuterDeadzone);
+    settings.setValue(SER_TRIGGERDEADZONE, triggerDeadzone);
     settings.setValue(SER_REVERSESCROLL, reverseScrollDirection);
     settings.setValue(SER_SWAPFACEBUTTONS, swapFaceButtons);
     settings.setValue(SER_CAPTURESYSKEYS, captureSysKeysMode);
