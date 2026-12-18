@@ -1049,6 +1049,7 @@ private:
             QReadLocker lock(&m_ComputerManager->m_Lock);
             existingComputer = m_ComputerManager->m_KnownHosts.value(newComputer->uuid);
             if (existingComputer != nullptr) {
+                QReadLocker computerLock(&existingComputer->lock);
                 http.setServerCert(existingComputer->serverCert);
             }
         }
