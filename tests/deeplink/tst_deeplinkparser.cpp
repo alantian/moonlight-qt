@@ -39,6 +39,7 @@ int main()
 
     // PC names: spaces, non-ASCII, punctuation
     expectHost("Gaming%20PC", "Gaming PC", true);
+    expectHost("Gaming%C2%A0PC", QString::fromUtf8("Gaming\xC2\xA0" "PC"), true);
     expectHost("B%C3%BCro", QString::fromUtf8("B\xC3\xBC" "ro"), true);
     expectHost("%E5%AE%A2%E5%BB%B3", QString::fromUtf8("\xE5\xAE\xA2\xE5\xBB\xB3"), true);
     expectHost("Tom's%20PC%20(2)", "Tom's PC (2)", true);
@@ -73,6 +74,9 @@ int main()
     // zero-width characters and BOM (the host is echoed in error dialogs)
     expectHost("%20", QString(), false);
     expectHost("%20%20%20", QString(), false);
+    expectHost("%C2%A0", QString(), false);              // U+00A0 only
+    expectHost("%E3%80%80", QString(), false);           // U+3000 only
+    expectHost("%20%C2%A0%E2%80%83", QString(), false);  // mixed Unicode spaces
     expectHost("Gaming%E2%80%A8PC", QString(), false);   // U+2028
     expectHost("Gaming%E2%80%A9PC", QString(), false);   // U+2029
     expectHost("Gaming%E2%80%AEPC", QString(), false);   // U+202E

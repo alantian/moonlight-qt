@@ -2,6 +2,7 @@
 #include <ControllerHaptics.h>
 #include <ControllerSpeakerPcm.h>
 #include "streaming/input/axisfold.h"
+#include "streaming/input/menuclosemask.h"
 
 #include <Limelight.h>
 #include "SDL_compat.h"
@@ -67,10 +68,13 @@ void SdlInputHandler::sendGamepadState(GamepadState* state)
 {
     SDL_assert(m_GamepadMask == 0x1 || m_MultiController);
 
+    // Buttons held since the in-stream menu closed stay off the host until released
+    const int held = MenuCloseMask::visible(state->buttons, state->menuCloseMask);
+
     // Handle Select+PS as the clickpad button on PS4/5 controllers without a clickpad mapping
-    int buttons = state->buttons | state->steamHoldFlags;
+    int buttons = held | state->steamHoldFlags;
     if (state->clickpadButtonEmulationEnabled) {
-        if (state->buttons == (BACK_FLAG | SPECIAL_FLAG)) {
+        if (held == (BACK_FLAG | SPECIAL_FLAG)) {
             buttons = MISC_FLAG;
             state->emulatedClickpadButtonDown = true;
         }
@@ -91,7 +95,8 @@ void SdlInputHandler::sendGamepadState(GamepadState* state)
     if (!m_MultiController) {
         for (int i = 0; i < MAX_GAMEPADS; i++) {
             if (m_GamepadState[i].index == state->index) {
-                buttons |= m_GamepadState[i].buttons | m_GamepadState[i].steamHoldFlags;
+                buttons |= MenuCloseMask::visible(m_GamepadState[i].buttons, m_GamepadState[i].menuCloseMask) |
+                           m_GamepadState[i].steamHoldFlags;
                 if (lt < m_GamepadState[i].lt) {
                     lt = m_GamepadState[i].lt;
                 }
@@ -389,6 +394,10 @@ void SdlInputHandler::processControllerButton(GamepadState* state, SDL_Controlle
             break;
         }
     }
+
+    // Any later press or release of a button held when the in-stream menu closed unmasks it
+    // (closeStreamMenu() sets the mask after this, for the press that closes the menu)
+    MenuCloseMask::onButtonEvent(state->menuCloseMask, k_ButtonMap[event->button]);
 
     // While the in-stream menu is open it owns the gamepad buttons
     if (handleStreamMenuButton(state, event)) {
@@ -1700,6 +1709,7 @@ void SdlInputHandler::reannounceControllers()
             // show up there (e.g. the A that picked a resolution in the stream menu). The resync
             // in resumeSteamControllers() refills it from the controller's next report.
             state->buttons = 0;
+            state->menuCloseMask = 0;
             state->steamHoldFlags = 0;
             state->lastStartDownTime = 0;
             state->lsX = state->lsY = state->rsX = state->rsY = 0;
@@ -1713,6 +1723,7 @@ void SdlInputHandler::reannounceControllers()
             continue;
         }
         state->buttons = 0;
+        state->menuCloseMask = 0;
         state->emulatedClickpadButtonDown = false;
         state->lastStartDownTime = 0;
         state->lsX = state->lsY = state->rsX = state->rsY = 0;
@@ -1897,6 +1908,8 @@ void SdlInputHandler::applySteamControllerState(int slot, int buttonFlags, uint8
         // replays the state as is.
         m_SteamRawButtons[slot] = raw;
         state->buttons = swapped;
+        // A menu-close button let go while held back is unmasked (no release transition follows)
+        state->menuCloseMask &= swapped;
         state->steamHoldFlags = hold;
         state->lt = state->rt = 0;
         state->lsX = state->lsY = state->rsX = state->rsY = 0;
