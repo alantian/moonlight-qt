@@ -36,7 +36,14 @@ public:
 private:
     bool tryPollComputer(QNetworkAccessManager* nam, NvAddress address, bool& changed)
     {
-        NvHTTP http(address, 0, m_Computer->serverCert, !m_Computer->isNvidiaServerSoftware, nam);
+        QSslCertificate serverCert;
+        {
+            // The pairing thread may update the server certificate concurrently
+            QReadLocker lock(&m_Computer->lock);
+            serverCert = m_Computer->serverCert;
+        }
+
+        NvHTTP http(address, 0, serverCert, !m_Computer->isNvidiaServerSoftware, nam);
 
         QString serverInfo;
         try {
@@ -617,8 +624,13 @@ private:
     {
         NvPairingManager pairingManager(m_Computer);
 
+        // Don't let pair() write m_Computer->serverCert directly. Other threads (polling,
+        // the delayed host flush) read the computer concurrently, so it must only be
+        // modified while holding the computer lock for write.
+        QSslCertificate serverCert;
+
         try {
-           NvPairingManager::PairState result = pairingManager.pair(m_Computer->appVersion, m_Pin, m_Computer->serverCert);
+           NvPairingManager::PairState result = pairingManager.pair(m_Computer->appVersion, m_Pin, serverCert);
            switch (result)
            {
            case NvPairingManager::PairState::PIN_WRONG:
@@ -636,6 +648,11 @@ private:
                emit pairingCompleted(m_Computer, tr("Another pairing attempt is already in progress."));
                break;
            case NvPairingManager::PairState::PAIRED:
+               {
+                   QWriteLocker lock(&m_Computer->lock);
+                   m_Computer->serverCert = serverCert;
+               }
+
                // Persist the newly pinned server certificate for this host
                m_ComputerManager->saveHost(m_Computer);
 
