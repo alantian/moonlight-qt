@@ -323,6 +323,8 @@ void DelayedFlushThread::run() {
 
             // Finally, delete the backup copy
             settings.remove(SER_HOSTS_BACKUP);
+            settings.sync();
+            qDebug() << "Saved the host list:" << (settings.status() == QSettings::NoError ? "ok" : "error");
         }
     }
 }
@@ -620,6 +622,21 @@ signals:
     void pairingCompleted(NvComputer* computer, QString error);
 
 private:
+    static const char* pairStateName(NvPairingManager::PairState state)
+    {
+        switch (state) {
+        case NvPairingManager::PairState::PAIRED:
+            return "paired";
+        case NvPairingManager::PairState::PIN_WRONG:
+            return "wrong PIN";
+        case NvPairingManager::PairState::FAILED:
+            return "failed";
+        case NvPairingManager::PairState::ALREADY_IN_PROGRESS:
+            return "already in progress";
+        }
+        return "unknown";
+    }
+
     void run()
     {
         NvPairingManager pairingManager(m_Computer);
@@ -631,6 +648,7 @@ private:
 
         try {
            NvPairingManager::PairState result = pairingManager.pair(m_Computer->appVersion, m_Pin, serverCert);
+           qInfo() << "Pairing finished with result" << pairStateName(result);
            switch (result)
            {
            case NvPairingManager::PairState::PIN_WRONG:
@@ -655,13 +673,16 @@ private:
 
                // Persist the newly pinned server certificate for this host
                m_ComputerManager->saveHost(m_Computer);
+               qInfo() << "Pinned the server certificate and queued saving the host list";
 
                emit pairingCompleted(m_Computer, nullptr);
                break;
            }
         } catch (const GfeHttpResponseException& e) {
+            qWarning() << "Pairing failed with a host error:" << e.toQString();
             emit pairingCompleted(m_Computer, tr("GeForce Experience returned error: %1").arg(e.toQString()));
         } catch (const QtNetworkReplyException& e) {
+            qWarning() << "Pairing failed with a network error:" << e.toQString();
             emit pairingCompleted(m_Computer, e.toQString());
         }
     }
