@@ -301,6 +301,7 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
                        prefs.steamControllerGrips == StreamingPreferences::SCG_OFF ? SteamControllerConfig::GripsOff :
                        SteamControllerConfig::GripsPaddles;
         config.stickStretch = prefs.steamControllerStickStretch;
+        config.rawTriggers = GamepadDeadzone::clampTrigger(prefs.triggerDeadzone) > 0;
         config.hapticBoostDb = prefs.steamControllerHapticBoost;
         config.hapticPulseScalePercent = prefs.steamControllerHapticPulseScale;
         config.hapticMasterGainDb = prefs.steamControllerHapticMasterGain;

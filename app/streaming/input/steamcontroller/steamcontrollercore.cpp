@@ -26,8 +26,8 @@ short toWireStick(float v) {
     if (r < -0x7FFF) r = -0x7FFF;
     return (short)r;
 }
-uint8_t toWireTrigger(float v) {
-    if (v <= TRIGGER_DEADZONE) return 0;
+uint8_t toWireTrigger(float v, float deadzone) {
+    if (v <= deadzone) return 0;
     int t = (int)(v * 0xFF);
     return (uint8_t)(t > 255 ? 255 : t);
 }
@@ -174,7 +174,8 @@ void SteamControllerCore::handleState(const uint8_t* p, int size, int offset, bo
         m_ReportedLeftStickY = leftStickY;
         m_ReportedRightStickX = rightStickX;
         m_ReportedRightStickY = rightStickY;
-        m_Sink->steamState(flags, toWireTrigger(leftTrigger), toWireTrigger(rightTrigger),
+        const float triggerDeadzone = m_Config.rawTriggers ? 0.0f : TRIGGER_DEADZONE;
+        m_Sink->steamState(flags, toWireTrigger(leftTrigger, triggerDeadzone), toWireTrigger(rightTrigger, triggerDeadzone),
                            toWireStick(leftStickX), toWireStick(-leftStickY),
                            toWireStick(rightStickX), toWireStick(-rightStickY));
     }
