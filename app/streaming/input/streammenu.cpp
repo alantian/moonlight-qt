@@ -17,6 +17,7 @@
 // with the new values for this stream only (Session::requestStreamSettingsChange).
 
 #include "input.h"
+#include "streaming/input/menuclosemask.h"
 #include "streaming/input/steamcontroller/steamcontrollerhost.h"
 
 #include "streaming/hostruntimecontrol.h"
@@ -182,12 +183,18 @@ void SdlInputHandler::closeStreamMenu()
     }
     m_StreamMenuOpen = false;
     m_StreamMenuPage = StreamMenuPage::Main;
+    // The buttons held now (the A, B or combo that closed the menu) were the menu's: none reaches
+    // the host with a later state of the pad (a stick move, another button, the Steam resync
+    // below) until it is released and pressed again.
+    for (int i = 0; i < MAX_GAMEPADS; i++) {
+        m_GamepadState[i].menuCloseMask = MenuCloseMask::onMenuClosed(m_GamepadState[i].buttons);
+    }
 #if HAVE_STEAM_CONTROLLER_DRIVER
     if (m_SteamHost != nullptr) {
         SteamControllerHost::notifyStreamMenu(false);
         // The host got a neutral state when the menu opened: each Steam slot's next state (the
-        // links resend it now) is taken as is and sent, so a button, stick or trigger held
-        // through the menu is down on the host again.
+        // links resend it now) is taken as is and sent, so a stick or trigger held through the
+        // menu is back on the host (buttons held now stay masked until released, as above).
         for (int i = 0; i < MAX_GAMEPADS; i++) {
             if (m_GamepadState[i].steamOwned) {
                 m_SteamResync[i] = true;

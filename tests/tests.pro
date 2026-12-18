@@ -14,6 +14,7 @@ SUBDIRS = \
     deeplink \
     gamepadgrace \
     gamepadpollthread \
+    menuclosemask \
     networkgrace \
     penmath \
     poweractions \
