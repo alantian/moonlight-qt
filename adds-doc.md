@@ -420,7 +420,8 @@ gamepad and take effect at the start of the next stream.
   near the edge.
 - **Trigger dead zone** (0% to 30%): light presses up to the setting read as released, and the rest of
   the travel is stretched so a full pull still sends full. Raise it if a resting trigger presses by
-  itself (a "ghost" trigger in a game).
+  itself (a "ghost" trigger in a game). With the Steam Controller (2026) driver, a set value
+  replaces that controller's built-in 13% trigger dead zone (0% keeps the 13%).
 
 To check it, open a gamepad tester on the host (for example the controller page in Steam's settings):
 with the stick held against the rim, the axis should read full once the outer dead zone is above the
