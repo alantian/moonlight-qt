@@ -2706,7 +2706,7 @@ Flickable {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 5000
                     ToolTip.visible: hovered
-                    ToolTip.text: qsTr("How long a stream waits when the network goes silent, for example while Wi-Fi roams between access points or a VPN changes paths. The picture freezes until the network returns. Off ends the stream after 10 seconds without contact. Longer waits only help if the host waits that long too: raise its client timeout (ping_timeout in Sunshine/Vibeshine) as well.")
+                    ToolTip.text: qsTr("How long a stream waits when the network goes silent, for example while Wi-Fi roams between access points or a VPN changes paths. The picture freezes until the network returns. Off ends the stream after 10 seconds without contact. Longer waits only help if the host waits that long too: raise its Ping Timeout and, on Vibeshine, its Control Peer Timeout as well.")
                 }
             }
         }

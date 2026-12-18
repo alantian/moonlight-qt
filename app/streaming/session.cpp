@@ -495,7 +495,7 @@ void Session::displayTerminationError(int errorCode)
         QString message = tr("Connection terminated") + "\n\n" +
                           tr("Error code: %1").arg(errorCode, hexError ? 8 : 0, hexError ? 16 : 10, QChar('0'));
         if (NetworkGrace::mayHaveGivenUp(m_Preferences->networkDropGrace, errorCode)) {
-            message = tr("The connection stayed silent for longer than the %1-second wait set in \"Wait through network dropouts\", or the host ended the session. If the host gave up first, raise its own client timeout (ping_timeout) as well.")
+            message = tr("The connection stayed silent for longer than the %1-second wait set in \"Wait through network dropouts\", or the host ended the session. If the host gave up first, raise its Ping Timeout and, on Vibeshine, its Control Peer Timeout as well.")
                           .arg(m_Preferences->networkDropGrace) + "\n\n" + message;
         }
         emit displayLaunchError(message);

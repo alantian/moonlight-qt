@@ -3,7 +3,7 @@
 // "Wait through network dropouts": how long a running stream waits for a silent network (a Wi-Fi
 // roam or dropout, a VPN moving to another path) before it ends. Off by default, which keeps
 // moonlight-common-c's own 10 second control peer timeout. Only the client side is covered: the
-// host ends the session after its own timeout (Sunshine/Vibeshine ping_timeout, 10 s by default).
+// host ends the session after its own timeouts (ping_timeout; on Vibeshine also control_peer_timeout).
 // Port of RamazanKara/nightjar@d6e6c7d5f (NetworkGrace.java).
 namespace NetworkGrace {
 

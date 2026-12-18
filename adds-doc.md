@@ -585,13 +585,18 @@ through a short network outage, for example while Wi-Fi roams between access poi
 between networks. The picture freezes and input does not reach the host until the network returns;
 then the stream continues where it was, without a reconnect.
 
-The host has its own timeout and ends the session when that runs out first. In Sunshine and
-Vibeshine this is **Ping Timeout** (`ping_timeout`, in milliseconds, 10000 by default; Web UI
-**Configuration > Network**, or e.g. `ping_timeout = 30000` in `sunshine.conf`). Set it at least as
-long as the wait you choose here, otherwise the host drops the session after 10 seconds and
-Moonlight waits for nothing (with auto-reconnect on, a longer wait then only delays the reconnect).
-For waits above 30 seconds on Vibeshine, also raise `control_peer_timeout` (its control connection
-gives up after at most 30 seconds by default).
+**The host must wait too.** The host has its own timeouts and ends the session when they run out first; with their
+defaults it drops a silent client after about 5 to 10 seconds, so without raising them this setting changes nothing.
+Set them (in milliseconds) at least as long as the wait you choose here:
+
+- **Vibeshine:** **Ping Timeout** (`ping_timeout`, 10000 by default) *and* **Control Peer Timeout**
+  (`control_peer_timeout`, 0 by default) in the Web UI under **Configuration > Network**, or e.g.
+  `ping_timeout = 30000` and `control_peer_timeout = 30000` in its config file. With Control Peer Timeout left at 0
+  the host's control connection gives up after about 5 seconds of silence.
+- **Sunshine v2026.1214 or newer:** **Ping Timeout** (`ping_timeout`, Configuration > Network) is enough.
+  Older Sunshine releases drop a silent client after about 5 seconds whatever Ping Timeout says.
+
+Otherwise Moonlight waits for nothing (with auto-reconnect on, a longer wait then only delays the reconnect).
 
 If the wait runs out, the error says "The connection stayed silent for longer than the N-second
 wait set in "Wait through network dropouts", or the host ended the session". With [debug
