@@ -8,6 +8,7 @@
 #include "videocallbacks.h"
 #include "settings/streamingpreferences.h"
 #include "streaming/streamutils.h"
+#include "streaming/networkgrace.h"
 #ifdef Q_OS_DARWIN
 #include <CoreFoundation/CoreFoundation.h>
 #include <QElapsedTimer>
@@ -491,8 +492,13 @@ void Session::displayTerminationError(int errorCode)
 
         // We'll assume large errors are hex values
         bool hexError = qAbs(errorCode) > 1000;
-        emit displayLaunchError(tr("Connection terminated") + "\n\n" +
-                                tr("Error code: %1").arg(errorCode, hexError ? 8 : 0, hexError ? 16 : 10, QChar('0')));
+        QString message = tr("Connection terminated") + "\n\n" +
+                          tr("Error code: %1").arg(errorCode, hexError ? 8 : 0, hexError ? 16 : 10, QChar('0'));
+        if (NetworkGrace::mayHaveGivenUp(m_Preferences->networkDropGrace, errorCode)) {
+            message = tr("The connection stayed silent for longer than the %1-second wait set in \"Wait through network dropouts\", or the host ended the session. If the host gave up first, raise its own client timeout (ping_timeout) as well.")
+                          .arg(m_Preferences->networkDropGrace) + "\n\n" + message;
+        }
+        emit displayLaunchError(message);
         break;
     }
 }
@@ -3344,6 +3350,18 @@ bool Session::startConnectionAsync(const ReconnectBudget* budget)
         steamSettingsCallback = SteamControllerHost::clSteamSettings;
     }
 #endif
+    // Wait through network dropouts: a longer control peer timeout (0 keeps common-c's 10 s).
+    // Set before every start, reconnects included, so a changed setting never lingers.
+    {
+        int graceMs = NetworkGrace::nativeMilliseconds(m_Preferences->networkDropGrace);
+        if (graceMs > 0) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "Wait through network dropouts: %d s",
+                        m_Preferences->networkDropGrace);
+        }
+        LiSetNetworkGracePeriodMs(graceMs);
+    }
+
     if (budget && budget->stopped()) {
         return false;
     }

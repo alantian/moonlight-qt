@@ -267,6 +267,7 @@ public:
     Q_PROPERTY(bool keepAwake MEMBER keepAwake NOTIFY keepAwakeChanged)
     Q_PROPERTY(bool uiGamepadNavigation MEMBER uiGamepadNavigation NOTIFY uiGamepadNavigationChanged)
     Q_PROPERTY(bool autoReconnect MEMBER autoReconnect NOTIFY autoReconnectChanged)
+    Q_PROPERTY(int networkDropGrace MEMBER networkDropGrace NOTIFY networkDropGraceChanged)
     Q_PROPERTY(CaptureSysKeysMode captureSysKeysMode MEMBER captureSysKeysMode NOTIFY captureSysKeysModeChanged)
     Q_PROPERTY(bool steamControllerDriver MEMBER steamControllerDriver NOTIFY steamControllerChanged)
     Q_PROPERTY(bool steamControllerMotion MEMBER steamControllerMotion NOTIFY steamControllerChanged)
@@ -394,6 +395,8 @@ public:
     bool keepAwake;
     bool uiGamepadNavigation;
     bool autoReconnect;
+    // Wait through network dropouts, in seconds (0 = Off, see streaming/networkgrace.h)
+    int networkDropGrace;
     int packetSize;
     int pyroWavePaceMbps;
     bool pyroWaveHoldLastFrame;
@@ -489,6 +492,7 @@ signals:
     void keepAwakeChanged();
     void uiGamepadNavigationChanged();
     void autoReconnectChanged();
+    void networkDropGraceChanged();
     void languageChanged();
     void rendererSelectionChanged();
     void requestHostVrrChanged();

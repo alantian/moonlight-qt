@@ -14,6 +14,7 @@ SUBDIRS = \
     deeplink \
     gamepadgrace \
     gamepadpollthread \
+    networkgrace \
     penmath \
     poweractions \
     pyrowavekeepwarm \
