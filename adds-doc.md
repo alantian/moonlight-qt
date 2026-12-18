@@ -48,6 +48,7 @@ Contents:
 - [Spatial audio (macOS)](#spatial-audio-macos)
 - [Adaptive audio buffer](#adaptive-audio-buffer)
 - [Auto-reconnect](#auto-reconnect)
+- [Wait through network dropouts](#wait-through-network-dropouts)
 - [Deep links](#deep-links)
 - [Match the display's resolution and refresh rate](#match-the-displays-resolution-and-refresh-rate)
 - [Video bitrate range](#video-bitrate-range)
@@ -570,6 +571,37 @@ is still waiting for the host to answer.
 If the connection drops because the game exited on the host (for example you quit it from inside the game),
 Moonlight asks the host whether a game is still running. If none is, the stream ends like a normal game exit,
 without reconnecting and without an error message.
+
+## Wait through network dropouts
+
+**Hosts:** any host, but it only helps when the host also waits longer (see below).
+
+The setting is **Settings > Host Settings > Wait through network dropouts**: Off (10 seconds), 15, 20,
+30 or 60 seconds. It is Off by default.
+
+Normally a stream ends (or, with [auto-reconnect](#auto-reconnect), starts reconnecting) after 10
+seconds without any contact with the host. With a longer wait, Moonlight keeps the stream open
+through a short network outage, for example while Wi-Fi roams between access points or a VPN moves
+between networks. The picture freezes and input does not reach the host until the network returns;
+then the stream continues where it was, without a reconnect.
+
+**The host must wait too.** The host has its own timeouts and ends the session when they run out first; with their
+defaults it drops a silent client after about 5 to 10 seconds, so without raising them this setting changes nothing.
+Set them (in milliseconds) at least as long as the wait you choose here:
+
+- **Vibeshine:** **Ping Timeout** (`ping_timeout`, 10000 by default) *and* **Control Peer Timeout**
+  (`control_peer_timeout`, 0 by default) in the Web UI under **Configuration > Network**, or e.g.
+  `ping_timeout = 30000` and `control_peer_timeout = 30000` in its config file. With Control Peer Timeout left at 0
+  the host's control connection gives up after about 5 seconds of silence.
+- **Sunshine v2026.1214 or newer:** **Ping Timeout** (`ping_timeout`, Configuration > Network) is enough.
+  Older Sunshine releases drop a silent client after about 5 seconds whatever Ping Timeout says.
+
+Otherwise Moonlight waits for nothing (with auto-reconnect on, a longer wait then only delays the reconnect).
+
+If the wait runs out, the error says "The connection stayed silent for longer than the N-second
+wait set in "Wait through network dropouts", or the host ended the session". With [debug
+logging](#debug-logging-and-log-export) on, the log shows `Wait through network dropouts: N s` at
+the start of each connection.
 
 ## Deep links
 

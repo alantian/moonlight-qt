@@ -2648,6 +2648,66 @@ Flickable {
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("If the network connection to the host is lost mid-stream, retry resuming the game a few times before giving up. Quitting the stream or the host ending it never triggers a reconnect.")
                 }
+
+                Label {
+                    width: parent.width
+                    id: networkDropGraceTitle
+                    text: qsTr("Wait through network dropouts")
+                    font.pointSize: 12
+                    wrapMode: Text.Wrap
+                }
+
+                AutoResizingComboBox {
+                    // ignore setting the index at first, and actually set it when the component is loaded
+                    Component.onCompleted: {
+                        var saved = StreamingPreferences.networkDropGrace
+
+                        currentIndex = 0
+                        for (var i = 0; i < networkDropGraceListModel.count; i++) {
+                            if (networkDropGraceListModel.get(i).val === saved) {
+                                currentIndex = i
+                                break
+                            }
+                        }
+
+                        activated(currentIndex)
+                    }
+
+                    id: networkDropGraceComboBox
+                    textRole: "text"
+                    model: ListModel {
+                        id: networkDropGraceListModel
+                        ListElement {
+                            text: qsTr("Off (10 seconds)")
+                            val: 0
+                        }
+                        ListElement {
+                            text: qsTr("15 seconds")
+                            val: 15
+                        }
+                        ListElement {
+                            text: qsTr("20 seconds")
+                            val: 20
+                        }
+                        ListElement {
+                            text: qsTr("30 seconds")
+                            val: 30
+                        }
+                        ListElement {
+                            text: qsTr("60 seconds")
+                            val: 60
+                        }
+                    }
+                    // ::onActivated must be used, as it only listens for when the index is changed by a human
+                    onActivated : {
+                        StreamingPreferences.networkDropGrace = networkDropGraceListModel.get(currentIndex).val
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("How long a stream waits when the network goes silent, for example while Wi-Fi roams between access points or a VPN changes paths. The picture freezes until the network returns. Off ends the stream after 10 seconds without contact. Longer waits only help if the host waits that long too: raise its Ping Timeout and, on Vibeshine, its Control Peer Timeout as well.")
+                }
             }
         }
 

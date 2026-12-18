@@ -251,6 +251,7 @@ HEADERS += \
     streaming/input/rumbleroute.h \
     streaming/input/controllermodel.h \
     streaming/input/gamepadgrace.h \
+    streaming/networkgrace.h \
     streaming/input/gamepadpollthread.h \
     streaming/input/steamcontroller/steamcontrollerhost.h \
     streaming/input/steamcontroller/steamcontrollerinput.h \

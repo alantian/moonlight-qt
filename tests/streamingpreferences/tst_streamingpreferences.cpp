@@ -74,6 +74,7 @@ private slots:
         QVERIFY(!p->stylusAsPen);  // opt-in native pen input (Windows)
         QCOMPARE(p->virtualDisplayScale, 100);
         QCOMPARE(p->videoCodecConfig, StreamingPreferences::VCC_AUTO);
+        QCOMPARE(p->networkDropGrace, 0);  // Wait through network dropouts: Off
     }
 
     // Revision 1 made "DualSense waveform haptics" default off. save() writes every key, so a
@@ -221,6 +222,33 @@ private slots:
             values.insert(QStringLiteral("virtualdisplayscale"), stored);
         }
         QCOMPARE(load(values)->virtualDisplayScale, expected);
+    }
+
+    // Wait through network dropouts: Off / 15 / 20 / 30 / 60 s; anything else is Off.
+    void networkDropGraceStored_data()
+    {
+        QTest::addColumn<QVariant>("stored");
+        QTest::addColumn<int>("expected");
+        QTest::newRow("unset") << QVariant() << 0;
+        QTest::newRow("15") << QVariant(15) << 15;
+        QTest::newRow("20") << QVariant(20) << 20;
+        QTest::newRow("30") << QVariant(30) << 30;
+        QTest::newRow("60") << QVariant(60) << 60;
+        QTest::newRow("not offered") << QVariant(45) << 0;
+        QTest::newRow("negative") << QVariant(-30) << 0;
+        QTest::newRow("garbage") << QVariant(QStringLiteral("long")) << 0;
+    }
+    void networkDropGraceStored()
+    {
+        QFETCH(QVariant, stored);
+        QFETCH(int, expected);
+        QVariantMap values;
+        if (stored.isValid()) {
+            values.insert(QStringLiteral("networkdropgrace"), stored);
+        }
+        QCOMPARE(load(values)->networkDropGrace, expected);
+        m_Prefs->save();
+        QCOMPARE(QSettings().value(QStringLiteral("networkdropgrace")).toInt(), expected);
     }
 
     // unlockbitrate is a superseded key kept for upstream merges: it never changes the

@@ -2,6 +2,7 @@
 #include "pyrowavecalibrationpolicy.h"
 #include "utils.h"
 #include "streaming/vrrratepolicy.h"
+#include "streaming/networkgrace.h"
 #include "streaming/input/rumbleshaper.h"
 #include "diagnostics/diagnosticcapture.h"
 
@@ -99,6 +100,7 @@
 #define SER_KEEPAWAKE "keepawake"
 #define SER_UIGAMEPADNAV "uigamepadnav"
 #define SER_AUTORECONNECT "autoreconnect"
+#define SER_NETWORKDROPGRACE "networkdropgrace"
 #define SER_LANGUAGE "language"
 #define SER_RENDERER "renderer"
 #define SER_REQUESTHOSTVRR "requesthostvrr"
@@ -317,6 +319,7 @@ void StreamingPreferences::reload()
     keepAwake = settings.value(SER_KEEPAWAKE, true).toBool();
     uiGamepadNavigation = settings.value(SER_UIGAMEPADNAV, true).toBool();
     autoReconnect = settings.value(SER_AUTORECONNECT, true).toBool();
+    networkDropGrace = NetworkGrace::normalizeSeconds(settings.value(SER_NETWORKDROPGRACE, 0).toInt());
     enableHdr = settings.value(SER_HDR, false).toBool();
     requestHostVrr = settings.value(SER_REQUESTHOSTVRR, false).toBool();
     clientName = settings.value(SER_CLIENTNAME, QString()).toString();
@@ -603,6 +606,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_KEEPAWAKE, keepAwake);
     settings.setValue(SER_UIGAMEPADNAV, uiGamepadNavigation);
     settings.setValue(SER_AUTORECONNECT, autoReconnect);
+    settings.setValue(SER_NETWORKDROPGRACE, networkDropGrace);
     settings.setValue(SER_STEAMCONTROLLERDRIVER, steamControllerDriver);
     settings.setValue(SER_STEAMCONTROLLERMOTION, steamControllerMotion);
     settings.setValue(SER_STEAMCONTROLLERSPLITPADS, steamControllerSplitPads);
