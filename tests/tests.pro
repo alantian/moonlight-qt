@@ -11,6 +11,7 @@ SUBDIRS = \
     axisfold \
     capability \
     controllermodel \
+    deadzone \
     deeplink \
     gamepadgrace \
     gamepadpollthread \

@@ -3402,6 +3402,60 @@ Flickable {
                     ToolTip.text: qsTr("Scales controller and trigger rumble after Rumble feel. 100% is original strength; 0% turns it off. Does not change native DualSense haptics.")
                 }
 
+                // Stick outer dead zone and trigger dead zone: same names, ranges and wording on
+                // every client (after RamazanKara/nightjar); both off (0%) by default
+                Label {
+                    width: parent.width
+                    id: stickOuterDeadzoneTitle
+                    text: qsTr("Stick outer dead zone: %1%").arg(stickOuterDeadzoneSlider.value)
+                    font.pointSize: 12
+                    wrapMode: Text.Wrap
+                }
+
+                Slider {
+                    id: stickOuterDeadzoneSlider
+                    width: Math.min(parent.width, 400)
+                    from: 0
+                    to: 50
+                    stepSize: 1
+                    snapMode: "SnapAlways"
+                    value: StreamingPreferences.stickOuterDeadzone
+                    onMoved: {
+                        StreamingPreferences.stickOuterDeadzone = value
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Reaches full stick deflection before the physical edge. Raise it if a worn stick falls short of full speed at the rim; it leaves less room for fine aim near the edge, so leave it at 0% otherwise.")
+                }
+
+                Label {
+                    width: parent.width
+                    id: triggerDeadzoneTitle
+                    text: qsTr("Trigger dead zone: %1%").arg(triggerDeadzoneSlider.value)
+                    font.pointSize: 12
+                    wrapMode: Text.Wrap
+                }
+
+                Slider {
+                    id: triggerDeadzoneSlider
+                    width: Math.min(parent.width, 400)
+                    from: 0
+                    to: 30
+                    stepSize: 1
+                    snapMode: "SnapAlways"
+                    value: StreamingPreferences.triggerDeadzone
+                    onMoved: {
+                        StreamingPreferences.triggerDeadzone = value
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Ignores light trigger presses; the rest of the travel is stretched so a full pull still sends full. Raise it if a resting trigger presses by itself. Games can add their own dead zone on top.")
+                }
+
                 CheckBox {
                     id: steamControllerCheck
                     hoverEnabled: true

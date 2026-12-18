@@ -7,6 +7,7 @@
 #include "dualsensetriggers.h"
 #include "rumbleshaper.h"
 #include "gamepadgrace.h"
+#include "deadzone.h"
 
 #include <QVector>
 
@@ -374,6 +375,8 @@ private:
     bool m_SwapMouseButtons;
     bool m_ReverseScrollDirection;
     bool m_SwapFaceButtons;
+    int m_StickOuterDeadzone;
+    int m_TriggerDeadzone;
 
     bool m_NeedsManualCaptureOnLeave;
     bool m_MouseWasInVideoRegion;
