@@ -119,6 +119,9 @@ typedef struct _DECODER_PARAMETERS {
     // Opt-in GPU upscaling (NVIDIA RTX VSR / Intel VPE on D3D11VA,
     // high-quality libplacebo upscaler on Vulkan). Default off.
     bool enableVideoSuperResolution = false;
+    // Fractional V-Sync: fixed V-sync pacing holds each frame for a whole number
+    // of refreshes on a display at 2-4x the stream rate. Default off.
+    bool fractionalVsync = false;
     bool testOnly;
 } DECODER_PARAMETERS, *PDECODER_PARAMETERS;
 

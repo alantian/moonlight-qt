@@ -2075,6 +2075,30 @@ Flickable {
                 }
 
                 CheckBox {
+                    id: fractionalVsyncCheck
+                    width: parent.width
+                    hoverEnabled: true
+                    text: qsTr("Fractional V-Sync")
+                    font.pointSize: 12
+                    // Applies to the fixed frame pacer, which has V-sync sources on
+                    // Windows and Wayland only.
+                    visible: Qt.platform.os !== "osx"
+                    enabled: StreamingPreferences.enableVsync && StreamingPreferences.framePacing
+                    checked: StreamingPreferences.fractionalVsync
+                    onToggled: {
+                        StreamingPreferences.fractionalVsync = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 10000
+                    ToolTip.visible: hovered
+                    ToolTip.text: enabled ?
+                                      qsTr("On a display at 2 to 4 times the stream's frame rate (60 FPS on 120 Hz), shows every frame for the same number of refreshes, so motion stays even. It adds a few milliseconds of delay; turn it on if motion judders with V-Sync.") + "\n\n" +
+                                      qsTr("Not used while VRR pacing is active. Windows and Linux (Wayland) only.") :
+                                      qsTr("Fractional V-Sync requires V-Sync and Frame pacing.")
+                }
+
+                CheckBox {
                     id: ultraLowLatencyVrrCheck
                     width: parent.width
                     hoverEnabled: true

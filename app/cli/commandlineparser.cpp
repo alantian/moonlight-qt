@@ -376,6 +376,7 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
     parser.addToggleOption("audio-on-host", "audio on host PC");
     parser.addToggleOption("frame-pacing", "frame pacing");
     parser.addToggleOption("video-super-resolution", "GPU video super resolution upscaling");
+    parser.addToggleOption("fractional-vsync", "fractional V-Sync (even frame cadence at 2-4x refresh)");
     parser.addToggleOption("mute-on-focus-loss", "mute audio when Moonlight window loses focus");
     parser.addToggleOption("adaptive-audio-buffer", "adaptive audio buffer (more audio latency after a network stall, fewer crackles)");
     parser.addToggleOption("background-gamepad", "background gamepad input");
@@ -508,6 +509,9 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
 
     // Resolve --video-super-resolution and --no-video-super-resolution options
     preferences->videoSuperResolution = parser.getToggleOptionValue("video-super-resolution", preferences->videoSuperResolution);
+
+    // Resolve --fractional-vsync and --no-fractional-vsync options
+    preferences->fractionalVsync = parser.getToggleOptionValue("fractional-vsync", preferences->fractionalVsync);
 
     // Resolve --mute-on-focus-loss and --no-mute-on-focus-loss options
     preferences->muteOnFocusLoss = parser.getToggleOptionValue("mute-on-focus-loss", preferences->muteOnFocusLoss);

@@ -622,7 +622,8 @@ bool Session::chooseDecoder(StreamingPreferences::VideoDecoderSelection vds,
                             [[maybe_unused]] bool* effectiveVrr, bool smoothVrrFrameTiming,
                             bool gamescopeMailbox, int vrrLatencyMode, bool gamescopeRepaint,
                             VrrTimingOptions vrrTimingOptions, bool ultraLowLatencyVrr,
-                            bool enableVideoSuperResolution)
+                            bool enableVideoSuperResolution,
+                            bool fractionalVsync)
 {
     DECODER_PARAMETERS params = {};
 
@@ -651,6 +652,7 @@ bool Session::chooseDecoder(StreamingPreferences::VideoDecoderSelection vds,
     params.smoothVrrFrameTiming = smoothVrrFrameTiming;
     params.vrrDisplayRefreshHz = vrrDisplayRefreshHz;
     params.enableVideoSuperResolution = enableVideoSuperResolution && !testOnly;
+    params.fractionalVsync = fractionalVsync && !testOnly;
     params.testOnly = testOnly;
     params.vds = vds;
     params.renderer = renderer;
@@ -1088,6 +1090,7 @@ void Session::snapshotPresentationSettings(SDL_Window* window)
     m_PresentationSettings.gamescopeMailbox = false; // Retired Mailbox experiment.
     m_PresentationSettings.smoothVrrFrameTiming = m_Preferences->smoothVrrFrameTiming;
     m_PresentationSettings.videoSuperResolution = m_Preferences->videoSuperResolution;
+    m_PresentationSettings.fractionalVsync = m_Preferences->fractionalVsync;
 
     if (requestedVrr) {
         bool hasAdaptiveDisplay = true;
@@ -4148,7 +4151,8 @@ void Session::exec()
                                m_PresentationSettings.gamescopeRepaint,
                                m_PresentationSettings.vrrTimingOptions,
                                m_PresentationSettings.enableVrr && m_PresentationSettings.ultraLowLatencyVrr,
-                               m_PresentationSettings.videoSuperResolution)) {
+                               m_PresentationSettings.videoSuperResolution,
+                               m_PresentationSettings.fractionalVsync)) {
                 SDL_UnlockMutex(m_DecoderLock);
                 SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                              "Failed to recreate decoder after reset");

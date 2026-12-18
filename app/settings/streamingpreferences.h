@@ -235,6 +235,7 @@ public:
     Q_PROPERTY(bool absoluteTouchMode MEMBER absoluteTouchMode NOTIFY absoluteTouchModeChanged)
     Q_PROPERTY(bool framePacing MEMBER framePacing NOTIFY framePacingChanged)
     Q_PROPERTY(bool videoSuperResolution MEMBER videoSuperResolution NOTIFY videoSuperResolutionChanged)
+    Q_PROPERTY(bool fractionalVsync MEMBER fractionalVsync NOTIFY fractionalVsyncChanged)
     Q_PROPERTY(bool connectionWarnings MEMBER connectionWarnings NOTIFY connectionWarningsChanged)
     Q_PROPERTY(bool hideVrrBufferWarnings MEMBER hideVrrBufferWarnings NOTIFY hideVrrBufferWarningsChanged)
     Q_PROPERTY(bool configurationWarnings MEMBER configurationWarnings NOTIFY configurationWarningsChanged)
@@ -366,6 +367,7 @@ public:
     // Opt-in GPU upscaling: NVIDIA RTX VSR / Intel VPE on D3D11VA,
     // EWA Lanczos upscaling in the libplacebo Vulkan renderer.
     bool videoSuperResolution;
+    bool fractionalVsync;
     bool connectionWarnings;
     bool hideVrrBufferWarnings;
     bool configurationWarnings;
@@ -471,6 +473,7 @@ signals:
     void windowModeChanged();
     void framePacingChanged();
     void videoSuperResolutionChanged();
+    void fractionalVsyncChanged();
     void connectionWarningsChanged();
     void hideVrrBufferWarningsChanged();
     void pyroWaveHoldLastFrameChanged();

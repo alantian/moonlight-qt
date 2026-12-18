@@ -39,6 +39,7 @@ Contents:
 - [PyroWave codec](#pyrowave-codec)
 - [PyroWave link calibration](#pyrowave-link-calibration)
 - [VRR frame pacing](#vrr-frame-pacing)
+- [Fractional V-Sync](#fractional-v-sync)
 - [Video Super Resolution](#video-super-resolution)
 - [DualSense haptics and speaker audio](#dualsense-haptics-and-speaker-audio)
 - [Rumble feel and intensity](#rumble-feel-and-intensity)
@@ -364,6 +365,28 @@ More settings appear once **VRR** is ticked:
 Changes to the timing settings and to Reduce judder take effect after you reconnect the stream. To
 check that VRR pacing is active, open the [stats overlay](#stats-overlay-and-frametime-graph): it
 shows the VRR buffer and pacing lines, and the frametime graph becomes available.
+
+## Fractional V-Sync
+
+**Hosts:** any host. Windows and Linux (Wayland); not shown on macOS.
+
+For a display that refreshes at 2, 3 or 4 times the stream's frame rate, such as a 60 FPS stream
+on a 120 Hz, 180 Hz or 240 Hz display. Without it, a frame that arrives a little early can replace
+the previous one after a single refresh, so frames alternate between 1 and 3 refreshes and motion
+judders slightly.
+
+1. In **Settings > Basic Settings**, tick **V-Sync** and **Frame pacing**. **Fractional V-Sync** is
+   greyed out without both.
+2. Tick **Fractional V-Sync**. It is off by default.
+3. Reconnect the stream if one is running.
+
+Each frame then stays on screen for exactly the same number of refreshes (two for 60 FPS on 120 Hz).
+Frames that arrive early wait for their turn, which adds a few milliseconds of delay; that is why
+it is off by default. It does nothing when the refresh rate is not such a multiple (60 FPS on 144 Hz)
+or while [VRR frame pacing](#vrr-frame-pacing) is active. To check that it is active, export the
+debug log after a stream (see [Debug logging and log export](#debug-logging-and-log-export)): it
+contains "Fractional V-Sync: holding each frame for 2 refreshes". The command-line option is
+`--fractional-vsync` / `--no-fractional-vsync`.
 
 ## Video Super Resolution
 
