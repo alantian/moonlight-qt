@@ -486,21 +486,6 @@ bool Pacer::initialize(SDL_Window* window, int maxVideoFps,
                     "Frame pacing: target %d Hz with %d FPS stream",
                     m_DisplayFps, m_MaxVideoFps);
 
-        // Fractional V-Sync only applies to this fixed-refresh path; the VRR
-        // worker returned above and never consults it.
-        m_FractionalHold = FractionalVsync::Hold(
-            FractionalVsync::refreshesPerFrame(m_DisplayFps, m_MaxVideoFps, false, fractionalVsync));
-        if (m_FractionalHold.active()) {
-            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                        "Fractional V-Sync: holding each frame for %d refreshes",
-                        m_FractionalHold.refreshes());
-        }
-        else if (fractionalVsync) {
-            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
-                        "Fractional V-Sync: inactive (%d Hz is not 2-4x the %d FPS stream)",
-                        m_DisplayFps, m_MaxVideoFps);
-        }
-
         SDL_SysWMinfo info;
         SDL_VERSION(&info.version);
         if (!SDL_GetWindowWMInfo(window, &info)) {
@@ -536,6 +521,29 @@ bool Pacer::initialize(SDL_Window* window, int maxVideoFps,
                         "Vsync source failed to initialize. Frame pacing will not be available!");
             delete m_VsyncSource;
             m_VsyncSource = nullptr;
+        }
+
+        // Fractional V-Sync only applies to this fixed-refresh path, and only
+        // when a V-sync source drives handleVsync(); the VRR worker returned
+        // above and never consults it.
+        if (fractionalVsync) {
+            const int refreshes = FractionalVsync::refreshesPerFrame(m_DisplayFps, m_MaxVideoFps,
+                                                                     false, true);
+            if (m_VsyncSource == nullptr) {
+                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                            "Fractional V-Sync: inactive (no V-sync source on this platform)");
+            }
+            else if (refreshes > 1) {
+                m_FractionalHold = FractionalVsync::Hold(refreshes);
+                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                            "Fractional V-Sync: holding each frame for %d refreshes",
+                            m_FractionalHold.refreshes());
+            }
+            else {
+                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                            "Fractional V-Sync: inactive (%d Hz is not 2-4x the %d FPS stream)",
+                            m_DisplayFps, m_MaxVideoFps);
+            }
         }
     }
     else {
