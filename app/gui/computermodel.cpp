@@ -2,7 +2,10 @@
 #include "onlinecomputerentries.h"
 #include "backend/wakeaddresses.h"
 
+#include <QSettings>
 #include <QRunnable>
+
+#define SER_LASTPCUUID "lastpcuuid"
 #include <QThreadPool>
 
 ComputerModel::ComputerModel(QObject* object)
@@ -288,6 +291,14 @@ bool ComputerModel::setExtraWakeAddresses(QString uuid, QString text)
         m_ComputerManager->setExtraWakeMacs(computer, macs);
     }
     return true;
+}
+
+void ComputerModel::setLastComputerUuid(const QString& uuid)
+{
+    QSettings settings;
+    if (settings.value(SER_LASTPCUUID).toString() != uuid) {
+        settings.setValue(SER_LASTPCUUID, uuid);
+    }
 }
 
 QString ComputerModel::generatePinString()

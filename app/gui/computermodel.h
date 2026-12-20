@@ -41,6 +41,8 @@ public:
 
     Q_INVOKABLE void deleteComputer(QString uuid);
 
+    static void setLastComputerUuid(const QString& uuid);
+
     Q_INVOKABLE QString generatePinString();
 
     Q_INVOKABLE void pairComputer(int computerIndex, QString pin);
