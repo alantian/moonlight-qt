@@ -257,6 +257,11 @@ void SteamControllerLink::writeSucceededLocked()
 bool SteamControllerLink::steamHaptic(const uint8_t* report, int length, uint64_t nowMs, int expectedGeneration)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
+    return hapticLocked(report, length, nowMs, expectedGeneration, m_RumbleHoldMs);
+}
+
+bool SteamControllerLink::hapticLocked(const uint8_t* report, int length, uint64_t nowMs, int expectedGeneration, int rumbleLifeMs)
+{
     if (m_Stopped || !m_Connected || (expectedGeneration != 0 && expectedGeneration != m_Generation) ||
             report == nullptr || length <= 0 || length != outputReportSize(report[0])) {
         return false;
@@ -273,7 +278,7 @@ bool SteamControllerLink::steamHaptic(const uint8_t* report, int length, uint64_
     if (id == OUT_RUMBLE) {
         m_HasRepeatingRumble = stopKey(copy) < 0;
         m_RepeatingRumble = copy;
-        m_RumbleDeadlineMs = m_RumbleHoldMs == 0 ? NEVER : nowMs + m_RumbleHoldMs;
+        m_RumbleDeadlineMs = rumbleLifeMs == 0 ? NEVER : nowMs + rumbleLifeMs;
         m_RumbleTickDueMs = nowMs + RUMBLE_TICK_MS;
         m_SummaryRumble++;
     }
@@ -314,7 +319,13 @@ bool SteamControllerLink::rumble(uint16_t lowFreqMotor, uint16_t highFreqMotor, 
 {
     uint8_t report[10] = {OUT_RUMBLE, 0, 0, 0, (uint8_t)lowFreqMotor, (uint8_t)(lowFreqMotor >> 8),
                           0, (uint8_t)highFreqMotor, (uint8_t)(highFreqMotor >> 8), 0};
-    return steamHaptic(report, sizeof(report), nowMs, expectedGeneration);
+    // Hosts send an ordinary rumble when its value changes, and a zero to stop it. Under the
+    // rumble hold a long rumble was cut off after half a second by default; the hold now covers
+    // only the 0x80 reports a host relays from Steam. This one lasts until the host's zero and,
+    // like an SDL pad's, HOST_RUMBLE_MAX_MS at most when the host falls silent. (As
+    // Rubylight/Nightjar does for this controller.)
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    return hapticLocked(report, sizeof(report), nowMs, expectedGeneration, HOST_RUMBLE_MAX_MS);
 }
 
 bool SteamControllerLink::setMotionRate(uint8_t motionType, uint16_t reportRateHz, int expectedGeneration)
@@ -593,7 +604,8 @@ uint64_t SteamControllerLink::service(uint64_t nowMs)
     }
     next = std::min(next, m_KeepAliveDueMs);
 
-    // Rumble hold: a non-stop 0x80 is re-sent every 40 ms until the deadline, then the motors stop.
+    // A non-stop 0x80 is re-sent every 40 ms until its deadline (the rumble hold for Steam's own
+    // report, HOST_RUMBLE_MAX_MS for an ordinary host rumble), then the motors stop.
     if (m_HasRepeatingRumble && nowMs >= m_RumbleTickDueMs) {
         if (nowMs >= m_RumbleDeadlineMs) {
             m_HasRepeatingRumble = false;

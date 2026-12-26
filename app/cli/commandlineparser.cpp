@@ -402,7 +402,7 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
     parser.addToggleOption("steam-controller-motion", "Steam Controller (2026) gyro and accelerometer");
     parser.addToggleOption("steam-controller-split-pads", "Steam Controller (2026) trackpads as DualShock touchpad halves");
     parser.addChoiceOption("steam-controller-grips", "Steam Controller (2026) grip buttons", m_SteamControllerGripsMap.keys());
-    parser.addValueOption("steam-controller-rumble-hold", "Steam Controller (2026) rumble hold in ms (0 = unlimited)");
+    parser.addValueOption("steam-controller-rumble-hold", "Steam Controller (2026) hold of Steam's own rumble reports in ms (0 = unlimited)");
     parser.addToggleOption("steam-controller-stick-stretch", "Steam Controller (2026) stick rim stretch");
     parser.addValueOption("steam-controller-haptic-boost", "Steam Controller (2026) over Bluetooth LE: dB added to Steam's pad tick/click gain (0, 6, 12, 20)");
     parser.addValueOption("steam-controller-haptic-pulse-scale", "Steam Controller (2026) over Bluetooth LE: pad slide pulse on-time in percent (100, 150, 200, 300)");

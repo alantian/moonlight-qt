@@ -690,18 +690,57 @@ static void testLink()
     st5->writes.clear(); run(m);
     check(st5->wrote(zeroDuration), "a zero-duration motor stop survives effect overload");
 
-    // Rumble hold
+    // Rumble hold (500 ms here): Steam's own 0x80 report, relayed by a host that emulates a Steam
+    // Controller, keeps the short life the hold gives it.
+    const std::vector<uint8_t> steamRumble{0x80, 0, 0, 0, 0xd2, 0x04, 0, 0x2e, 0x16, 0};
+    const std::vector<uint8_t> steamRumbleStop = motorStop();
     st5->writes.clear();
-    s5->rumble(1234, 5678, g_Now); run(m);
-    check(st5->writes.size() == 1 && st5->writes[0] == std::vector<uint8_t>{0x80, 0, 0, 0, 0xd2, 0x04, 0, 0x2e, 0x16, 0}, "host rumble becomes a 0x80 report with the speeds at bytes 4-5 and 7-8");
+    s5->steamHaptic(steamRumble.data(), (int)steamRumble.size(), g_Now); run(m);
+    check(st5->writes.size() == 1 && st5->writes[0] == steamRumble, "Steam's 0x80 rumble report is written as it came");
     g_Now += 40; run(m);
     check(st5->countWrites(0x80) == 2, "rumble refreshes at 40 ms without host reissuance");
     g_Now += 500; run(m);
     check(st5->wrote(motorStop()) && !st5->writes.empty() && st5->writes.back() == motorStop(), "the rumble hold deadline sends the motors off");
     size_t afterStop = st5->writes.size(); g_Now += 100; run(m);
     check(st5->writes.size() == afterStop, "after the hold expires nothing more is sent");
-    s5->rumble(1, 1, g_Now); run(m); g_Now += 40; s5->rumble(0, 0, g_Now); run(m); g_Now += 100; run(m);
+    s5->steamHaptic(steamRumble.data(), (int)steamRumble.size(), g_Now); run(m); g_Now += 40;
+    s5->steamHaptic(steamRumbleStop.data(), (int)steamRumbleStop.size(), g_Now); run(m); g_Now += 100; run(m);
     check(st5->writes.back() == motorStop() && st5->writes.size() == afterStop + 2, "a host stop ends the hold immediately");
+
+    // Ordinary host rumble (ConnListenerRumble). Hosts send it when the value changes and a zero
+    // to stop it, so it lasts until that zero: the hold above does not cut it off. A host
+    // that falls silent is bounded at 30 s, as SDL_GameControllerRumble(..., 30000) bounds an SDL pad.
+    st5->writes.clear();
+    s5->rumble(1234, 5678, g_Now); run(m);
+    check(st5->writes.size() == 1 && st5->writes[0] == std::vector<uint8_t>{0x80, 0, 0, 0, 0xd2, 0x04, 0, 0x2e, 0x16, 0}, "host rumble becomes a 0x80 report with the speeds at bytes 4-5 and 7-8");
+    for (int i = 0; i < 50; i++) { g_Now += 40; run(m); }
+    check(st5->countWrites(0x80) == 51 && !st5->wrote(motorStop()),
+          "one host rumble is still refreshed every 40 ms after 2 s, four times the Steam report hold");
+    s5->rumble(0, 0, g_Now); run(m);
+    check(st5->writes.back() == motorStop() && st5->countWrites(0x80) == 52, "the host's zero stops an ordinary rumble at once");
+    size_t afterZero = st5->writes.size(); g_Now += 200; run(m);
+    check(st5->writes.size() == afterZero, "nothing is refreshed after the host's zero");
+    st5->writes.clear();
+    s5->rumble(1, 2, g_Now); run(m);
+    for (int i = 0; i < 749; i++) { g_Now += 40; run(m); }      // 29.96 s
+    check(st5->countWrites(0x80) == 750 && !st5->wrote(motorStop()), "a rumble the host never stops is refreshed for just under 30 s");
+    g_Now += 40; run(m);                                          // 30 s
+    check(st5->writes.back() == motorStop() && st5->countWrites(0x80) == 751, "30 s after the host's last word the motors are stopped");
+    size_t afterCap = st5->writes.size(); g_Now += 1000; run(m);
+    check(st5->writes.size() == afterCap, "after the 30 s limit nothing more is sent");
+    // Whichever kind came last decides how long the rumble lives.
+    st5->writes.clear();
+    s5->rumble(3, 4, g_Now); run(m);
+    s5->steamHaptic(steamRumble.data(), (int)steamRumble.size(), g_Now); run(m);
+    g_Now += 540; run(m);
+    check(st5->writes.back() == motorStop(), "a Steam rumble report that replaces an ordinary rumble keeps its short hold");
+    st5->writes.clear();
+    s5->steamHaptic(steamRumble.data(), (int)steamRumble.size(), g_Now); run(m);
+    s5->rumble(3, 4, g_Now); run(m);
+    for (int i = 0; i < 25; i++) { g_Now += 40; run(m); }      // 1 s
+    check(!st5->wrote(motorStop()) && st5->writes.back() == (std::vector<uint8_t>{0x80, 0, 0, 0, 3, 0, 0, 4, 0, 0}),
+          "an ordinary rumble that replaces a Steam rumble report outlives the hold");
+    s5->rumble(0, 0, g_Now); run(m);
 
     // A tolerated transfer failure must not discard a motor-stop command.
     std::vector<uint8_t> stop = pulse(0, 0);
@@ -820,12 +859,25 @@ static void testWired()
     check(logCount("Steam Controller usb (USB slot 0): firmware build") == 1, "the wired attribute line says usb");
     check(ws->capabilities() == (LI_CCAP_ANALOG_TRIGGERS | LI_CCAP_RUMBLE | LI_CCAP_TOUCHPAD | LI_CCAP_BATTERY_STATE | LI_CCAP_GRIP_SENSE | LI_CCAP_STICK_TOUCH
           | LI_CCAP_STEAM_HAPTIC | LI_CCAP_SC26_BUTTONS | LI_CCAP_STEAM_ATTRIBUTES), "the wired link's capabilities follow its configuration (split pads, no motion)");
-    // Unlimited hold: the rumble repeats until the host stops it
-    wi->writes.clear(); ws->rumble(100, 200, g_Now); run(m);
+    // Unlimited hold: Steam's rumble report repeats until the host stops it
+    const std::vector<uint8_t> wiredSteamRumble{0x80, 0, 0, 0, 100, 0, 0, 200, 0, 0};
+    const std::vector<uint8_t> wiredSteamStop = motorStop();
+    wi->writes.clear(); ws->steamHaptic(wiredSteamRumble.data(), (int)wiredSteamRumble.size(), g_Now); run(m);
     for (int i = 0; i < 100; i++) { g_Now += 40; run(m); }
     check(wi->countWrites(0x80) == 101 && !wi->wrote(motorStop()), "rumble hold 0 repeats the effect indefinitely");
+    for (int i = 0; i < 800; i++) { g_Now += 40; run(m); }
+    check(wi->countWrites(0x80) == 901 && !wi->wrote(motorStop()), "with hold 0 a Steam rumble report is still repeated after 36 s");
+    ws->steamHaptic(wiredSteamStop.data(), (int)wiredSteamStop.size(), g_Now); run(m); g_Now += 200; run(m);
+    check(wi->writes.back() == motorStop() && wi->countWrites(0x80) == 902, "the host's stop ends an unlimited hold");
+    // The ordinary host rumble has its own 30 s limit, whatever the hold setting says.
+    wi->writes.clear(); ws->rumble(100, 200, g_Now); run(m);
+    for (int i = 0; i < 100; i++) { g_Now += 40; run(m); }
+    check(wi->countWrites(0x80) == 101 && !wi->wrote(motorStop()), "an ordinary rumble is refreshed until the host stops it");
+    for (int i = 0; i < 650; i++) { g_Now += 40; run(m); }
+    check(wi->writes.back() == motorStop() && wi->countWrites(0x80) == 751, "with hold 0 an ordinary rumble still ends at 30 s");
+    wi->writes.clear(); ws->rumble(100, 200, g_Now); run(m);
     ws->rumble(0, 0, g_Now); run(m); g_Now += 200; run(m);
-    check(wi->writes.back() == motorStop() && wi->countWrites(0x80) == 102, "the host's stop ends an unlimited hold");
+    check(wi->writes.back() == motorStop() && wi->countWrites(0x80) == 2, "the host's zero stops an ordinary rumble with hold 0");
 
     // A transient first settings failure must not permanently skip the one-time attributes.
     FakeTransport rio;
@@ -1631,6 +1683,46 @@ static void testReconnectOutputSchedule()
     }
 }
 
+// An ordinary host rumble that is still running ends with the controller's link and with the
+// stream, over every connection, and is not refreshed afterwards.
+static void testOrdinaryRumbleEnds()
+{
+    for (uint16_t product : {PRODUCT_WIRED, PRODUCT_PUCK, PRODUCT_BLE}) {
+        FakeTransport io;
+        io.add("rumble", product, product == PRODUCT_PUCK ? 2 : 0, VENDOR_USAGE_PAGE);
+        Events events;
+        SteamControllerConfig config;
+        SteamControllerManager manager(io, config, 500, &events);
+        run(manager);
+        auto link = manager.links()[0];
+        auto device = io.state("rumble");
+        input(*link, state(0x45)); run(manager);
+        device->writes.clear();
+        link->rumble(100, 200, g_Now); run(manager);
+        for (int i = 0; i < 50; i++) { g_Now += 40; run(manager); }
+        check(device->countWrites(0x80) == 51 && !device->wrote(motorStop()), "an ordinary rumble is refreshed for 2 s on this connection");
+        // The controller goes away (stale state): the refresh ends with its generation.
+        g_Now += 3000; link->checkStale(g_Now);
+        size_t afterLoss = device->writes.size();
+        g_Now += 200; run(manager);
+        check(!link->connected() && device->writes.size() == afterLoss, "a controller that is gone gets no further rumble refresh");
+        input(*link, state(0x45)); run(manager);
+        g_Now += 200; run(manager);
+        check(link->connected() && device->countWrites(0x80) == 51, "the old rumble does not resume on the reconnected controller");
+        // Stream end: the stop sequence turns the motors off and nothing follows it.
+        device->writes.clear();
+        link->rumble(100, 200, g_Now); run(manager);
+        g_Now += 40; run(manager);
+        manager.stop(g_Now);
+        size_t afterStop = device->writes.size();
+        int stops = 0;
+        for (auto& w : device->writes) if (w == motorStop()) stops++;
+        g_Now += 1000;
+        check(device->countWrites(0x80) == 3 && stops == 1 && device->writes.size() == afterStop && !link->rumble(100, 200, g_Now),
+              "the end of the stream stops a running ordinary rumble and accepts no new one");
+    }
+}
+
 // The three Bluetooth LE haptic knobs (ported from the Android BLE driver): off by default, and
 // never applied to a USB or puck link in the same session.
 static void testBleHapticKnobs()
@@ -2013,6 +2105,7 @@ int main()
         testBle();
         testBleHapticKnobs();
         testReconnectOutputSchedule();
+        testOrdinaryRumbleEnds();
         testSamePathCollections();
     }
     catch (const std::exception& ex) {
