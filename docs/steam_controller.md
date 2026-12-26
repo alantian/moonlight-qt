@@ -95,8 +95,22 @@ and replug (or re-pair) the device. If `steam-devices` / `game-devices-udev` or 
 node. A log line `Steam Controller: cannot open hidrawN ... check the hidraw permissions
 (udev rule)` means the rule is missing.
 
-**Windows and macOS** need nothing: the vendor collection has no kernel service and is opened
-through SDL's hidapi, over USB and over Bluetooth LE alike.
+**Windows** needs nothing: the vendor collection has no kernel service and is opened through
+SDL's hidapi, over USB and over Bluetooth LE alike.
+
+**macOS (Input Monitoring).** The controller also acts as a keyboard and mouse (lizard mode), and
+macOS lets an application open such a device only with the user's Input Monitoring permission.
+Without it the open fails and the controller never appears in the stream. Allow Moonlight under
+System Settings > Privacy & Security > Input Monitoring, then quit and reopen Moonlight. The first
+time an open is refused during a stream Moonlight says so in the log and asks macOS to show its
+permission prompt (once per run; macOS itself prompts only once per application, after that the
+switch in System Settings is the only way):
+
+```
+Steam Controller: cannot open <path> (product 0x1303, interface -1); check the hidraw permissions (udev rule) on Linux, or System Settings > Privacy & Security > Input Monitoring on macOS
+Steam Controller: macOS did not let Moonlight open <path>: Input Monitoring is not allowed yet for Moonlight. ...
+Steam Controller: asked macOS for Input Monitoring access: not granted (answer the prompt, or allow Moonlight in System Settings)
+```
 
 ## Preferences (Settings, Gamepad Settings)
 
@@ -167,15 +181,17 @@ sleep or out of range vanishes as a HID device and is dropped (or after 3 s with
 report). Steam must not be running on the client: it opens the same HID device and sends its
 own settings and haptics.
 
-**Windows and macOS** list one HID path per top-level collection of the Bluetooth device, with
-no USB interface number (`interface -1`); the vendor collection is the one on usage page
-`0xff00`, as over USB, and the other collections (keyboard, mouse) are refused by the feature
-report 1 probe. **Linux** exposes one `hidraw` node per Bluetooth controller through `uhid`
-(interface 0 or -1), which needs the udev rule above; SDL's hidapi lists that one node once per
-top-level collection (keyboard and mouse first, the vendor collection on usage page `0xff00`
-last), and the driver takes the vendor entry. If the stack lists no `0xff00` entry and the probe
+**Windows** lists one HID path per top-level collection of the Bluetooth device, with no USB
+interface number (`interface -1`); the vendor collection is the one on usage page `0xff00`, as
+over USB, and the other collections (keyboard, mouse) are refused by the feature report 1 probe.
+**Linux** exposes one `hidraw` node per Bluetooth controller through `uhid` (interface 0 or -1),
+which needs the udev rule above; SDL's hidapi lists that one node once per top-level collection
+(keyboard and mouse first, the vendor collection on usage page `0xff00` last), and the driver
+takes the vendor entry. **macOS** also has one HID device per Bluetooth controller, and often
+lists it on usage page `0x0001` (Generic Desktop) instead of `0xff00`; it needs the Input
+Monitoring permission above. On Linux and macOS, if no `0xff00` entry is listed and the probe
 goes unanswered, the node is still kept as the controller (`kept as the Bluetooth LE
-controller's only hidraw node`) and the link settings line then says whether feature reports
+controller's only HID node`) and the link settings line then says whether feature reports
 work on that stack. A node that is probed and refused is logged (`did not answer a feature
 report 1 read; not the vendor collection`), so a silent scan means nothing was enumerated:
 check `ls -l /dev/hidraw*` and the udev rule, and that the controller is connected in `bluetoothctl`.
@@ -298,7 +314,8 @@ Android regression harness, the real unit's 0x83/0xF2/0xAE replies, the connect 
 keep-alive cadence, output queue rules (replace, coalesce, evict, strike, retire), rumble hold,
 hot-plug 0x79/0x46, stale-state disconnect, device loss, the stop sequence, attribute delivery
 per arrival, feedback generations, and the Bluetooth LE transport: enumeration of 0x1303 with
-interface -1/0, 0x45 input, STEAM_SETTINGS in the capabilities and transport BLE in the
+interface -1/0 (and each platform's rule for a node that does not answer the probe), 0x45 input,
+STEAM_SETTINGS in the capabilities and transport BLE in the
 attributes, byte identity of the connect/keep-alive/attribute/stop frames with USB, the settings
 relay (reserved ids, exact frames, 0x8E, the 16-slot settings class under a haptic burst, the
 registry path) and the three haptic knobs' arithmetic and clamps. No hardware or SDL is needed:

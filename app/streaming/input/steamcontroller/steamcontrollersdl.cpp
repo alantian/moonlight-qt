@@ -7,7 +7,46 @@
 
 #include <chrono>
 
+#ifdef __APPLE__
+#include <IOKit/hidsystem/IOHIDLib.h>
+#include <atomic>
+#endif
+
 namespace {
+
+#ifdef __APPLE__
+// macOS only. Opening a HID device that also has keyboard or mouse collections (the Steam
+// Controller's lizard mode has both) needs the user's Input Monitoring permission; without it
+// the open fails and the controller never appears. On a failed open, when that permission is
+// what is missing: say where it lives, and ask macOS to show its prompt. Both once per run: the
+// system prompts once per application, afterwards only System Settings can grant it. The request
+// runs on its own thread so that a prompt can never hold up the driver's service thread.
+// Follows RamazanKara's Nightjar desktop client (GPL-3.0-only): steam_controller_2026/hid.rs
+// and stream/macos_activity.m in client/protocol/desktop-media (nightjar#336).
+void explainInputMonitoring(const char* path)
+{
+    const IOHIDAccessType access = IOHIDCheckAccess(kIOHIDRequestTypeListenEvent);
+    if (access == kIOHIDAccessTypeGranted) {
+        // Some other reason; the manager's "cannot open" line stands.
+        return;
+    }
+    static std::atomic<bool> s_Explained{false};
+    if (s_Explained.exchange(true)) {
+        return;
+    }
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                "Steam Controller: macOS did not let Moonlight open %s: Input Monitoring is %s for Moonlight. "
+                "The controller also acts as a keyboard and mouse, so macOS wants this permission before any application may open it. "
+                "Allow Moonlight under System Settings > Privacy & Security > Input Monitoring, then quit and reopen Moonlight",
+                path, access == kIOHIDAccessTypeDenied ? "denied" : "not allowed yet");
+    std::thread([] {
+        const bool granted = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent);
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Steam Controller: asked macOS for Input Monitoring access: %s",
+                    granted ? "granted" : "not granted (answer the prompt, or allow Moonlight in System Settings)");
+    }).detach();
+}
+#endif
 
 void sdlLog(int level, const char* message)
 {
@@ -61,7 +100,12 @@ public:
     std::unique_ptr<SteamHidDevice> open(const SteamHidDeviceInfo& info) override
     {
         SDL_hid_device* device = SDL_hid_open_path(info.path.c_str(), 0);
-        if (!device) return nullptr;
+        if (!device) {
+#ifdef __APPLE__
+            explainInputMonitoring(info.path.c_str());
+#endif
+            return nullptr;
+        }
         return std::unique_ptr<SteamHidDevice>(new SdlDevice(device));
     }
 };

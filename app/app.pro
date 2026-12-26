@@ -242,6 +242,7 @@ HEADERS += \
     streaming/input/dualsensehid.h \
     streaming/input/dualsensebtaudio.h \
     streaming/input/steamcontroller/steamcontrollerprotocol.h \
+    streaming/input/steamcontroller/steamcontrollerplatform.h \
     streaming/input/steamcontroller/steamcontrollerattributes.h \
     streaming/input/steamcontroller/steamcontrollercore.h \
     streaming/input/steamcontroller/steamcontrollerlink.h \

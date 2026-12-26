@@ -1823,7 +1823,7 @@ static void testSamePathCollections()
     run(manager2);
     check(manager2.links().size() == 1 && manager2.links()[0]->isBle()
           && has(logLine("opened hidraw14"), "Bluetooth LE node, feature report 1 read unanswered) as Bluetooth LE slot 0")
-          && !logLine("kept as the Bluetooth LE controller's only hidraw node").empty(),
+          && !logLine("kept as the Bluetooth LE controller's only HID node").empty(),
           "the keep policy keeps a Bluetooth LE node whose probe is unanswered, and says so");
     manager2.stop(0);
     // Windows/macOS policy (the default): the same node is a collection that did not answer and
@@ -1838,7 +1838,7 @@ static void testSamePathCollections()
     run(manager3);
     check(manager3.links().empty()
           && has(logLine(": hidraw15 (product 0x1303, interface -1, usage page 0x0001) did not answer"), "not the vendor collection, left alone until it is re-enumerated")
-          && logLine("kept as the Bluetooth LE controller's only hidraw node").empty(),
+          && logLine("kept as the Bluetooth LE controller's only HID node").empty(),
           "the default policy rejects the same unanswered Bluetooth LE node");
     manager3.stop(0);
     FakeTransport io4;
@@ -1851,6 +1851,68 @@ static void testSamePathCollections()
     check(manager4.links().empty() && !logLine(": if0 (product 0x1302, interface 0, usage page 0x0001) did not answer").empty(),
           "the keep policy applies to Bluetooth LE nodes only; an unanswered USB collection is still rejected");
     manager4.stop(0);
+
+    // The platform defaults (what the runner passes). macOS lists one HID device per Bluetooth LE
+    // controller, with usage page 0x0001 (Generic Desktop) as often as 0xFF00 (nightjar#324): it
+    // is kept like Linux's single hidraw node. USB and puck nodes are never kept on any platform.
+    check(SteamControllerConfig::keepsUnansweredBleNodes(ClientPlatform::Linux)
+          && !SteamControllerConfig::keepsUnansweredBleNodes(ClientPlatform::Windows)
+          && !SteamControllerConfig::keepsUnansweredBleNodes(ClientPlatform::Other)
+          && !SteamControllerConfig{}.keepUnansweredBleNodes,
+          "Linux keeps an unanswered Bluetooth LE node by default; Windows and unknown platforms do not");
+    check(SteamControllerConfig::keepsUnansweredBleNodes(ClientPlatform::MacOS),
+          "macOS keeps an unanswered Bluetooth LE node by default");
+    struct PlatformRun { size_t links = 0; bool ble = false, keptLine = false, usbRejected = false, puckRejected = false, oddOpened = false; };
+    auto runPlatform = [](ClientPlatform platform) {
+        FakeTransport io;
+        io.add("bt/controller", PRODUCT_BLE, -1, 0x0001);   // the controller's one node, Generic Desktop
+        io.add("bt/odd", PRODUCT_BLE, 1, 0x0001);           // no Bluetooth HID device has interface 1
+        io.add("usb/if0", PRODUCT_WIRED, 0, 0x0001);
+        io.add("puck/if2", PRODUCT_PUCK, 2, 0x0001);
+        io.probeFails = {"bt/controller", "usb/if0", "puck/if2"};
+        g_Log.clear();
+        Events events;
+        SteamControllerConfig cfg;
+        cfg.keepUnansweredBleNodes = SteamControllerConfig::keepsUnansweredBleNodes(platform);
+        SteamControllerManager manager(io, cfg, 500, &events);
+        run(manager);
+        PlatformRun r;
+        auto links = manager.links();
+        r.links = links.size();
+        r.ble = links.size() == 1 && links[0]->isBle() && links[0]->info().path == "bt/controller";
+        r.keptLine = has(logLine("opened bt/controller"), "usage page 0x0001; Bluetooth LE node, feature report 1 read unanswered) as Bluetooth LE slot 0")
+                     && !logLine("bt/controller (product 0x1303, usage page 0x0001) did not answer a feature report 1 read; kept as the Bluetooth LE controller's only HID node").empty();
+        r.usbRejected = !logLine("usb/if0 (product 0x1302, interface 0, usage page 0x0001) did not answer").empty() && !io.state("usb/if0")->open;
+        r.puckRejected = !logLine("puck/if2 (product 0x1304, interface 2, usage page 0x0001) did not answer").empty() && !io.state("puck/if2")->open;
+        for (const auto& path : io.opened) r.oddOpened |= path == "bt/odd";
+        manager.stop(0);
+        return r;
+    };
+    PlatformRun macRun = runPlatform(ClientPlatform::MacOS);
+    check(macRun.links == 1 && macRun.ble && macRun.keptLine,
+          "macOS: a Bluetooth LE node on usage page 0x0001 whose probe is unanswered is kept as the controller, and said so");
+    check(macRun.usbRejected && macRun.puckRejected && !macRun.oddOpened,
+          "macOS: unanswered USB and puck collections are still rejected, and a Bluetooth node with interface 1 is not a candidate");
+    PlatformRun winRun = runPlatform(ClientPlatform::Windows);
+    check(winRun.links == 0 && !winRun.keptLine && winRun.usbRejected && winRun.puckRejected && !winRun.oddOpened
+          && !logLine("bt/controller (product 0x1303, interface -1, usage page 0x0001) did not answer").empty(),
+          "Windows: the same unanswered Bluetooth LE collection is rejected, as before");
+    PlatformRun linuxRun = runPlatform(ClientPlatform::Linux);
+    check(linuxRun.links == 1 && linuxRun.ble && linuxRun.keptLine && linuxRun.usbRejected && linuxRun.puckRejected && !linuxRun.oddOpened,
+          "Linux: the unanswered Bluetooth LE node is kept and USB and puck collections are rejected, as before");
+    // A macOS node on 0x0001 that does answer needs no policy: it is opened by the probe, without the warning.
+    FakeTransport io5;
+    io5.add("bt/answers", PRODUCT_BLE, -1, 0x0001);
+    g_Log.clear();
+    Events events5;
+    SteamControllerConfig macCfg;
+    macCfg.keepUnansweredBleNodes = SteamControllerConfig::keepsUnansweredBleNodes(ClientPlatform::MacOS);
+    SteamControllerManager manager5(io5, macCfg, 500, &events5);
+    run(manager5);
+    check(manager5.links().size() == 1 && has(logLine("opened bt/answers"), "usage page 0x0001; accepted a feature report 1 read) as Bluetooth LE slot 0")
+          && logLine("kept as the Bluetooth LE controller's only HID node").empty(),
+          "macOS: a Bluetooth LE node on usage page 0x0001 that answers the probe is opened by it");
+    manager5.stop(0);
 }
 
 // The scan (enumerate, open, probe) runs without the manager mutex, so the main thread's find()
