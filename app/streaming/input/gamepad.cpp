@@ -288,7 +288,7 @@ void SdlInputHandler::handleMouseEmulationTick(int slot)
     }
 
     GamepadState* gamepad = &m_GamepadState[slot];
-    if (gamepad->controller == nullptr || gamepad->mouseEmulationTimer == 0) {
+    if ((!gamepad->steamOwned && gamepad->controller == nullptr) || gamepad->mouseEmulationTimer == 0) {
         return;
     }
 
@@ -1902,6 +1902,10 @@ void SdlInputHandler::handleSteamControllerInput()
             if (slot < 0) {
                 break;
             }
+            if (st.touch) {
+                SteamControllerHost::sendTouch(*batch.link, batch.generation, st);
+                continue;
+            }
             applySteamControllerState(slot, st.buttonFlags, st.lt, st.rt, st.lsX, st.lsY, st.rsX, st.rsY, unfocused);
         }
     }
@@ -1922,6 +1926,7 @@ bool SdlInputHandler::steamControllerCancelPressed()
             continue;
         }
         for (const SteamControllerHost::InputState& st : batch.states) {
+            if (st.touch) continue;
             const int raw = SteamControllerInput::buttons(st.buttonFlags);
             // Focus is ignored: the reconnect loop handles no focus events, so the registry's
             // focus state may be stale; any B/Back press cancels.

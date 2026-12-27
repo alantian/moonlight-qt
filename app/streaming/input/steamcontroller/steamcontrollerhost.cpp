@@ -242,8 +242,12 @@ static void applySuppression(Registry& r, bool suppress)
     if (r.suppressed == suppress) return;
     r.suppressed = suppress;
     if (!r.alive || r.suspended) return;
-    for (const Entry& e : r.entries) {
+    for (Entry& e : r.entries) {
         if (!e.announced) continue;
+        // Discard stale reports at either edge. The next report resynchronizes
+        // the host on regain and emits fresh DOWNs for held contacts.
+        e.pending.clear();
+        e.posted = false;
         if (suppress) {
             // A button, stick or finger held across the focus change must not stay down on the
             // host: neutral state, and every touch of both pads cancelled.
@@ -349,6 +353,50 @@ void SteamControllerHost::linkDisconnected(SteamControllerLink& link, int genera
     pushEvent(link, generation, LinkDisconnected);
 }
 
+// Under the registry lock. Controller and touch packets travel through the
+// same queue so a delayed SDL wake cannot reorder reports across samples.
+static void queueInput(Entry* e, const SteamControllerHost::InputState& state)
+{
+    auto& pending = e->pending;
+    if (!pending.empty() && !state.touch && !pending.back().touch &&
+        pending.back().buttonFlags == state.buttonFlags) {
+        pending.back() = state;
+    }
+    else {
+        if (pending.size() >= SteamControllerHost::MAX_QUEUED_STATES) {
+            auto move = std::find_if(pending.begin(), pending.end(), [](const auto& item) {
+                return item.touch && item.eventType == LI_TOUCH_EVENT_MOVE;
+            });
+            if (move != pending.end()) pending.erase(move);
+            else if (state.touch && state.eventType == LI_TOUCH_EVENT_MOVE) return;
+            else if (std::any_of(pending.begin(), pending.end(), [](const auto& item) { return item.touch; })) {
+                // Even contact transitions have filled the queue. Cancel both
+                // pads and force the next sample to reconstruct all state.
+                pending.clear();
+                SteamControllerHost::InputState cancel;
+                cancel.touch = true;
+                cancel.eventType = LI_TOUCH_EVENT_CANCEL_ALL;
+                pending.push_back(cancel);
+                cancel.pad = 1;
+                pending.push_back(cancel);
+                e->link->requestInputReset();
+                if (state.touch) return;
+            }
+            else pending.pop_back();
+        }
+        pending.push_back(state);
+    }
+    const uint64_t now = SteamController::nowMs();
+    if (!e->posted || now - e->postedAtMs >= SteamControllerHost::INPUT_EVENT_REPOST_MS) {
+        e->posted = true;
+        e->postedAtMs = now;
+        SDL_Event event = {};
+        event.type = SDL_USEREVENT;
+        event.user.code = SDL_CODE_STEAM_CONTROLLER_INPUT;
+        SDL_PushEvent(&event);   // thread safe; the SDL event queue lock is a leaf
+    }
+}
+
 void SteamControllerHost::linkState(SteamControllerLink& link, int generation, int buttonFlags, uint8_t lt, uint8_t rt,
                                     short lsX, short lsY, short rsX, short rsY)
 {
@@ -364,21 +412,7 @@ void SteamControllerHost::linkState(SteamControllerLink& link, int generation, i
     state.buttonFlags = buttonFlags;
     state.lt = lt; state.rt = rt;
     state.lsX = lsX; state.lsY = lsY; state.rsX = rsX; state.rsY = rsY;
-    if (!e->pending.empty() && (e->pending.back().buttonFlags == buttonFlags || e->pending.size() >= MAX_QUEUED_STATES)) {
-        e->pending.back() = state;   // sticks/triggers only: the newest position is enough
-    }
-    else {
-        e->pending.push_back(state);
-    }
-    const uint64_t now = SteamController::nowMs();
-    if (!e->posted || now - e->postedAtMs >= INPUT_EVENT_REPOST_MS) {
-        e->posted = true;
-        e->postedAtMs = now;
-        SDL_Event event = {};
-        event.type = SDL_USEREVENT;
-        event.user.code = SDL_CODE_STEAM_CONTROLLER_INPUT;
-        SDL_PushEvent(&event);   // thread safe; the SDL event queue lock is a leaf
-    }
+    queueInput(e, state);
 }
 
 void SteamControllerHost::linkTouch(SteamControllerLink& link, int generation, uint8_t touchpadIndex, uint8_t eventType,
@@ -386,9 +420,27 @@ void SteamControllerHost::linkTouch(SteamControllerLink& link, int generation, u
 {
     Registry& r = registry();
     std::lock_guard<std::mutex> lock(r.mutex);
+    Entry* e = r.alive ? r.find(link, generation) : nullptr;
+    if (!e || r.suppressed || r.suspended) return;
+    InputState state;
+    state.touch = true;
+    state.pad = touchpadIndex;
+    state.eventType = eventType;
+    state.pointer = pointerId;
+    state.x = x;
+    state.y = y;
+    state.pressure = pressure;
+    queueInput(e, state);
+}
+
+void SteamControllerHost::sendTouch(const SteamControllerLink& link, int generation, const InputState& state)
+{
+    Registry& r = registry();
+    std::lock_guard<std::mutex> lock(r.mutex);
     int number = r.alive ? r.numberFor(link, generation) : -1;
     if (number < 0 || r.suppressed || r.suspended) return;
-    LiSendControllerTouchEvent2((uint8_t)number, eventType, touchpadIndex, pointerId, x, y, pressure);
+    LiSendControllerTouchEvent2((uint8_t)number, state.eventType, state.pad, state.pointer,
+                                state.x, state.y, state.pressure);
 }
 
 void SteamControllerHost::linkMotion(SteamControllerLink& link, int generation, uint8_t motionType, float x, float y, float z)

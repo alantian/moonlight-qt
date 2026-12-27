@@ -452,6 +452,14 @@ void SdlInputHandler::notifyFocusLost()
     // Raw HID gamepad input follows the background gamepad preference like SDL's pads.
     if (m_SteamHost != nullptr) {
         SteamControllerHost::notifyWindowFocus(false, m_BackgroundGamepad);
+        if (!m_BackgroundGamepad) {
+            releaseAllEmulatedMouseButtons();
+            for (int i = 0; i < MAX_GAMEPADS; ++i) {
+                if (m_GamepadState[i].steamOwned) {
+                    applySteamControllerState(i, 0, 0, 0, 0, 0, 0, 0, true);
+                }
+            }
+        }
     }
 #endif
 }
