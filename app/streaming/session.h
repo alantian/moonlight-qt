@@ -2,6 +2,7 @@
 
 #include <QMap>
 #include <QSemaphore>
+#include <atomic>
 #include <QQuickWindow>
 
 #include <Limelight.h>
@@ -255,7 +256,7 @@ private:
     SDL_Window* m_Window;
     IVideoDecoder* m_VideoDecoder;
     SDL_mutex* m_DecoderLock;
-    bool m_AudioMuted;
+    std::atomic_bool m_AudioMuted;
     Uint32 m_FullScreenFlag;
     QQuickWindow* m_QtWindow;
     bool m_UnexpectedTermination;
