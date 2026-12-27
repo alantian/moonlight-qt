@@ -12,3 +12,6 @@
 	path = moonlight-pyrowave
 	url = https://github.com/alantian/moonlight-pyrowave.git
 	branch = vibe
+[submodule "mini-sps-patcher/mini-sps-patcher"]
+	path = mini-sps-patcher/mini-sps-patcher
+	url = https://github.com/cgutman/mini-sps-patcher.git

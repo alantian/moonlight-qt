@@ -119,7 +119,7 @@ public:
         NVLL_VERBOSE
     };
 
-    explicit NvHTTP(NvAddress address, uint16_t httpsPort, QSslCertificate serverCert, bool useTrueUid, QNetworkAccessManager* nam = nullptr);
+    explicit NvHTTP(NvAddress address, uint16_t httpsPort, QSslCertificate serverCert, bool useTrueUid, QNetworkAccessManager* nam = nullptr, bool preferHttps = false);
 
     explicit NvHTTP(NvComputer* computer, QNetworkAccessManager* nam = nullptr);
 
@@ -172,6 +172,7 @@ public:
 
     void setServerCert(QSslCertificate serverCert);
     void setReconnectBudget(const ReconnectBudget* budget) { m_ReconnectBudget = budget; }
+    void setPreferHttps(bool preferHttps);
     void setAddress(NvAddress address);
     void setHttpsPort(uint16_t port);
     void setTrueUid(bool useTrueUid);
@@ -278,5 +279,6 @@ private:
     const ReconnectBudget* m_ReconnectBudget = nullptr;
     QNetworkAccessManager* m_Nam;
     QSslCertificate m_ServerCert;
+    bool m_PreferHttps;
     bool m_UseTrueUid;
 };

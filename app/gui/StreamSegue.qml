@@ -78,11 +78,12 @@ Item {
 
     function quitStarting()
     {
-        // Avoid the push transition animation
-        var component = Qt.createComponent("QuitSegue.qml")
-        stackView.replace(stackView.currentItem, component.createObject(stackView, {"appName": appName}), StackView.Immediate)
+        // Reuse this segue view so we stay alive until sessionFinished() fires
+        stageText = qsTranslate("QuitSegue", "Quitting %1...").arg(appName)
+        stageSpinner.visible = true
+        stageLabel.visible = true
 
-        // Show the Qt window again to show quit segue
+        // Show the Qt window again to show quit status
         window.visible = true
     }
 
@@ -119,20 +120,22 @@ Item {
         }
     }
 
-    function sessionReadyForDeletion()
-    {
-        // Garbage collect the Session object since it's pretty heavyweight
-        // and keeps other libraries (like SDL_TTF) around until it is deleted.
-        session = null
-        gc()
-    }
-
     StackView.onDeactivating: {
         // Show the toolbar again when popped off the stack
         toolBar.visible = true
 
         // Re-enable GUI gamepad usage now
         SdlGamepadKeyNavigation.enable()
+
+        // Disconnect signals from the Session object
+        if (session) {
+            session.stageStarting.disconnect(stageStarting)
+            session.stageFailed.disconnect(stageFailed)
+            session.connectionStarted.disconnect(connectionStarted)
+            session.displayLaunchError.disconnect(displayLaunchError)
+            session.quitStarting.disconnect(quitStarting)
+            session.sessionFinished.disconnect(sessionFinished)
+        }
     }
 
     StackView.onActivated: {
@@ -146,7 +149,6 @@ Item {
         session.displayLaunchError.connect(displayLaunchError)
         session.quitStarting.connect(quitStarting)
         session.sessionFinished.connect(sessionFinished)
-        session.readyForDeletion.connect(sessionReadyForDeletion)
 
         // Ensure the SystemProperties async thread is finished,
         // since it may currently be using the SDL video subsystem
@@ -190,7 +192,6 @@ Item {
             // The decoder maximum also caps a resolution taken from the display
             if (!session.initialize(window, SystemProperties.maximumResolution)) {
                 sessionFinished(0);
-                sessionReadyForDeletion();
                 return;
             }
 
@@ -237,6 +238,7 @@ Item {
             id: stageLabel
             height: stageSpinner.height
             text: stageText
+            textFormat: Text.PlainText
             font.pointSize: 20
             verticalAlignment: Text.AlignVCenter
 

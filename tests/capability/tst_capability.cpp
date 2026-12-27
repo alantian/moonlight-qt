@@ -6,8 +6,8 @@
 
 #include <Limelight.h>
 
-// Only NvHTTP::startApp() and IdentityManager's credential generation (both never
-// called here: no request is made) need moonlight-common-c.
+// These offline capability vectors never start a stream, generate credentials
+// or verify a peer certificate. Keep those common-c entry points inert.
 extern "C" const char* LiGetLaunchUrlQueryParameters(void)
 {
     return "";
@@ -19,6 +19,16 @@ extern "C" PCLIENT_KEYPAIR LiGenerateClientKeyPair(const CLIENT_KEYPAIR_CONFIG*)
 }
 
 extern "C" void LiFreeClientKeyPair(PCLIENT_KEYPAIR)
+{
+}
+
+extern "C" int LiComputeServerIdentityFromCert(const char*, const char*, uint16_t, PSERVER_IDENTITY* identity)
+{
+    *identity = nullptr;
+    return LI_SID_FAILED;
+}
+
+extern "C" void LiFreeServerIdentity(PSERVER_IDENTITY)
 {
 }
 

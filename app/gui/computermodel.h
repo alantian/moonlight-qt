@@ -23,7 +23,8 @@ class ComputerModel : public QAbstractListModel
         StatusUnknownRole,
         ServerSupportedRole,
         DetailsRole,
-        SleepSupportedRole
+        SleepSupportedRole,
+        UuidRole
     };
 
 public:
@@ -38,7 +39,7 @@ public:
 
     virtual QHash<int, QByteArray> roleNames() const override;
 
-    Q_INVOKABLE void deleteComputer(int computerIndex);
+    Q_INVOKABLE void deleteComputer(QString uuid);
 
     Q_INVOKABLE QString generatePinString();
 
@@ -51,7 +52,7 @@ public:
     // Vibeshine power action v1 (only offered when serverinfo advertises it)
     Q_INVOKABLE bool requestHostSleep(int computerIndex, bool quitFirst = false);
 
-    Q_INVOKABLE void renameComputer(int computerIndex, QString name);
+    Q_INVOKABLE void renameComputer(QString uuid, QString name);
 
     // "Other wake addresses": the user's extra MACs for the PC (by UUID), one per line
     Q_INVOKABLE QString extraWakeAddresses(QString uuid) const;
@@ -73,13 +74,14 @@ signals:
     void hostSleepCompleted(QString computerName, QString error);
 
 private slots:
-    void handleComputerStateChanged(NvComputer* computer);
+    void handleComputerStateChanged(QSharedPointer<NvComputer> computer);
 
-    void handlePairingCompleted(NvComputer* computer, QString error);
+    void handlePairingCompleted(QSharedPointer<NvComputer> computer, QString error);
 
 private:
-    NvComputer* computerWithUuid(const QString& uuid) const;
+    QSharedPointer<NvComputer> computerWithUuid(const QString& uuid) const;
 
-    QVector<NvComputer*> m_Computers;
+    QVector<QSharedPointer<NvComputer>> m_Computers;
     ComputerManager* m_ComputerManager;
+    QString m_PairingComputerUuid;
 };

@@ -84,6 +84,7 @@ private slots:
             else {
                 qWarning() << "Giving up on resolving" << hostname() << "after repeated failures";
                 cleanup();
+                emit resolvedHost(this, m_Addresses);
             }
         }
         else {
@@ -215,7 +216,7 @@ class ComputerManager : public QObject
 {
     Q_OBJECT
 
-    friend class DeferredHostDeletionTask;
+    friend class PcMonitorThread;
     friend class PendingAddTask;
     friend class PendingPairingTask;
     friend class PendingQuitTask;
@@ -236,37 +237,36 @@ public:
 
     QString generatePinString();
 
-    void pairHost(NvComputer* computer, QString pin);
+    void pairHost(QSharedPointer<NvComputer> computer, QString pin);
 
-    void quitRunningApp(NvComputer* computer);
+    void quitRunningApp(QSharedPointer<NvComputer> computer);
 
     // quitFirst: Quit and Sleep (quit the running app via /cancel, then sleep only if that worked)
-    bool requestHostSleep(NvComputer* computer, bool quitFirst = false);
+    bool requestHostSleep(QSharedPointer<NvComputer> computer, bool quitFirst = false);
 
     // Vibeshine Disconnect Monitor/Input / Terminate tiles (see NvHTTP::performHostAction).
     // If autoConfirm is set and the host asks for the tile to be launched again to
     // confirm, that second request is sent once (the user already confirmed in our UI).
-    void performHostAction(NvComputer* computer, const NvApp& app, bool autoConfirm);
+    void performHostAction(QSharedPointer<NvComputer> computer, const NvApp& app, bool autoConfirm);
 
-    QVector<NvComputer*> getComputers();
+    QVector<QSharedPointer<NvComputer>> getComputers();
 
     // True if any known host advertises PyroWave (see NvComputer::isPyroWaveKnownAdvertised())
     Q_INVOKABLE bool hasPyroWaveHost();
 
-    // computer is deleted inside this call
-    void deleteHost(NvComputer* computer);
+    void deleteHost(QSharedPointer<NvComputer> computer);
 
-    void renameHost(NvComputer* computer, QString name);
+    void renameHost(QSharedPointer<NvComputer> computer, QString name);
 
     // "Other wake addresses" (MACs of the PC's other adapters) for Wake-on-LAN
-    void setExtraWakeMacs(NvComputer* computer, const QVector<QByteArray>& macs);
+    void setExtraWakeMacs(QSharedPointer<NvComputer> computer, const QVector<QByteArray>& macs);
 
-    void clientSideAttributeUpdated(NvComputer* computer);
+    void clientSideAttributeUpdated(QSharedPointer<NvComputer> computer);
 
 signals:
-    void computerStateChanged(NvComputer* computer);
+    void computerStateChanged(QSharedPointer<NvComputer> computer);
 
-    void pairingCompleted(NvComputer* computer, QString error);
+    void pairingCompleted(QSharedPointer<NvComputer> computer, QString error);
 
     void computerAddCompleted(QVariant success, QVariant detectedPortBlocking);
 
@@ -279,7 +279,11 @@ signals:
 private slots:
     void handleAboutToQuit();
 
-    void handleComputerStateChanged(NvComputer* computer);
+    void handleComputerStateChanged(QSharedPointer<NvComputer> computer);
+
+    void handlePairingCompleted(QSharedPointer<NvComputer> computer, QString error, quint64 attemptId);
+
+    void handleQuitAppCompleted(QSharedPointer<NvComputer> computer, QString error);
 
     void handleMdnsServiceResolved(MdnsPendingComputer* computer, QVector<QHostAddress>& addresses);
 
@@ -288,16 +292,23 @@ private:
 
     void saveHosts();
 
-    void saveHost(NvComputer* computer);
+    void saveHost(QSharedPointer<NvComputer> computer);
 
     QHostAddress getBestGlobalAddressV6(QVector<QHostAddress>& addresses);
 
-    void startPollingComputer(NvComputer* computer);
+    void startPollingComputer(QSharedPointer<NvComputer> computer);
+
+    QSharedPointer<NvComputer> findHostByServerIdLocked(const QString& serverId) const;
+
+    QSharedPointer<NvComputer> findMatchingLegacyHostLocked(const QString& legacyUuid,
+                                                            const NvAddress& address,
+                                                            uint16_t httpsPort,
+                                                            const QString& verifiedServerId) const;
 
     StreamingPreferences* m_Prefs;
     int m_PollingRef;
     QReadWriteLock m_Lock;
-    QMap<QString, NvComputer*> m_KnownHosts;
+    QMap<QString, QSharedPointer<NvComputer>> m_KnownHosts;
     QMap<QString, ComputerPollingEntry*> m_PollEntries;
     QHash<QString, NvComputer> m_LastSerializedHosts; // Protected by m_DelayedFlushMutex
     QSharedPointer<QMdnsEngine::Server> m_MdnsServer;
@@ -305,7 +316,9 @@ private:
     QVector<MdnsPendingComputer*> m_PendingResolution;
     CompatFetcher m_CompatFetcher;
     DelayedFlushThread* m_DelayedFlushThread;
-    QMutex m_DelayedFlushMutex; // Lock ordering: Must never be acquired while holding NvComputer lock
+    QMutex m_DelayedFlushMutex; // Lock ordering: Must never be acquired while holding m_Lock or NvComputer lock
     QWaitCondition m_DelayedFlushCondition;
     bool m_NeedsDelayedFlush;
+    quint64 m_NextPairingAttemptId;
+    QHash<QString, quint64> m_ActivePairingAttempts;
 };

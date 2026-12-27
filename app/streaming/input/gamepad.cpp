@@ -53,7 +53,7 @@ SdlInputHandler::findStateForGamepad(SDL_JoystickID id)
     int i;
 
     for (i = 0; i < MAX_GAMEPADS; i++) {
-        if (!m_GamepadState[i].steamOwned && m_GamepadState[i].jsId == id) {
+        if (!m_GamepadState[i].steamOwned && m_GamepadState[i].controller != nullptr && m_GamepadState[i].jsId == id) {
             SDL_assert(!m_MultiController || m_GamepadState[i].index == i);
             return &m_GamepadState[i];
         }
@@ -64,10 +64,45 @@ SdlInputHandler::findStateForGamepad(SDL_JoystickID id)
     return nullptr;
 }
 
-void SdlInputHandler::sendGamepadState(GamepadState* state)
+static int emulatedMouseButtonForControllerButton(Uint8 button)
 {
-    SDL_assert(m_GamepadMask == 0x1 || m_MultiController);
+    switch (button) {
+    case SDL_CONTROLLER_BUTTON_A:
+        return BUTTON_LEFT;
+    case SDL_CONTROLLER_BUTTON_B:
+        return BUTTON_RIGHT;
+    case SDL_CONTROLLER_BUTTON_X:
+        return BUTTON_MIDDLE;
+    case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
+        return BUTTON_X1;
+    case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
+        return BUTTON_X2;
+    default:
+        return 0;
+    }
+}
 
+static void releaseEmulatedMouseButtons(GamepadState* state)
+{
+    for (int button = BUTTON_LEFT; button <= BUTTON_X2; button++) {
+        if (state->emulatedMouseButtons & (1U << button)) {
+            LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, button);
+        }
+    }
+    state->emulatedMouseButtons = 0;
+}
+
+void SdlInputHandler::releaseAllEmulatedMouseButtons()
+{
+    for (int i = 0; i < MAX_GAMEPADS; i++) {
+        if (m_GamepadState[i].mouseEmulationTimer != 0) {
+            releaseEmulatedMouseButtons(&m_GamepadState[i]);
+        }
+    }
+}
+
+static int getGamepadButtons(GamepadState* state)
+{
     // Buttons held since the in-stream menu closed stay off the host until released
     const int held = MenuCloseMask::visible(state->buttons, state->menuCloseMask);
 
@@ -75,45 +110,65 @@ void SdlInputHandler::sendGamepadState(GamepadState* state)
     int buttons = held | state->steamHoldFlags;
     if (state->clickpadButtonEmulationEnabled) {
         if (held == (BACK_FLAG | SPECIAL_FLAG)) {
-            buttons = MISC_FLAG;
+            buttons = TOUCHPAD_FLAG;
             state->emulatedClickpadButtonDown = true;
         }
         else if (state->emulatedClickpadButtonDown) {
-            buttons &= ~MISC_FLAG;
+            buttons &= ~TOUCHPAD_FLAG;
             state->emulatedClickpadButtonDown = false;
         }
     }
 
-    unsigned char lt = state->lt;
-    unsigned char rt = state->rt;
-    short lsX = state->lsX;
-    short lsY = state->lsY;
-    short rsX = state->rsX;
-    short rsY = state->rsY;
+    return buttons;
+}
 
-    // When in single controller mode, merge all gamepad state together
-    if (!m_MultiController) {
+static void mergeStick(short& x, short& y, short otherX, short otherY)
+{
+    // Compare squared deflection in 64-bit math to avoid overflow on -32768
+    // and avoid letting minor drift on one axis override larger deflection on the other.
+    if ((int64_t)x * x + (int64_t)y * y < (int64_t)otherX * otherX + (int64_t)otherY * otherY) {
+        x = otherX;
+        y = otherY;
+    }
+}
+
+void SdlInputHandler::sendGamepadState(GamepadState* state)
+{
+    SDL_assert(m_GamepadMask == 0x1 || m_MultiController);
+
+    int buttons = 0;
+    unsigned char lt = 0;
+    unsigned char rt = 0;
+    short lsX = 0;
+    short lsY = 0;
+    short rsX = 0;
+    short rsY = 0;
+
+    if (m_MultiController) {
+        if (state->mouseEmulationTimer == 0) {
+            buttons = getGamepadButtons(state);
+            lt = state->lt;
+            rt = state->rt;
+            lsX = state->lsX;
+            lsY = state->lsY;
+            rsX = state->rsX;
+            rsY = state->rsY;
+        }
+    }
+    else {
+        // When in single controller mode, merge all active gamepad state together
         for (int i = 0; i < MAX_GAMEPADS; i++) {
-            if (m_GamepadState[i].index == state->index) {
-                buttons |= MenuCloseMask::visible(m_GamepadState[i].buttons, m_GamepadState[i].menuCloseMask) |
-                           m_GamepadState[i].steamHoldFlags;
-                if (lt < m_GamepadState[i].lt) {
-                    lt = m_GamepadState[i].lt;
-                }
-                if (rt < m_GamepadState[i].rt) {
-                    rt = m_GamepadState[i].rt;
-                }
+            GamepadState* other = &m_GamepadState[i];
+            if ((!other->steamOwned && other->controller == nullptr) || other->mouseEmulationTimer != 0) {
+                continue;
+            }
 
-                // We use abs() here instead of qAbs() for get proper integer promotion to
-                // correctly handle abs(-32768), which is not representable in a short.
-                if (abs(lsX) < abs(m_GamepadState[i].lsX) || abs(lsY) < abs(m_GamepadState[i].lsY)) {
-                    lsX = m_GamepadState[i].lsX;
-                    lsY = m_GamepadState[i].lsY;
-                }
-                if (abs(rsX) < abs(m_GamepadState[i].rsX) || abs(rsY) < abs(m_GamepadState[i].rsY)) {
-                    rsX = m_GamepadState[i].rsX;
-                    rsY = m_GamepadState[i].rsY;
-                }
+            if (other->index == state->index) {
+                buttons |= getGamepadButtons(other);
+                lt = qMax(lt, other->lt);
+                rt = qMax(rt, other->rt);
+                mergeStick(lsX, lsY, other->lsX, other->lsY);
+                mergeStick(rsX, rsY, other->rsX, other->rsY);
             }
         }
     }
@@ -216,7 +271,26 @@ void SdlInputHandler::sendGamepadBatteryState(GamepadState* state, SDL_JoystickP
 
 Uint32 SdlInputHandler::mouseEmulationTimerCallback(Uint32 interval, void *param)
 {
-    auto gamepad = reinterpret_cast<GamepadState*>(param);
+    // Push an event to the main thread to avoid racing with GamepadState updates or teardown
+    SDL_Event event = {};
+    event.type = SDL_USEREVENT;
+    event.user.code = SDL_CODE_MOUSE_EMULATION_TICK;
+    event.user.data1 = param;
+    SDL_PushEvent(&event);
+
+    return interval;
+}
+
+void SdlInputHandler::handleMouseEmulationTick(int slot)
+{
+    if (slot < 0 || slot >= MAX_GAMEPADS) {
+        return;
+    }
+
+    GamepadState* gamepad = &m_GamepadState[slot];
+    if (gamepad->controller == nullptr || gamepad->mouseEmulationTimer == 0) {
+        return;
+    }
 
     int rawX;
     int rawY;
@@ -239,14 +313,14 @@ Uint32 SdlInputHandler::mouseEmulationTimerCallback(Uint32 interval, void *param
     deltaY = qPow(rawY / 32766.0f * MOUSE_EMULATION_MOTION_MULTIPLIER, 3);
 
     // Enforce deadzones
-    deltaX = qAbs(deltaX) > MOUSE_EMULATION_DEADZONE ? deltaX - MOUSE_EMULATION_DEADZONE : 0;
-    deltaY = qAbs(deltaY) > MOUSE_EMULATION_DEADZONE ? deltaY - MOUSE_EMULATION_DEADZONE : 0;
+    deltaX = deltaX > MOUSE_EMULATION_DEADZONE ? deltaX - MOUSE_EMULATION_DEADZONE :
+             deltaX < -MOUSE_EMULATION_DEADZONE ? deltaX + MOUSE_EMULATION_DEADZONE : 0;
+    deltaY = deltaY > MOUSE_EMULATION_DEADZONE ? deltaY - MOUSE_EMULATION_DEADZONE :
+             deltaY < -MOUSE_EMULATION_DEADZONE ? deltaY + MOUSE_EMULATION_DEADZONE : 0;
 
     if (deltaX != 0 || deltaY != 0) {
         LiSendMouseMoveEvent((short)deltaX, (short)deltaY);
     }
-
-    return interval;
 }
 
 static void updateAnalogStickAxis(short& value, short newValue, bool& dirty)
@@ -339,7 +413,7 @@ void SdlInputHandler::handleControllerAxisEvent(SDL_ControllerAxisEvent* event)
                 SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                             "Unhandled controller axis: %d",
                             event->axis);
-                return;
+                break;
         }
 
         // Remove the next event to batch. Since no other controller axis event is queued
@@ -411,20 +485,10 @@ void SdlInputHandler::processControllerButton(GamepadState* state, SDL_Controlle
             state->lastStartDownTime = SDL_GetTicks();
         }
         else if (state->mouseEmulationTimer != 0) {
-            if (event->button == SDL_CONTROLLER_BUTTON_A) {
-                LiSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_LEFT);
-            }
-            else if (event->button == SDL_CONTROLLER_BUTTON_B) {
-                LiSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_RIGHT);
-            }
-            else if (event->button == SDL_CONTROLLER_BUTTON_X) {
-                LiSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_MIDDLE);
-            }
-            else if (event->button == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) {
-                LiSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_X1);
-            }
-            else if (event->button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
-                LiSendMouseButtonEvent(BUTTON_ACTION_PRESS, BUTTON_X2);
+            int emulatedButton = emulatedMouseButtonForControllerButton(event->button);
+            if (emulatedButton != 0) {
+                state->emulatedMouseButtons |= (1U << emulatedButton);
+                LiSendMouseButtonEvent(BUTTON_ACTION_PRESS, emulatedButton);
             }
             else if (event->button == SDL_CONTROLLER_BUTTON_DPAD_UP) {
                 LiSendScrollEvent(1);
@@ -446,6 +510,7 @@ void SdlInputHandler::processControllerButton(GamepadState* state, SDL_Controlle
         if (event->button == SDL_CONTROLLER_BUTTON_START) {
             if (SDL_GetTicks() - state->lastStartDownTime > MOUSE_EMULATION_LONG_PRESS_TIME) {
                 if (state->mouseEmulationTimer != 0) {
+                    releaseEmulatedMouseButtons(state);
                     SDL_RemoveTimer(state->mouseEmulationTimer);
                     state->mouseEmulationTimer = 0;
 
@@ -454,10 +519,11 @@ void SdlInputHandler::processControllerButton(GamepadState* state, SDL_Controlle
                     Session::get()->notifyMouseEmulationMode(false);
                 }
                 else if (m_GamepadMouse) {
-                    // Send the start button up event to the host, since we won't do it below
-                    sendGamepadState(state);
+                    void* slotParam = (void*)(uintptr_t)(state - m_GamepadState);
+                    state->mouseEmulationTimer = SDL_AddTimer(MOUSE_EMULATION_POLLING_INTERVAL, SdlInputHandler::mouseEmulationTimerCallback, slotParam);
 
-                    state->mouseEmulationTimer = SDL_AddTimer(MOUSE_EMULATION_POLLING_INTERVAL, SdlInputHandler::mouseEmulationTimerCallback, state);
+                    // Send a neutral state for this gamepad before suppressing updates
+                    sendGamepadState(state);
 
                     SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                                 "Mouse emulation active");
@@ -466,20 +532,10 @@ void SdlInputHandler::processControllerButton(GamepadState* state, SDL_Controlle
             }
         }
         else if (state->mouseEmulationTimer != 0) {
-            if (event->button == SDL_CONTROLLER_BUTTON_A) {
-                LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
-            }
-            else if (event->button == SDL_CONTROLLER_BUTTON_B) {
-                LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_RIGHT);
-            }
-            else if (event->button == SDL_CONTROLLER_BUTTON_X) {
-                LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_MIDDLE);
-            }
-            else if (event->button == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) {
-                LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_X1);
-            }
-            else if (event->button == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
-                LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_X2);
+            int emulatedButton = emulatedMouseButtonForControllerButton(event->button);
+            if (emulatedButton != 0 && (state->emulatedMouseButtons & (1U << emulatedButton))) {
+                state->emulatedMouseButtons &= ~(1U << emulatedButton);
+                LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, emulatedButton);
             }
         }
     }
@@ -1046,6 +1102,7 @@ void SdlInputHandler::handleControllerDeviceEvent(SDL_ControllerDeviceEvent* eve
         state = findStateForGamepad(event->which);
         if (state != NULL) {
             if (state->mouseEmulationTimer != 0) {
+                releaseEmulatedMouseButtons(state);
                 Session::get()->notifyMouseEmulationMode(false);
                 SDL_RemoveTimer(state->mouseEmulationTimer);
             }
@@ -1212,7 +1269,7 @@ GamepadState* SdlInputHandler::findOutputStateForPlayer(uint16_t controllerNumbe
 {
     // The host addresses output (rumble, LEDs, motion, adaptive triggers) by
     // player index, not SDL slot. In multi-controller mode they are the same.
-    // In single-controller mode every pad is player 0; like upstream, send the
+    // In single-controller mode every pad is player 0; send the
     // output to exactly one of them (otherwise e.g. two gyros would be enabled
     // and interleaved). Prefer the pad with native DualSense haptics, then a
     // DualSense (merged Steam Deck + DualSense), then the lowest slot.
@@ -1420,9 +1477,10 @@ void SdlInputHandler::rumbleTriggers(uint16_t controllerNumber, uint16_t leftTri
 void SdlInputHandler::dispatchRumbleTriggers(uint16_t controllerNumber, uint16_t leftTrigger, uint16_t rightTrigger)
 {
 #if SDL_VERSION_ATLEAST(2, 0, 14)
-    GamepadState* state = findOutputStateForPlayer(controllerNumber);
-    if (state != nullptr) {
-        SDL_GameControllerRumbleTriggers(state->controller, leftTrigger, rightTrigger, 30000);
+    for (int i = 0; i < MAX_GAMEPADS; i++) {
+        if (m_GamepadState[i].controller != nullptr && m_GamepadState[i].index == controllerNumber) {
+            SDL_GameControllerRumbleTriggers(m_GamepadState[i].controller, leftTrigger, rightTrigger, 30000);
+        }
     }
 #endif
 }
@@ -1486,9 +1544,10 @@ void SdlInputHandler::setControllerLED(uint16_t controllerNumber, uint8_t r, uin
     }
 
 #if SDL_VERSION_ATLEAST(2, 0, 14)
-    GamepadState* state = findOutputStateForPlayer(controllerNumber);
-    if (state != nullptr) {
-        SDL_GameControllerSetLED(state->controller, r, g, b);
+    for (int i = 0; i < MAX_GAMEPADS; i++) {
+        if (m_GamepadState[i].controller != nullptr && m_GamepadState[i].index == controllerNumber) {
+            SDL_GameControllerSetLED(m_GamepadState[i].controller, r, g, b);
+        }
     }
 #endif
 }

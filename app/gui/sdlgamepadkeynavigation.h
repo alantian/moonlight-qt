@@ -50,6 +50,7 @@ private:
     StreamingPreferences* m_Prefs;
     QTimer* m_PollingTimer;
     QList<SDL_GameController*> m_Gamepads;
+    QHash<QPair<SDL_JoystickID, Uint8>, QPair<Qt::Key, Qt::KeyboardModifiers>> m_ActiveButtonKeys;
     bool m_Enabled;
     bool m_UiNavMode;
     bool m_FirstPoll;
@@ -57,6 +58,5 @@ private:
     Uint32 m_LastAxisNavigationEventTime;
     // Popups can change navigation mode during a button press. Its release
     // must still match the key and modifiers sent for that same press.
-    QHash<quint64, QPair<Qt::Key, Qt::KeyboardModifiers>> m_PressedControllerKeys;
     QSet<QPair<SDL_JoystickID, int>> m_HeldTriggers;
 };

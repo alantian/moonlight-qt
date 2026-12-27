@@ -53,8 +53,14 @@ typedef struct _CSC_CONST_BUF
     // Chroma offset values
     float chromaOffset[2];
 
-    // Max UV coordinates to avoid sampling alignment padding
-    float chromaUVMax[2];
+    // Max luma texcoords to avoid sampling alignment padding
+    float lumaTexMax[2];
+
+    // Max chroma texcoords to avoid sampling alignment padding
+    float chromaTexMax[2];
+
+    // Padding floats to end at a 16-byte boundary
+    float padding2[2];
 } CSC_CONST_BUF, *PCSC_CONST_BUF;
 static_assert(sizeof(CSC_CONST_BUF) % 16 == 0, "Constant buffer sizes must be a multiple of 16");
 
@@ -195,6 +201,7 @@ D3D11VARenderer::D3D11VARenderer(int decoderSelectionPass)
       m_RenderAdapterIndex(-1),
       m_VrrRenderAdapterLuidValid(false),
       m_VrrRenderAdapterLuid(0),
+      m_DecodeTextureArraySize(0),
       m_SwapChainColorTrc(AVCOL_TRC_UNSPECIFIED),
       m_AllowTearing(false),
       m_VrrTearingSupported(false),
@@ -290,6 +297,7 @@ D3D11VARenderer::~D3D11VARenderer()
     SDL_DestroyMutex(m_ContextLock);
 
     m_VideoVertexBuffer.Reset();
+    m_VideoConstantBuffer.Reset();
     for (auto& shader : m_VideoPixelShaders) {
         shader.Reset();
     }
@@ -353,6 +361,7 @@ D3D11VARenderer::~D3D11VARenderer()
     m_SwapChain.Reset();
 
     m_RenderSharedTextureArray.Reset();
+    m_DecodeTextureArray.Reset();
 
     av_buffer_unref(&m_HwDeviceContext);
     m_DecodeDevice.Reset();
@@ -735,6 +744,10 @@ Exit:
         *adapterNotFound = !adapter;
     }
     if (!success) {
+        m_DecodeD2RFence.Reset();
+        m_RenderD2RFence.Reset();
+        m_DecodeR2DFence.Reset();
+        m_RenderR2DFence.Reset();
         m_RenderDeviceContext.Reset();
         m_RenderDevice.Reset();
         m_DecodeDeviceContext.Reset();
@@ -1207,8 +1220,8 @@ void D3D11VARenderer::bindVideoVertexBuffer(bool frameChanged, AVFrame* frame)
         // no padding, so it is sampled in full.
         if (frame->hw_frames_ctx != nullptr && !m_VsrActive) {
             auto framesContext = (AVHWFramesContext*)frame->hw_frames_ctx->data;
-            uMax = (float)frame->width / framesContext->width;
-            vMax = (float)frame->height / framesContext->height;
+            uMax = qMin(1.0f, (float)frame->width / framesContext->width);
+            vMax = qMin(1.0f, (float)frame->height / framesContext->height);
         }
 
         VERTEX verts[] =
@@ -1282,7 +1295,7 @@ void D3D11VARenderer::bindColorConversion(bool frameChanged, AVFrame* frame)
     }
 
     // If nothing has changed since last frame, we're done
-    if (!frameChanged) {
+    if (!frameChanged && m_VideoConstantBuffer) {
         return;
     }
 
@@ -1313,19 +1326,32 @@ void D3D11VARenderer::bindColorConversion(bool frameChanged, AVFrame* frame)
     constBuf.chromaOffset[0] = chromaOffset[0] / textureWidth;
     constBuf.chromaOffset[1] = chromaOffset[1] / textureHeight;
 
-    // Limit chroma texcoords to avoid sampling from alignment texels
-    constBuf.chromaUVMax[0] = frame->width != textureWidth ?
-                                  ((float)(frame->width - 1) / textureWidth) : 1.0f;
-    constBuf.chromaUVMax[1] = frame->height != textureHeight ?
-                                  ((float)(frame->height - 1) / textureHeight) : 1.0f;
+    const AVPixFmtDescriptor* formatDesc = av_pix_fmt_desc_get(getFrameSwPixelFormat(frame));
+    SDL_assert(formatDesc);
+
+    // Clamp texture coordinates to the last valid texel center when padded
+    // so linear filtering and chroma cositing offsets don't sample alignment padding
+    constBuf.lumaTexMax[0] = frame->width < textureWidth ?
+                                 ((float)frame->width - 0.5f) / textureWidth : 1.0f;
+    constBuf.lumaTexMax[1] = frame->height < textureHeight ?
+                                 ((float)frame->height - 0.5f) / textureHeight : 1.0f;
+
+    int chromaFrameWidth = formatDesc ? AV_CEIL_RSHIFT(frame->width, formatDesc->log2_chroma_w) : frame->width;
+    int chromaFrameHeight = formatDesc ? AV_CEIL_RSHIFT(frame->height, formatDesc->log2_chroma_h) : frame->height;
+    int chromaTexWidth = formatDesc ? AV_CEIL_RSHIFT(textureWidth, formatDesc->log2_chroma_w) : textureWidth;
+    int chromaTexHeight = formatDesc ? AV_CEIL_RSHIFT(textureHeight, formatDesc->log2_chroma_h) : textureHeight;
+
+    constBuf.chromaTexMax[0] = chromaFrameWidth < chromaTexWidth ?
+                                   ((float)chromaFrameWidth - 0.5f) / chromaTexWidth : 1.0f;
+    constBuf.chromaTexMax[1] = chromaFrameHeight < chromaTexHeight ?
+                                   ((float)chromaFrameHeight - 0.5f) / chromaTexHeight : 1.0f;
 
     D3D11_SUBRESOURCE_DATA constData = {};
     constData.pSysMem = &constBuf;
 
-    ComPtr<ID3D11Buffer> constantBuffer;
-    HRESULT hr = m_RenderDevice->CreateBuffer(&constDesc, &constData, &constantBuffer);
+    HRESULT hr = m_RenderDevice->CreateBuffer(&constDesc, &constData, &m_VideoConstantBuffer);
     if (SUCCEEDED(hr)) {
-        m_RenderDeviceContext->PSSetConstantBuffers(0, 1, constantBuffer.GetAddressOf());
+        m_RenderDeviceContext->PSSetConstantBuffers(0, 1, m_VideoConstantBuffer.GetAddressOf());
     }
     else {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
@@ -1637,6 +1663,12 @@ bool D3D11VARenderer::renderVideo(AVFrame* frame, uint64_t decodeBoundary)
         return renderPyroWaveVideo(frame, pyroWaveRef);
     }
 
+    // PyroWave uses separate shared surfaces. Only FFmpeg frames belong to
+    // the decoder pool, which may have been replaced during a format change.
+    if (!frame->hw_frames_ctx || reinterpret_cast<ID3D11Texture2D*>(frame->data[0]) != m_DecodeTextureArray.Get()) {
+        return false;
+    }
+
     const auto failGpuSynchronization = [this]() {
         // The asynchronous VRR path has no CPU decode wait to fall back on.
         // Once an ordering primitive fails, presenting this frame could read
@@ -1719,10 +1751,19 @@ bool D3D11VARenderer::renderVideo(AVFrame* frame, uint64_t decodeBoundary)
         }
     }
     else {
+        UINT textureIndex = (UINT)(uintptr_t)frame->data[1];
+        SDL_assert(textureIndex < m_DecodeTextureArraySize);
+        if (textureIndex >= m_DecodeTextureArraySize || m_VideoTextureResourceViews.empty()) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "Unexpected texture index: %u",
+                         textureIndex);
+            return false;
+        }
+
         // Copy this frame into our video texture
         m_RenderDeviceContext->CopySubresourceRegion1(m_VideoTexture.Get(), 0, 0, 0, 0,
                                                       m_RenderSharedTextureArray.Get(),
-                                                      (int)(intptr_t)frame->data[1],
+                                                      textureIndex,
                                                       nullptr, D3D11_COPY_DISCARD);
 
         // SRV 0 is always mapped to the video texture
@@ -4230,6 +4271,20 @@ bool D3D11VARenderer::setupSwapchainDependentResources()
 bool D3D11VARenderer::setupFrameRenderingResources(AVHWFramesContext* framesContext)
 {
     auto d3d11vaFramesContext = (AVD3D11VAFramesContext*)framesContext->hwctx;
+    D3D11_TEXTURE2D_DESC textureDesc;
+    bool success = false;
+
+    // Acquire the render lock to synchronize with renderFrame() if get_format()
+    // is called mid-stream to recreate the decoder texture pool.
+    acquireRenderLock();
+
+    m_DecodeTextureArray.Reset();
+    m_DecodeTextureArraySize = 0;
+    m_RenderSharedTextureArray.Reset();
+    m_VideoTexture.Reset();
+    m_VideoTextureResourceViews.clear();
+    m_VideoVertexBuffer.Reset();
+    m_VideoConstantBuffer.Reset();
 
     // Open the decoder texture array on the renderer device if we're using separate devices
     if (m_DecodeDevice != m_RenderDevice) {
@@ -4240,7 +4295,7 @@ bool D3D11VARenderer::setupFrameRenderingResources(AVHWFramesContext* framesCont
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                          "ID3D11Texture2D::QueryInterface(IDXGIResource1) failed: %x",
                          hr);
-            return false;
+            goto Exit;
         }
 
         HANDLE sharedHandle;
@@ -4249,7 +4304,7 @@ bool D3D11VARenderer::setupFrameRenderingResources(AVHWFramesContext* framesCont
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                          "IDXGIResource1::CreateSharedHandle() failed: %x",
                          hr);
-            return false;
+            goto Exit;
         }
 
         hr = m_RenderDevice->OpenSharedResource1(sharedHandle, IID_PPV_ARGS(&m_RenderSharedTextureArray));
@@ -4258,29 +4313,27 @@ bool D3D11VARenderer::setupFrameRenderingResources(AVHWFramesContext* framesCont
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                          "ID3D11Device1::OpenSharedResource1() failed: %x",
                          hr);
-            return false;
+            goto Exit;
         }
     }
     else {
-        d3d11vaFramesContext->texture_infos->texture->AddRef();
-        m_RenderSharedTextureArray.Attach(d3d11vaFramesContext->texture_infos->texture);
+        m_RenderSharedTextureArray = d3d11vaFramesContext->texture_infos->texture;
     }
 
     // Query the format of the underlying texture array
-    D3D11_TEXTURE2D_DESC textureDesc;
     m_RenderSharedTextureArray->GetDesc(&textureDesc);
     m_TextureFormat = textureDesc.Format;
 
     if (m_BindDecoderOutputTextures) {
         // Create SRVs for all textures in the decoder pool
         if (!setupTexturePoolViews(framesContext)) {
-            return false;
+            goto Exit;
         }
     }
     else {
         // Create our internal texture to copy and render
         if (!setupVideoTexture(framesContext)) {
-            return false;
+            goto Exit;
         }
 
         // With VSR, that texture is also the video processor input
@@ -4289,7 +4342,21 @@ bool D3D11VARenderer::setupFrameRenderingResources(AVHWFramesContext* framesCont
         }
     }
 
-    return true;
+    m_DecodeTextureArray = d3d11vaFramesContext->texture_infos->texture;
+    m_DecodeTextureArraySize = textureDesc.ArraySize;
+    success = true;
+
+Exit:
+    if (!success) {
+        m_DecodeTextureArray.Reset();
+        m_DecodeTextureArraySize = 0;
+        m_RenderSharedTextureArray.Reset();
+        m_VideoTexture.Reset();
+        m_VideoTextureResourceViews.clear();
+    }
+
+    releaseRenderLock();
+    return success;
 }
 
 std::vector<DXGI_FORMAT> D3D11VARenderer::getVideoTextureSRVFormats()

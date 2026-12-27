@@ -128,7 +128,7 @@ private:
     int pyroWaveStreamWidth() const;
     int pyroWaveStreamHeight() const;
 
-    void writeBuffer(PLENTRY entry, int& offset);
+    void writeBuffer(PLENTRY entry);
 
     static
     enum AVPixelFormat ffGetFormat(AVCodecContext* context,

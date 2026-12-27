@@ -72,6 +72,9 @@ bool PyroWaveUdp::completeCloseDelimitedResponse(QNetworkReply& reply)
     // Peek leaves the body intact for NvHTTP's normal status/count validation.
     // Parsing the entire bounded document rejects partial XML and trailing junk.
     QXmlStreamReader xml(reply.peek(4096));
+#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
+    xml.setEntityExpansionLimit(1);
+#endif
     if (!xml.readNextStartElement() || xml.name() != QStringLiteral("root")) return false;
     const auto statusCode = xml.attributes().value("status_code").toString();
     const bool success = statusCode == QStringLiteral("200");

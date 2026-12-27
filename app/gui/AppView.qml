@@ -7,9 +7,8 @@ import ComputerManager 1.0
 import SdlGamepadKeyNavigation 1.0
 
 CenteredGridView {
-    property int computerIndex
+    property string computerUuid
     property AppModel appModel : createModel()
-    property bool activated
     property bool showHiddenGames
     property bool showGames
 
@@ -41,7 +40,6 @@ CenteredGridView {
     StackView.onActivated: {
         appModel.computerLost.connect(computerLost)
         appModel.hostActionCompleted.connect(hostActionCompleted)
-        activated = true
 
         // Highlight the first item if a gamepad is connected
         if (currentIndex === -1 && StreamingPreferences.uiGamepadNavigation && SdlGamepadKeyNavigation.getConnectedGamepads() > 0) {
@@ -65,13 +63,12 @@ CenteredGridView {
     StackView.onDeactivating: {
         appModel.computerLost.disconnect(computerLost)
         appModel.hostActionCompleted.disconnect(hostActionCompleted)
-        activated = false
     }
 
     function createModel()
     {
-        var model = Qt.createQmlObject('import AppModel 1.0; AppModel {}', parent, '')
-        model.initialize(ComputerManager, computerIndex, showHiddenGames)
+        var model = Qt.createQmlObject('import AppModel 1.0; AppModel {}', appGrid, '')
+        model.initialize(ComputerManager, computerUuid, showHiddenGames)
         return model
     }
 
@@ -100,7 +97,7 @@ CenteredGridView {
                 // images, however the one known exception is Overcooked. Therefore, we only execute
                 // the image size checks if this is not an app collector game. We know the officially
                 // supported games all have box art, so this check is not required.
-                if (!model.isAppCollectorGame &&
+                if (!model.appCollectorGame &&
                     ((sourceSize.width === 130 && sourceSize.height === 180) || // GFE 2.0 placeholder image
                      (sourceSize.width === 628 && sourceSize.height === 888) || // GFE 3.0 placeholder image
                      (sourceSize.width === 200 && sourceSize.height === 266)))  // Our no_app_image.png
@@ -195,6 +192,7 @@ CenteredGridView {
 
             Label {
                 id: hostControlLabel
+                textFormat: Text.PlainText
                 anchors.fill: parent
                 text: model.name
                 font.pointSize: 13
@@ -225,6 +223,7 @@ CenteredGridView {
             sourceComponent: Label {
                 id: appNameText
                 text: model.name
+                textFormat: Text.PlainText
                 font.pointSize: 22
                 leftPadding: 20
                 rightPadding: 20
@@ -237,6 +236,9 @@ CenteredGridView {
 
         function launchOrResumeSelectedApp(quitExistingApp)
         {
+            if (appGrid.StackView.status !== StackView.Active) {
+                return
+            }
             if (model.hostAction) {
                 // Vibeshine Disconnect/Terminate: the host performs the action
                 // and replies with a message; there is no stream to start.
@@ -265,7 +267,7 @@ CenteredGridView {
                 var hostControlSegue = Qt.createComponent("StreamSegue.qml")
                 stackView.push(hostControlSegue.createObject(stackView, {
                                                    "appName": model.name,
-                                                   "session": appModel.createSessionForApp(index),
+                                                   "session": appModel.createSessionForApp(model.appid),
                                                    "isResume": model.hostControl === "resume" ||
                                                                model.hostControl === "runningGame"
                                                }))
@@ -278,7 +280,7 @@ CenteredGridView {
                     quitAppDialog.appName = appModel.getRunningAppName()
                     quitAppDialog.segueToStream = true
                     quitAppDialog.nextAppName = model.name
-                    quitAppDialog.nextAppIndex = index
+                    quitAppDialog.nextAppId = model.appid
                     quitAppDialog.open()
                 }
 
@@ -286,12 +288,11 @@ CenteredGridView {
             }
 
             var component = Qt.createComponent("StreamSegue.qml")
-            var segue = component.createObject(stackView, {
-                                                   "appName": model.name,
-                                                   "session": appModel.createSessionForApp(index),
-                                                   "isResume": runningId === model.appid
-                                               })
-            stackView.push(segue)
+            stackView.push(component, {
+                               "appName": model.name,
+                               "session": appModel.createSessionForApp(model.appid),
+                               "isResume": runningId === model.appid
+                           })
         }
 
         onClicked: {
@@ -351,6 +352,10 @@ CenteredGridView {
         }
 
         function doQuitGame() {
+            if (appGrid.StackView.status !== StackView.Active) {
+                return
+            }
+
             quitAppDialog.appName = appModel.getRunningAppName()
             quitAppDialog.segueToStream = false
             quitAppDialog.open()
@@ -417,7 +422,7 @@ CenteredGridView {
         property string appName : ""
         property bool segueToStream : false
         property string nextAppName: ""
-        property int nextAppIndex: 0
+        property int nextAppId: 0
         text:qsTr("Are you sure you want to quit %1? Any unsaved progress will be lost.").arg(appName)
         standardButtons: Dialog.Yes | Dialog.No
 
@@ -425,17 +430,24 @@ CenteredGridView {
             var component = Qt.createComponent("QuitSegue.qml")
             var params = {"appName": appName, "quitRunningAppFn": function() { appModel.quitRunningApp() }}
             if (segueToStream) {
-                // Store the session and app name if we're going to stream after
-                // successfully quitting the old app.
-                params.nextAppName = nextAppName
-                params.nextSession = appModel.createSessionForApp(nextAppIndex)
+                var nextSession = appModel.createSessionForApp(nextAppId)
+                if (nextSession !== null) {
+                    // Store the session and app name if we're going to stream after
+                    // successfully quitting the old app.
+                    params.nextAppName = nextAppName
+                    params.nextSession = nextSession
+                }
+                else {
+                    params.nextAppName = null
+                    params.nextSession = null
+                }
             }
             else {
                 params.nextAppName = null
                 params.nextSession = null
             }
 
-            stackView.push(component.createObject(stackView, params))
+            stackView.push(component, params)
         }
 
         onAccepted: quitApp()
