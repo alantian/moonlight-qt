@@ -292,7 +292,8 @@ void SdlInputHandler::handleMouseEmulationTick(int slot)
         return;
     }
 
-    if (m_SmoothGamepadMouse && m_StreamMenuOpen) {
+    if ((m_SmoothGamepadMouse && m_StreamMenuOpen) ||
+        (!m_BackgroundGamepad && !(SDL_GetWindowFlags(m_Window) & SDL_WINDOW_INPUT_FOCUS))) {
         gamepad->mouseMotion = {SDL_GetTicks(), 0, 0};
         return;
     }
@@ -2141,6 +2142,7 @@ void SdlInputHandler::steamControllerDisconnected(int linkId, int generation)
                     state->index, link->name().c_str());
 
         if (state->mouseEmulationTimer != 0) {
+            releaseEmulatedMouseButtons(state);
             Session::get()->notifyMouseEmulationMode(false);
             SDL_RemoveTimer(state->mouseEmulationTimer);
         }
