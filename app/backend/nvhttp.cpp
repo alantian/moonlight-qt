@@ -326,7 +326,6 @@ NvHTTP::startApp(QString verb,
                                    LiGetLaunchUrlQueryParameters(),
                                    LAUNCH_TIMEOUT_MS);
 
-    qInfo() << "Launch response:" << response;
 
     // Throws if the request failed
     verifyResponseStatus(response);
@@ -343,7 +342,6 @@ NvHTTP::quitApp()
                                    nullptr,
                                    QUIT_TIMEOUT_MS);
 
-    qInfo() << "Quit response:" << response;
 
     // Throws if the request failed
     verifyResponseStatus(response);
@@ -504,7 +502,7 @@ NvHTTP::verifyResponseStatus(QString xml)
                 QString statusMessage = xmlReader.attributes().value("status_message").toString();
                 if (statusCode != 401) {
                     // 401 is expected for unpaired PCs when we fetch serverinfo over HTTPS
-                    qWarning() << "Request failed:" << statusCode << statusMessage;
+                    qWarning() << "Request failed:" << statusCode;
                 }
                 if (statusCode == -1 && statusMessage == "Invalid") {
                     // Special case handling an audio capture error which GFE doesn't
@@ -734,7 +732,7 @@ NvHTTP::openConnection(QUrl url,
     connect(connectTimer, &QTimer::timeout, reply, [reply, logLevel, url]() {
         if (!reply->isFinished()) {
             if (logLevel >= NvLogLevel::NVLL_ERROR) {
-                qWarning() << "Aborting timed out connection for" << url.toString();
+                qWarning() << "Aborting timed out connection for" << url.path();
             }
 
             reply->setProperty("timeout_reason", "connection_timeout");
@@ -746,7 +744,7 @@ NvHTTP::openConnection(QUrl url,
 #endif
 
     if (logLevel >= NvLogLevel::NVLL_VERBOSE) {
-        qInfo() << "Executing request:" << url.toString();
+        qInfo() << "Executing request:" << url.path();
     }
     loop.exec(QEventLoop::ExcludeUserInputEvents);
 
@@ -754,7 +752,7 @@ NvHTTP::openConnection(QUrl url,
     if (!reply->isFinished())
     {
         if (logLevel >= NvLogLevel::NVLL_ERROR) {
-            qWarning() << "Aborting timed out request for" << url.toString();
+            qWarning() << "Aborting timed out request for" << url.path();
         }
         reply->abort();
     }
@@ -782,7 +780,7 @@ NvHTTP::openConnection(QUrl url,
             throw exception;
         }
         else {
-            QtNetworkReplyException exception(reply->error(), reply->errorString());
+            QtNetworkReplyException exception(reply->error(), reply->errorString().section(QLatin1Char('?'), 0, 0));
             delete reply;
             throw exception;
         }
