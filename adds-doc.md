@@ -712,6 +712,9 @@ moonlight://stream?host=<host>&app=<app name>
 - `app` is the app's name as shown in Moonlight. Encode spaces as `%20`, for example
   `moonlight://stream?host=gaming-pc&app=Steam%20Big%20Picture`.
 
+Deep links require a saved certificate pin and a cached app list. If your PC uses a publicly
+trusted certificate without a saved pin, open the PC directly in Moonlight.
+
 Moonlight opens and asks "A link wants to start streaming … from host …. Start streaming?". The stream
 starts only after you choose **Yes**. A link can never pair a host or pass other
 options, and it never quits a running app on its own. If another app is already running on the host,

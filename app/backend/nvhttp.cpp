@@ -997,6 +997,11 @@ NvHTTP::openConnection(QUrl url,
     const QString command = url.path().mid(1);
 
     QNetworkRequest request(url);
+    if (command == "pyrowave-udp-probe" && m_PreferHttps) {
+        // The URL uses the receiver's resolved IP so UDP and HTTPS reach the
+        // same peer. Verify a CA-issued certificate against the original name.
+        request.setPeerVerifyName(m_BaseUrlHttps.host());
+    }
     if (powerAction) {
         // Never follow a redirect with the certificate or replay a power POST.
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
