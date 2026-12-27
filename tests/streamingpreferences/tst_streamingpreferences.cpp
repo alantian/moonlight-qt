@@ -60,6 +60,19 @@ private slots:
         QVERIFY(m_Prefs);
     }
 
+    void startupAndMouseOptions()
+    {
+        auto* p = load({});
+        QVERIFY(!p->openLastPc);
+        QVERIFY(!p->smoothGamepadMouse);
+        p->openLastPc = true;
+        p->smoothGamepadMouse = true;
+        p->save();
+        p->reload();
+        QVERIFY(p->openLastPc);
+        QVERIFY(p->smoothGamepadMouse);
+    }
+
     void defaults()
     {
         StreamingPreferences* p = load({});

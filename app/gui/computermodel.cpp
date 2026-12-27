@@ -2,6 +2,9 @@
 #include "onlinecomputerentries.h"
 #include "backend/wakeaddresses.h"
 
+#include <QCoreApplication>
+#include <QEvent>
+#include <QTimer>
 #include <QSettings>
 #include <QRunnable>
 
@@ -293,6 +296,61 @@ bool ComputerModel::setExtraWakeAddresses(QString uuid, QString text)
     return true;
 }
 
+// Observe the ordinary discovery pass only. User input takes precedence over
+// this one startup selection, including actions on the toolbar or a dialog.
+void ComputerModel::beginStartupSelection()
+{
+    if (m_StartupChecked) return;
+    m_StartupChecked = true;
+    m_StartupUuid = QSettings().value(SER_LASTPCUUID).toString();
+    if (m_StartupUuid.isEmpty()) return;
+
+    QCoreApplication::instance()->installEventFilter(this);
+    QTimer::singleShot(6000, this, &ComputerModel::cancelStartupSelection);
+    QTimer::singleShot(0, this, &ComputerModel::checkStartupSelection);
+}
+
+bool ComputerModel::eventFilter(QObject* watched, QEvent* event)
+{
+    switch (event->type()) {
+    case QEvent::MouseButtonPress:
+    case QEvent::TouchBegin:
+    case QEvent::KeyPress:
+    case QEvent::Wheel:
+    case QEvent::FileOpen:
+    case QEvent::ApplicationDeactivate:
+        cancelStartupSelection();
+        break;
+    default:
+        break;
+    }
+    return QAbstractListModel::eventFilter(watched, event);
+}
+
+void ComputerModel::cancelStartupSelection()
+{
+    if (m_StartupUuid.isEmpty()) return;
+    m_StartupUuid.clear();
+    QCoreApplication::instance()->removeEventFilter(this);
+}
+
+void ComputerModel::checkStartupSelection()
+{
+    if (m_StartupUuid.isEmpty()) return;
+    const auto computer = computerWithUuid(m_StartupUuid);
+    QString name;
+    const QString uuid = m_StartupUuid;
+    if (computer) {
+        QReadLocker lock(&computer->lock);
+        if (computer->state == NvComputer::CS_UNKNOWN) return;
+        if (canOpenStartupLibrary(*computer)) {
+            name = computer->name;
+        }
+    }
+    cancelStartupSelection();
+    if (!name.isEmpty()) emit startupLibraryReady(uuid, name);
+}
+
 void ComputerModel::setLastComputerUuid(const QString& uuid)
 {
     QSettings settings;
@@ -371,6 +429,7 @@ void ComputerModel::handleComputerStateChanged(QSharedPointer<NvComputer> comput
         }
     }
     emit calibrationHostsChanged();
+    checkStartupSelection();
 }
 
 #include "computermodel.moc"

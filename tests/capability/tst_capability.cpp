@@ -1,4 +1,5 @@
 #include "backend/capabilityselftest.h"
+#include "gui/onlinecomputerentries.h"
 
 #include <QSettings>
 #include <QTemporaryDir>
@@ -49,6 +50,23 @@ private slots:
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_Dir.path());
         QSettings::setPath(QSettings::IniFormat, QSettings::SystemScope, m_Dir.path() + QStringLiteral("/system"));
         QVERIFY(QSettings().fileName().startsWith(m_Dir.path()));
+    }
+
+    void startupLibraryRequiresAuthenticatedOnlinePairing()
+    {
+        NvComputer host;
+        host.state = NvComputer::CS_UNKNOWN;
+        host.pairState = NvComputer::PS_PAIRED;
+        host.isSupportedServerVersion = true;
+        host.serverId = QStringLiteral("ca-test");
+        QVERIFY(!canOpenStartupLibrary(host));
+        host.state = NvComputer::CS_ONLINE;
+        QVERIFY(canOpenStartupLibrary(host));
+        host.pairState = NvComputer::PS_NOT_PAIRED;
+        QVERIFY(!canOpenStartupLibrary(host));
+        host.pairState = NvComputer::PS_PAIRED;
+        host.serverId = QStringLiteral("spki-test");
+        QVERIFY(!canOpenStartupLibrary(host));
     }
 
     void sharedVectors()

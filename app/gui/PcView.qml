@@ -25,6 +25,20 @@ CenteredGridView {
         // We do this here instead of onActivated to avoid losing the user's
         // selection when backing out of a different page of the app.
         currentIndex = -1
+        if (isGuiLaunch && StreamingPreferences.openLastPc) {
+            computerModel.startupLibraryReady.connect(openStartupLibrary)
+            computerModel.beginStartupSelection()
+        }
+    }
+
+    function openStartupLibrary(uuid, name) {
+        if (pcGrid.StackView.status !== StackView.Active || stackView.busy ||
+                stackView.depth !== 1 || !window.active)
+            return
+
+        // showGames bypasses Direct Launch, including on later reactivation.
+        stackView.push(Qt.createComponent("AppView.qml"),
+                       {"computerUuid": uuid, "objectName": name, "showGames": true})
     }
 
     // Note: Any initialization done here that is critical for streaming must
@@ -41,6 +55,7 @@ CenteredGridView {
     }
 
     StackView.onDeactivating: {
+        computerModel.cancelStartupSelection()
         ComputerManager.computerAddCompleted.disconnect(addComplete)
     }
 

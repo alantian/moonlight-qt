@@ -33,6 +33,7 @@ Contents:
 - [Sleep Host](#sleep-host)
 - [Change the bitrate while streaming](#change-the-bitrate-while-streaming)
 - [Gamepad stream menu](#gamepad-stream-menu)
+- [Open last PC on startup](#open-last-pc-on-startup)
 - [Turn off gamepad navigation in Moonlight's windows](#turn-off-gamepad-navigation-in-moonlights-windows)
 - [Pointer region lock](#pointer-region-lock)
 - [Stats overlay and frametime graph](#stats-overlay-and-frametime-graph)
@@ -146,6 +147,16 @@ stream. While it is open, the gamepad controls only the menu and nothing is sent
 Choosing a resolution or a frame rate reconnects the stream with the new value. This takes a moment
 and applies to the current stream only; your saved settings do not change. The menu opens with
 Cancel selected, or with Increase Bitrate on a Vibeshine host, so pressing A by accident never disconnects you.
+
+## Open last PC on startup
+
+Turn on **Settings > UI Settings > Open last PC on startup**. Open a PC’s app list,
+then close and reopen Moonlight. If that PC is online, paired and supported during
+the first six seconds, its library opens. Back returns to Computers.
+
+The setting is off by default. Startup never wakes a PC or starts a game, even with
+Direct Launch configured. If the PC is unavailable, you stay on Computers. A key,
+click or tap cancels the automatic selection. Links and command-line actions take priority.
 
 ## Turn off gamepad navigation in Moonlight's windows
 
