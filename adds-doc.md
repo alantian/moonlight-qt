@@ -44,6 +44,7 @@ Contents:
 - [DualSense haptics and speaker audio](#dualsense-haptics-and-speaker-audio)
 - [Rumble feel and intensity](#rumble-feel-and-intensity)
 - [Stick outer dead zone and trigger dead zone](#stick-outer-dead-zone-and-trigger-dead-zone)
+- [Smooth gamepad mouse movement](#smooth-gamepad-mouse-movement)
 - [Steam Controller (2026)](#steam-controller-2026)
 - [Read controllers on their own thread](#read-controllers-on-their-own-thread)
 - [Pen input (Windows)](#pen-input-windows)
@@ -452,6 +453,15 @@ gamepad and take effect at the start of the next stream.
 To check it, open a gamepad tester on the host (for example the controller page in Steam's settings):
 with the stick held against the rim, the axis should read full once the outer dead zone is above the
 amount the stick falls short.
+
+## Smooth gamepad mouse movement
+
+In **Settings > Gamepad Settings**, enable **Enable mouse control with gamepads by holding the 'Start' button**
+and **Smooth gamepad mouse movement**. The second option is off by default.
+
+During a stream, hold Start and release it to switch to mouse control. Push either stick slightly
+for fine adjustments or farther to cross the screen quickly. Both sticks keep their usual bindings.
+Hold and release Start again to return to gamepad input.
 
 ## Steam Controller (2026)
 

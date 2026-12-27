@@ -3358,6 +3358,19 @@ Flickable {
                 }
 
                 CheckBox {
+                    width: parent.width
+                    text: qsTr("Smooth gamepad mouse movement")
+                    font.pointSize: 12
+                    enabled: gamepadMouseCheck.checked
+                    checked: StreamingPreferences.smoothGamepadMouse
+                    onToggled: StreamingPreferences.smoothGamepadMouse = checked
+                    hoverEnabled: true
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 1000
+                    ToolTip.text: qsTr("Move the pointer in finer steps with either stick. Small movements accumulate, and speed scales with stream resolution.")
+                }
+
+                CheckBox {
                     id: backgroundGamepadCheck
                     width: parent.width
                     text: qsTr("Process gamepad input when Moonlight is in the background")

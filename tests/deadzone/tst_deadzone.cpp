@@ -1,6 +1,7 @@
 // GamepadDeadzone: "Stick outer dead zone" and "Trigger dead zone" (same rules on every client).
 #include "streaming/input/deadzone.h"
 
+#include "streaming/input/padmouse.h"
 #include <QtTest>
 
 class TestDeadzone : public QObject
@@ -14,6 +15,26 @@ class TestDeadzone : public QObject
     }
 
 private slots:
+    void smoothGamepadMouse()
+    {
+        PadMouse::Motion motion{};
+        int x, y;
+        int total = 0;
+        for (uint32_t i = 1; i <= 125; ++i) {
+            PadMouse::step(motion, i * 8, 6000, -6000, 1080, x, y);
+            QCOMPARE(x, -y);
+            total += x;
+        }
+        QVERIFY(total > 0 && total < 125);
+        PadMouse::step(motion, 1008, 0, 0, 1080, x, y);
+        QCOMPARE(x, 0);
+        QCOMPARE(motion.carryX, 0.0f);
+        PadMouse::step(motion, 2008, 32767, 0, 1000, x, y);
+        QCOMPARE(x, 45); // Long stall capped at 30 ms.
+        PadMouse::step(motion, 2016, -32768, 0, 2000, x, y);
+        QCOMPARE(x, -24);
+    }
+
     void stickOffIsUnchanged()
     {
         QCOMPARE(outer(12000, -5000, 0), qMakePair((short)12000, (short)-5000));

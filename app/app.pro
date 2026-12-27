@@ -288,6 +288,7 @@ HEADERS += \
     streaming/input/penmath.h \
     streaming/input/rumbleshaper.h \
     streaming/input/axisfold.h \
+    streaming/input/padmouse.h \
     streaming/input/deadzone.h \
     streaming/input/menuclosemask.h \
     streaming/session.h \

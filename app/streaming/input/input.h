@@ -8,6 +8,7 @@
 #include "rumbleshaper.h"
 #include "gamepadgrace.h"
 #include "deadzone.h"
+#include "padmouse.h"
 
 #include <QVector>
 
@@ -42,6 +43,7 @@ struct GamepadState {
 #endif
 
     SDL_TimerID mouseEmulationTimer;
+    PadMouse::Motion mouseMotion;
     uint32_t lastStartDownTime;
     uint32_t emulatedMouseButtons;
 
@@ -382,6 +384,7 @@ private:
     SDL_Window* m_Window;
     bool m_MultiController;
     bool m_GamepadMouse;
+    bool m_SmoothGamepadMouse;
     bool m_DualSenseHaptics;
     bool m_SwapMouseButtons;
     bool m_ReverseScrollDirection;

@@ -68,6 +68,7 @@
 #define SER_UIDISPLAYMODE "uidisplaymode"
 #define SER_RICHPRESENCE "richpresence"
 #define SER_GAMEPADMOUSE "gamepadmouse"
+#define SER_SMOOTHGAMEPADMOUSE "smoothgamepadmouse"
 #define SER_DUALSENSEHAPTICS "dualsensehaptics"
 #define SER_DUALSENSEHAPTICSREVISION "dualsensehapticsrevision"
 #define SER_GAMEPADPOLLTHREAD "gamepadpollthread"
@@ -294,6 +295,7 @@ void StreamingPreferences::reload()
     configurationWarnings = settings.value(SER_CONFWARNINGS, true).toBool();
     richPresence = settings.value(SER_RICHPRESENCE, true).toBool();
     gamepadMouse = settings.value(SER_GAMEPADMOUSE, true).toBool();
+    smoothGamepadMouse = settings.value(SER_SMOOTHGAMEPADMOUSE, false).toBool();
     detectNetworkBlocking = settings.value(SER_DETECTNETBLOCKING, true).toBool();
     showPerformanceOverlay = settings.value(SER_SHOWPERFOVERLAY, false).toBool();
     showFrametimeGraph = settings.value(SER_SHOWFRAMETIMEGRAPH, false).toBool();
@@ -574,6 +576,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_CONFWARNINGS, configurationWarnings);
     settings.setValue(SER_RICHPRESENCE, richPresence);
     settings.setValue(SER_GAMEPADMOUSE, gamepadMouse);
+    settings.setValue(SER_SMOOTHGAMEPADMOUSE, smoothGamepadMouse);
     settings.setValue(SER_PACKETSIZE, packetSize);
     settings.setValue(SER_PYROWAVEPACE, pyroWavePaceMbps);
     settings.setValue(SER_PYROWAVEHOLDLASTFRAME, pyroWaveHoldLastFrame);
