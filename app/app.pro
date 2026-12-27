@@ -300,6 +300,7 @@ HEADERS += \
     diagnostics/diagnosticzip.h \
     diagnostics/debugmode.h \
     diagnostics/debuglogs.h \
+    diagnostics/httpredaction.h \
     gui/qmlselftest.h \
     backend/capabilityselftest.h \
     streaming/gpuperformancehold.h \

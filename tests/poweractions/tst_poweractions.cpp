@@ -1,6 +1,7 @@
 // PowerActions: which /power-actions/v1 discovery answers grant a sleep token, and which
 // ones Quit and Sleep may wait out (granted but still busy right after the quit).
 #include "poweractions.h"
+#include "../../app/diagnostics/httpredaction.h"
 
 #include <QtTest>
 
@@ -30,6 +31,18 @@ class TestPowerActions : public QObject
     Q_OBJECT
 
 private slots:
+    void redactSleepTokens()
+    {
+        QString text = discovery("1", "1", "TEST_SECRET") +
+                       "?token=TEST_SECRET&rikey=TEST_SECRET&appid=42 "
+                       "<sleeptoken><![CDATA[TEST_SECRET]]></sleeptoken>"
+                       "<SleepToken>TEST_SECRET";
+        redactHttpSecrets(text);
+        QVERIFY(!text.contains("TEST_SECRET"));
+        QVERIFY(text.contains("<SleepToken>REDACTED</SleepToken>"));
+        QVERIFY(text.contains("&appid=42"));
+    }
+
     void availableHostYieldsToken()
     {
         QCOMPARE(PowerActions::confirmedToken(discovery("1")), QString(64, QLatin1Char('a')));

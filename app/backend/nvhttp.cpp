@@ -527,7 +527,6 @@ NvHTTP::performHostAction(const NvApp& app, bool& needsConfirmation)
                                    "&localAudioPlayMode=0",
                                    LAUNCH_TIMEOUT_MS);
 
-    qInfo() << "Host action response:" << response;
 
     try {
         verifyResponseStatus(response);
@@ -1214,7 +1213,7 @@ NvHTTP::openConnection(QUrl url,
             if (reason.isEmpty()) {
                 reason = tr("The host rejected the bandwidth test (HTTP %1).").arg(probeStatus);
             }
-            qWarning() << "PyroWave UDP test rejected:" << probeStatus << reason;
+            qWarning() << "PyroWave UDP test rejected:" << probeStatus;
             GfeHttpResponseException exception(probeStatus,
                 tr("PyroWave UDP test: %1").arg(reason));
             delete reply;

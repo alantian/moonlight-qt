@@ -1,5 +1,6 @@
 #include "streaming/input/steamcontroller/steamcontrollerattributes.h"
 #include "debuglogs.h"
+#include "httpredaction.h"
 
 #include "debugmode.h"
 #include "backend/identitymanager.h"
@@ -224,11 +225,7 @@ QByteArray DebugLogs::redact(const QByteArray& input)
 {
     QString text = QString::fromUtf8(input);
 
-    // Pairing material, session keys and certificates in request URLs/XML.
-    static const QRegularExpression params(
-        QStringLiteral("\\b(salt|clientcert|clientchallenge|serverchallengeresp|clientpairingsecret|rikey|rikeyid|pin|uniqueid|token)=[^&\\s\"']+"),
-        QRegularExpression::CaseInsensitiveOption);
-    text.replace(params, QStringLiteral("\\1=REDACTED"));
+    redactHttpSecrets(text);
 
     // The client unique id is also printed outside URLs (e.g. "Loaded unique ID
     // from settings: ..."), so remove every literal occurrence of the current one.
@@ -236,10 +233,6 @@ QByteArray DebugLogs::redact(const QByteArray& input)
     if (uniqueId.length() >= 8) {
         text.replace(uniqueId, QStringLiteral("<uniqueid>"), Qt::CaseInsensitive);
     }
-    static const QRegularExpression xmlSecrets(
-        QStringLiteral("<(plaincert|challengeresponse|pairingsecret|encodedcipher|secret)>[^<]*</"),
-        QRegularExpression::CaseInsensitiveOption);
-    text.replace(xmlSecrets, QStringLiteral("<\\1>REDACTED</"));
 
     // Steam Controller (2026) unit and board serials (debug-level driver lines).
     // The whole value up to its delimiter, whatever characters it holds.
