@@ -292,7 +292,7 @@ void SdlInputHandler::handleMouseEmulationTick(int slot)
         return;
     }
 
-    if ((m_SmoothGamepadMouse && m_StreamMenuOpen) ||
+    if (m_StreamMenuOpen ||
         (!m_BackgroundGamepad && !(SDL_GetWindowFlags(m_Window) & SDL_WINDOW_INPUT_FOCUS))) {
         gamepad->mouseMotion = {SDL_GetTicks(), 0, 0};
         return;
@@ -586,16 +586,6 @@ void SdlInputHandler::processControllerButton(GamepadState* state, SDL_Controlle
     if (state->buttons == (BACK_FLAG | LB_FLAG | RB_FLAG | A_FLAG)) {
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                     "Detected stream menu gamepad combo");
-
-        // In mouse emulation mode the combo's buttons were sent as mouse buttons,
-        // and the menu swallows their releases: release every emulated button now
-        if (state->mouseEmulationTimer != 0) {
-            LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_LEFT);
-            LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_RIGHT);
-            LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_MIDDLE);
-            LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_X1);
-            LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, BUTTON_X2);
-        }
 
         // Clears the buttons down on every gamepad
         openStreamMenu();
