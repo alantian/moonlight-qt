@@ -155,6 +155,8 @@ int QmlSelfTest::run(QQmlApplicationEngine& engine)
     {
         warnings.clear();
         StreamingPreferences* prefs = StreamingPreferences::get(&engine);
+        const QVariant oldPacketSize = prefs->property("packetSize");
+        prefs->setProperty("packetSize", 1176);
         const QVariant oldBitrate = prefs->property("bitrateKbps");
         const QVariant oldUnlock = prefs->property("unlockBitrate");
         const QVariant oldAuto = prefs->property("autoAdjustBitrate");
@@ -169,6 +171,18 @@ int QmlSelfTest::run(QQmlApplicationEngine& engine)
         std::unique_ptr<QObject> object(component.isReady() ? component.create() : nullptr);
         pump(200);
         QObject* slider = object ? object->findChild<QObject*>(QStringLiteral("bitrateSlider")) : nullptr;
+        QObject* packets = object ? object->findChild<QObject*>(QStringLiteral("videoPacketSize")) : nullptr;
+        if (packets && packets->property("displayText").toString().contains("1176") &&
+                prefs->packetSize == 1176 && QMetaObject::invokeMethod(packets, "activated", Q_ARG(int, 2)) &&
+                prefs->packetSize == 1200 && QMetaObject::invokeMethod(packets, "activated", Q_ARG(int, 0)) &&
+                prefs->packetSize == 0) {
+            printLine(QStringLiteral("PASS custom packet size preserved, preset and automatic selected"));
+        }
+        else {
+            printLine(QStringLiteral("FAIL video packet size selection"));
+            failures++;
+        }
+        prefs->setProperty("packetSize", oldPacketSize);
         const int shown = slider ? slider->property("shownKbps").toInt() : -1;
         const int index = slider ? qRound(slider->property("value").toDouble()) : -1;
         object.reset();

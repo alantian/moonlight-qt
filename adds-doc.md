@@ -54,6 +54,7 @@ Contents:
 - [Other Wake Addresses](#other-wake-addresses)
 - [Deep links](#deep-links)
 - [Match the display's resolution and refresh rate](#match-the-displays-resolution-and-refresh-rate)
+- [Video packet size](#video-packet-size)
 - [Video bitrate range](#video-bitrate-range)
 - [Coarse bitrate steps in Settings](#coarse-bitrate-steps-in-settings)
 - [Debug logging and log export](#debug-logging-and-log-export)
@@ -740,6 +741,16 @@ these settings for that stream, and a bitrate given with `--bitrate` is used as 
 stream's resolution and frame rate. Moonlight's log (see
 [Debug logging and log export](#debug-logging-and-log-export)) has a line starting with "Match the
 display" that names the screen and the mode used.
+
+## Video packet size
+
+Leave **Settings > Advanced Settings > Video packet size** on **Automatic (Recommended)**
+for normal use. If video loses frames in bursts through a VPN, try **1200 bytes** or
+**1024 bytes** and reconnect. Check packet loss in the [stats overlay](#stats-overlay-and-frametime-graph).
+
+A fixed size overrides automatic remote detection, including the 1024-byte remote limit.
+**1392 bytes** is the normal local size. An existing custom value stays in effect until
+you pick a preset. The PyroWave calibration test also uses this setting.
 
 ## Video bitrate range
 
