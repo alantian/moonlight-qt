@@ -9,7 +9,7 @@ ComputerSeeker::ComputerSeeker(ComputerManager *manager, QString computerName, Q
       m_TimeoutTimer(new QTimer(this))
 {
     // If we know this computer, send a WOL packet to wake it up in case it is asleep.
-    NvComputer* matchingComputer = findMatchingComputer();
+    QSharedPointer<NvComputer> matchingComputer = findMatchingComputer();
     if (matchingComputer) {
         matchingComputer->wake();
     }
@@ -37,7 +37,7 @@ void ComputerSeeker::start(int timeout)
     m_ComputerManager->startPolling();
 }
 
-void ComputerSeeker::onComputerUpdated(NvComputer *computer)
+void ComputerSeeker::onComputerUpdated(QSharedPointer<NvComputer> computer)
 {
     if (!m_TimeoutTimer->isActive()) {
         return;
@@ -49,17 +49,22 @@ void ComputerSeeker::onComputerUpdated(NvComputer *computer)
     }
 }
 
-bool ComputerSeeker::matchComputer(NvComputer *computer) const
+bool ComputerSeeker::matchComputer(QSharedPointer<NvComputer> computer) const
 {
     return matchComputer(computer, m_ComputerName);
 }
 
-bool ComputerSeeker::matchComputer(NvComputer *computer, const QString& computerName)
+bool ComputerSeeker::matchComputer(QSharedPointer<NvComputer> computer, const QString& computerName)
 {
     QString value = computerName.toLower();
 
-    if (computer->name.toLower() == value || computer->uuid.toLower() == value) {
-        return true;
+    {
+        QReadLocker lock(&computer->lock);
+        if (computer->name.toLower() == value ||
+            computer->uuid.toLower() == value ||
+            (!computer->serverId.isEmpty() && computer->serverId.toLower() == value)) {
+            return true;
+        }
     }
 
     const auto uniqueAddresses = computer->uniqueAddresses();
@@ -72,24 +77,24 @@ bool ComputerSeeker::matchComputer(NvComputer *computer, const QString& computer
     return false;
 }
 
-NvComputer* ComputerSeeker::findMatchingComputer() const
+QSharedPointer<NvComputer> ComputerSeeker::findMatchingComputer() const
 {
     return findKnownComputer(m_ComputerManager, m_ComputerName);
 }
 
-NvComputer* ComputerSeeker::findKnownComputer(ComputerManager *manager, const QString& computerName)
+QSharedPointer<NvComputer> ComputerSeeker::findKnownComputer(ComputerManager *manager, const QString& computerName)
 {
     const auto computers = manager->getComputers();
-    for (NvComputer* computer : computers) {
+    for (QSharedPointer<NvComputer> computer : computers) {
         if (matchComputer(computer, computerName)) {
             return computer;
         }
     }
 
-    return nullptr;
+    return QSharedPointer<NvComputer>();
 }
 
-QVector<NvComputer*> ComputerSeeker::findPairedComputers(ComputerManager *manager, const QString& value)
+QVector<QSharedPointer<NvComputer>> ComputerSeeker::findPairedComputers(ComputerManager *manager, const QString& value)
 {
     const QString needle = value.toLower();
     // Names are compared NFC-normalized ("Büro" with a precomposed or a combining
@@ -98,16 +103,17 @@ QVector<NvComputer*> ComputerSeeker::findPairedComputers(ComputerManager *manage
     const auto computers = manager->getComputers();
 
     for (int tier = 0; tier < 3; tier++) {
-        QVector<NvComputer*> matches;
+        QVector<QSharedPointer<NvComputer>> matches;
         QSet<QString> seenUuids;
 
-        for (NvComputer* computer : computers) {
-            QString uuid, name;
+        for (QSharedPointer<NvComputer> computer : computers) {
+            QString uuid, name, serverId;
             bool paired;
             {
                 QReadLocker lock(&computer->lock);
                 paired = !computer->serverCert.isNull() && !computer->uuid.isEmpty();
                 uuid = computer->uuid.toLower();
+                serverId = computer->serverId.toLower();
                 name = computer->name.normalized(QString::NormalizationForm_C).toLower();
             }
 
@@ -118,7 +124,7 @@ QVector<NvComputer*> ComputerSeeker::findPairedComputers(ComputerManager *manage
             bool match = false;
             switch (tier) {
             case 0:
-                match = uuid == needle;
+                match = uuid == needle || (!serverId.isEmpty() && serverId == needle);
                 break;
             case 1:
                 match = name == nameNeedle;
@@ -148,8 +154,9 @@ QVector<NvComputer*> ComputerSeeker::findPairedComputers(ComputerManager *manage
     return {};
 }
 
-bool ComputerSeeker::isOnline(NvComputer *computer) const
+bool ComputerSeeker::isOnline(QSharedPointer<NvComputer> computer) const
 {
+    QReadLocker lock(&computer->lock);
     return computer->state == NvComputer::CS_ONLINE;
 }
 

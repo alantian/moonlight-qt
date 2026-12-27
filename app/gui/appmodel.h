@@ -29,9 +29,9 @@ public:
     explicit AppModel(QObject *parent = nullptr);
 
     // Must be called before any QAbstractListModel functions
-    Q_INVOKABLE void initialize(ComputerManager* computerManager, int computerIndex, bool showHiddenGames);
+    Q_INVOKABLE void initialize(ComputerManager* computerManager, QString computerUuid, bool showHiddenGames);
 
-    Q_INVOKABLE Session* createSessionForApp(int appIndex);
+    Q_INVOKABLE Session* createSessionForApp(int appId);
 
     Q_INVOKABLE int getDirectLaunchAppIndex();
 
@@ -58,9 +58,9 @@ public:
     virtual QHash<int, QByteArray> roleNames() const override;
 
 private slots:
-    void handleComputerStateChanged(NvComputer* computer);
+    void handleComputerStateChanged(QSharedPointer<NvComputer> computer);
 
-    void handleBoxArtLoaded(NvComputer* computer, NvApp app, QUrl image);
+    void handleBoxArtLoaded(QSharedPointer<NvComputer> computer, NvApp app, QUrl image);
 
     void handleHostActionCompleted(QString uuid, QString message, bool success);
 
@@ -80,7 +80,7 @@ private:
 
     bool isExtraMonitorScreenTile(const NvApp& app) const;
 
-    NvComputer* m_Computer;
+    QSharedPointer<NvComputer> m_Computer;
     BoxArtManager m_BoxArtManager;
     ComputerManager* m_ComputerManager;
     QVector<NvApp> m_VisibleApps, m_AllApps;

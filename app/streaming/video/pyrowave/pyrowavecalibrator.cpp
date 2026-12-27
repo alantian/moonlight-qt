@@ -913,8 +913,8 @@ void PyroWaveCalibrator::start(ComputerManager* manager, const QString& hostUuid
         return;
     }
 
-    const auto hosts = manager ? manager->getComputers() : QVector<NvComputer*>();
-    const auto host = std::find_if(hosts.begin(), hosts.end(), [&](const NvComputer* computer) {
+    const auto hosts = manager ? manager->getComputers() : QVector<QSharedPointer<NvComputer>>();
+    const auto host = std::find_if(hosts.begin(), hosts.end(), [&](const QSharedPointer<NvComputer>& computer) {
         QReadLocker lock(&computer->lock);
         return computer->uuid == hostUuid;
     });
@@ -927,6 +927,7 @@ void PyroWaveCalibrator::start(ComputerManager* manager, const QString& hostUuid
     NvAddress hostAddress;
     uint16_t hostHttpsPort = 0;
     QSslCertificate hostCertificate;
+    bool caTrusted = false;
     QString hostName;
     bool useTrueUid = false;
     {
@@ -940,6 +941,7 @@ void PyroWaveCalibrator::start(ComputerManager* manager, const QString& hostUuid
         hostAddress = (*host)->activeAddress;
         hostHttpsPort = (*host)->activeHttpsPort;
         hostCertificate = (*host)->serverCert;
+        caTrusted = (*host)->isCaTrustedIdentity();
         hostName = (*host)->name;
         useTrueUid = !(*host)->isNvidiaServerSoftware;
     }
@@ -997,7 +999,7 @@ void PyroWaveCalibrator::start(ComputerManager* manager, const QString& hostUuid
     m_Cancel = cancelled;
     const int recommendedImageKbps = m_RecommendedImageKbps;
     m_Worker = QThread::create([this, fps, linkMbps,
-                                hostAddress, hostHttpsPort, hostCertificate, hostName,
+                                hostAddress, hostHttpsPort, hostCertificate, hostName, caTrusted,
                                 useTrueUid, target, packetSize, recommendedImageKbps, cancelled] {
         int hostLinkMbps = 0;
         PyroWaveLink::Result link;
@@ -1008,7 +1010,7 @@ void PyroWaveCalibrator::start(ComputerManager* manager, const QString& hostUuid
         pyrowave::bandwidth::transport_t transport;
         transport.packetsize = packetSize;
         try {
-            NvHTTP http(hostAddress, hostHttpsPort, hostCertificate, useTrueUid);
+            NvHTTP http(hostAddress, hostHttpsPort, hostCertificate, useTrueUid, nullptr, caTrusted);
             const QString serverInfo = http.getServerInfo(NvHTTP::NVLL_ERROR);
             if (NvHTTP::getCurrentGame(serverInfo) != 0) {
                 throw std::runtime_error("The host is busy. Finish the active stream before calibrating.");

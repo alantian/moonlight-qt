@@ -63,15 +63,15 @@ macx:!disable-prebuilts {
 
 unix:if(!macx|disable-prebuilts) {
     CONFIG += link_pkgconfig
-    PKGCONFIG += openssl sdl2 SDL2_ttf expat
+    PKGCONFIG += sdl2 SDL2_ttf expat
     linux:packagesExist(alsa) {
         PKGCONFIG += alsa
         DEFINES += HAVE_DUALSENSE_ALSA
     }
 
-    # We have our own optimized libopus.a for Steam Link
+    # We have our own optimized libopus.a and static OpenSSL for Steam Link
     if(!config_SL|disable-prebuilts) {
-        PKGCONFIG += opus
+        PKGCONFIG += openssl opus
     }
 
     !disable-ffmpeg {
@@ -490,7 +490,11 @@ config_SL {
     message(Steam Link build configuration selected)
 
     !disable-prebuilts {
-        # Link against our NEON-optimized libopus build
+        !exists($$PWD/../libs/steamlink) {
+            error("Missing dependencies. Please run 'python3 setup-deps.py' to fetch prebuilt libraries.")
+        }
+
+        # Link against our NEON-optimized libopus and static OpenSSL builds
         LIBS += -L$$PWD/../libs/steamlink/lib
         INCLUDEPATH += $$PWD/../libs/steamlink/include
         LIBS += -lopus -larmasm -lNE10
@@ -708,6 +712,15 @@ win32:CONFIG(release, debug|release): LIBS += -L$$OUT_PWD/../moonlight-common-c/
 else:win32:CONFIG(debug, debug|release): LIBS += -L$$OUT_PWD/../moonlight-common-c/debug/ -lmoonlight-common-c
 else:unix: LIBS += -L$$OUT_PWD/../moonlight-common-c/ -lmoonlight-common-c
 
+config_SL:!disable-prebuilts {
+    # Link our static OpenSSL after moonlight-common-c so GNU ld resolves
+    # OpenSSL symbols referenced by libmoonlight-common-c.a. Pass explicit
+    # archive paths so the linker cannot pick up the SDK's libssl.so/libcrypto.so,
+    # and hide their symbols so they don't collide with QtNetwork's OpenSSL.
+    LIBS += $$PWD/../libs/steamlink/lib/libssl.a $$PWD/../libs/steamlink/lib/libcrypto.a
+    QMAKE_LFLAGS += -Wl,--exclude-libs,libssl.a:libcrypto.a
+}
+
 INCLUDEPATH += $$PWD/../moonlight-common-c/moonlight-common-c/src
 DEPENDPATH += $$PWD/../moonlight-common-c/moonlight-common-c/src
 
@@ -718,12 +731,12 @@ else:unix: LIBS += -L$$OUT_PWD/../qmdnsengine/ -lqmdnsengine
 INCLUDEPATH += $$PWD/../qmdnsengine/qmdnsengine/src/include $$PWD/../qmdnsengine
 DEPENDPATH += $$PWD/../qmdnsengine/qmdnsengine/src/include $$PWD/../qmdnsengine
 
-win32:CONFIG(release, debug|release): LIBS += -L$$OUT_PWD/../h264bitstream/release/ -lh264bitstream
-else:win32:CONFIG(debug, debug|release): LIBS += -L$$OUT_PWD/../h264bitstream/debug/ -lh264bitstream
-else:unix: LIBS += -L$$OUT_PWD/../h264bitstream/ -lh264bitstream
+win32:CONFIG(release, debug|release): LIBS += -L$$OUT_PWD/../mini-sps-patcher/release/ -lmini-sps-patcher
+else:win32:CONFIG(debug, debug|release): LIBS += -L$$OUT_PWD/../mini-sps-patcher/debug/ -lmini-sps-patcher
+else:unix: LIBS += -L$$OUT_PWD/../mini-sps-patcher/ -lmini-sps-patcher
 
-INCLUDEPATH += $$PWD/../h264bitstream
-DEPENDPATH += $$PWD/../h264bitstream
+INCLUDEPATH += $$PWD/../mini-sps-patcher/mini-sps-patcher
+DEPENDPATH += $$PWD/../mini-sps-patcher/mini-sps-patcher
 
 !winrt {
     win32:CONFIG(release, debug|release): LIBS += -L$$OUT_PWD/../AntiHooking/release/ -lAntiHooking

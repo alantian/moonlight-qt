@@ -52,6 +52,9 @@ inline Warning parse(const QString& response)
 {
     if (response.size() > 16384) return {};
     QXmlStreamReader xml(response);
+#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
+    xml.setEntityExpansionLimit(1);
+#endif
     bool root = false, success = false, started = false, warningSeen = false, messageSeen = false;
     Warning result;
     int depth = 0;

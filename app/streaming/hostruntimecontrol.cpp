@@ -47,6 +47,7 @@ struct HostRuntimeControl::State
     uint16_t httpsPort = 0;
     QSslCertificate serverCert;
     bool useTrueUid = true;
+    bool caTrusted = false;
 
     // Only valid while !stopping, and only used with 'lock' held
     Overlay::OverlayManager* overlay = nullptr;
@@ -364,7 +365,7 @@ static void handleMetricsPoll(HostRuntimeControl::State& state, std::unique_lock
 
 static void runWorker(std::shared_ptr<HostRuntimeControl::State> state)
 {
-    NvHTTP http(state->address, state->httpsPort, state->serverCert, state->useTrueUid);
+    NvHTTP http(state->address, state->httpsPort, state->serverCert, state->useTrueUid, nullptr, state->caTrusted);
 
     std::unique_lock<std::mutex> lock(state->lock);
     for (;;) {
@@ -410,6 +411,7 @@ HostRuntimeControl::HostRuntimeControl(NvComputer* computer, Overlay::OverlayMan
         m_State->address = computer->activeAddress;
         m_State->httpsPort = computer->activeHttpsPort;
         m_State->serverCert = computer->serverCert;
+        m_State->caTrusted = computer->isCaTrustedIdentity();
         m_State->useTrueUid = !computer->isNvidiaServerSoftware;
         m_State->metricsEnabled = computer->hardwareMetricsVersion == 1;
         QString limiter = computer->frameLimiterDescription();
@@ -422,7 +424,7 @@ HostRuntimeControl::HostRuntimeControl(NvComputer* computer, Overlay::OverlayMan
     m_State->currentBitrateKbps = m_State->requestedBitrateKbps = initialBitrateKbps;
 
     // GFE has none of these endpoints, so don't even start a thread for it
-    if (computer->isNvidiaServerSoftware || m_State->serverCert.isNull()) {
+    if (!m_State->useTrueUid || (!m_State->caTrusted && m_State->serverCert.isNull())) {
         m_Thread = nullptr;
         m_State->runtimeBitrate = State::Support::Unsupported;
         m_State->metricsEnabled = false;

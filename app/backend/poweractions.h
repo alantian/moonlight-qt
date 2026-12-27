@@ -16,6 +16,9 @@ struct Response {
 inline Response parse(const QString& xml)
 {
     QXmlStreamReader reader(xml);
+#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
+    reader.setEntityExpansionLimit(1);
+#endif
     Response response;
     if (!reader.readNextStartElement() || reader.name() != QLatin1String("root"))
         throw std::runtime_error("Malformed power response");

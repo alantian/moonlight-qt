@@ -4,10 +4,11 @@
 #include <QVariantList>
 #include <QVariantMap>
 
-inline QVariantList calibrationHostEntries(const QVector<NvComputer*>& computers)
+template<typename ComputerPtr>
+inline QVariantList calibrationHostEntries(const QVector<ComputerPtr>& computers)
 {
     QVariantList entries;
-    for (const auto* computer : computers) {
+    for (const auto& computer : computers) {
         QReadLocker lock(&computer->lock);
         if (computer->canCalibratePyroWave()) {
             entries.append(QVariantMap{{"name", computer->name}, {"uuid", computer->uuid}});

@@ -118,7 +118,14 @@ public:
         if (!match.hasMatch()) {
             showError(QString("Invalid %1 format: %2").arg(name, value(name)));
         }
-        return qMakePair(match.captured(1).toInt(), match.captured(2).toInt());
+        bool widthOk = false;
+        bool heightOk = false;
+        int width = match.captured(1).toInt(&widthOk);
+        int height = match.captured(2).toInt(&heightOk);
+        if (!widthOk || !heightOk || width <= 0 || height <= 0) {
+            showError(QString("Invalid %1 value: %2").arg(name, value(name)));
+        }
+        return qMakePair(width, height);
     }
 
     void addFlagOption(QString name, QString descriptiveName)
@@ -438,21 +445,29 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
     // Resolve --fps option
     if (parser.isSet("fps")) {
         preferences->fps = parser.getIntOption("fps");
+        if (preferences->fps <= 0) {
+            parser.showError("FPS must be greater than 0");
+        }
         if (!inRange(preferences->fps, 10, 480)) {
             fprintf(stderr, "Warning: FPS is out of the supported range (10 - 480 FPS). Performance may suffer!\n");
         }
     }
+
+    // Resolve --yuv444 and --no-yuv444 options before computing default bitrate
+    bool yuv444Set = parser.isSet("yuv444") || parser.isSet("no-yuv444");
+    preferences->enableYUV444 = parser.getToggleOptionValue("yuv444", preferences->enableYUV444);
 
     // Resolve --bitrate option
     if (parser.isSet("bitrate")) {
         preferences->bitrateKbps = parser.getIntOption("bitrate");
         // An explicit bitrate also wins over "Match the display"
         preferences->cliBitrateOverride = true;
-    } else if (displaySet || parser.isSet("fps")) {
+    } else if (displaySet || parser.isSet("fps") || yuv444Set) {
         preferences->bitrateKbps = preferences->getDefaultBitrate(
             preferences->width, preferences->height, preferences->fps, preferences->enableYUV444);
         // A default computed here follows a mode taken from the display
         preferences->cliDefaultBitrate = true;
+        preferences->autoAdjustBitrate = true;
     }
 
     // Resolve --packet-size option
@@ -564,9 +579,6 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
     // Resolve --hdr and --no-hdr options
     preferences->enableHdr = parser.getToggleOptionValue("hdr", preferences->enableHdr);
 
-    // Resolve --yuv444 and --no-yuv444 options
-    preferences->enableYUV444 = parser.getToggleOptionValue("yuv444", preferences->enableYUV444);
-    
     // Resolve --capture-system-keys option
     if (parser.isSet("capture-system-keys")) {
         preferences->captureSysKeysMode = mapValue(m_CaptureSysKeysModeMap, parser.getChoiceOptionValue("capture-system-keys"));
