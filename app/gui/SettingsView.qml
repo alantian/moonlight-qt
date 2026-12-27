@@ -4076,6 +4076,33 @@ Flickable {
                     }
                 }
 
+                Label {
+                    text: qsTr("Video packet size")
+                    font.pointSize: 12
+                }
+
+                AutoResizingComboBox {
+                    id: videoPacketSize
+                    objectName: "videoPacketSize"
+                    readonly property var sizes: [0, 1024, 1200, 1392]
+                    readonly property int selected: sizes.indexOf(StreamingPreferences.packetSize)
+                    model: [qsTr("Automatic (Recommended)"), qsTr("1024 bytes"),
+                            qsTr("1200 bytes"), qsTr("1392 bytes")]
+                    currentIndex: selected
+                    // Preserve non-preset values from an existing installation.
+                    displayText: selected < 0 ? qsTr("Custom (%1 bytes)").arg(StreamingPreferences.packetSize) : currentText
+                    onActivated: {
+                        if (index >= 0 && index < sizes.length)
+                            StreamingPreferences.packetSize = sizes[index]
+                    }
+                    Component.onCompleted: recalculateWidth()
+                    hoverEnabled: true
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 6000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Try 1200 or 1024 bytes for bursts of packet loss over a VPN. A fixed size overrides the automatic 1024-byte limit for remote hosts. Applies on the next stream.")
+                }
+
                 CheckBox {
                     id: showPerformanceOverlay
                     width: parent.width

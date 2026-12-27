@@ -258,6 +258,7 @@ public:
     Q_PROPERTY(bool stylusAsPen MEMBER stylusAsPen NOTIFY stylusAsPenChanged)
     Q_PROPERTY(bool muteOnFocusLoss MEMBER muteOnFocusLoss NOTIFY muteOnFocusLossChanged)
     Q_PROPERTY(bool adaptiveAudioBuffer MEMBER adaptiveAudioBuffer NOTIFY adaptiveAudioBufferChanged)
+    Q_PROPERTY(int packetSize MEMBER packetSize NOTIFY packetSizeChanged)
     Q_PROPERTY(bool backgroundGamepad MEMBER backgroundGamepad NOTIFY backgroundGamepadChanged)
     Q_PROPERTY(bool dualSenseHaptics MEMBER dualSenseHaptics NOTIFY dualSenseHapticsChanged)
     Q_PROPERTY(bool gamepadPollThread MEMBER gamepadPollThread NOTIFY gamepadPollThreadChanged)
@@ -488,6 +489,7 @@ signals:
     void stylusAsPenChanged();
     void muteOnFocusLossChanged();
     void adaptiveAudioBufferChanged();
+    void packetSizeChanged();
     void backgroundGamepadChanged();
     void dualSenseHapticsChanged();
     void gamepadPollThreadChanged();
