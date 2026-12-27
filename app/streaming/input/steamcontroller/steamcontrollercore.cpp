@@ -161,6 +161,22 @@ void SteamControllerCore::handleState(const uint8_t* p, int size, int offset, bo
     if (m_Config.stickStretch) {
         calibrateSticks(leftStickX, leftStickY, rightStickX, rightStickY);
     }
+    // Touchpads: normalised 0..1 with (0,0) top-left, as SDL does; pressure 0..1
+    int padShift = timestampedPads ? 2 : 0;
+    bool lTouch = bit(buttons, BTN_LPAD_TOUCH);
+    bool rTouch = bit(buttons, BTN_RPAD_TOUCH);
+    auto left = [&] { m_LeftPadTouched = updatePad(0, m_LeftPadTouched, lTouch, s16(p, offset + 17 + padShift),
+                                 s16(p, offset + 19 + padShift), u16(p, offset + 21 + padShift)); };
+    auto right = [&] { m_RightPadTouched = updatePad(1, m_RightPadTouched, rTouch, s16(p, offset + 23 + padShift),
+                                  s16(p, offset + 25 + padShift), u16(p, offset + 27 + padShift)); };
+
+    // Move or lift existing fingers before updating buttons and sticks. Otherwise
+    // the host can emit the new button state at the old finger position first.
+    const bool leftWasTouched = m_LeftPadTouched;
+    const bool rightWasTouched = m_RightPadTouched;
+    if (leftWasTouched) left();
+    if (rightWasTouched) right();
+
     // The firmware streams at 250 Hz whether or not anything moved; the host keeps the last state.
     if (!(m_ReportedStateValid && flags == m_ReportedButtonFlags
           && leftTrigger == m_ReportedLeftTrigger && rightTrigger == m_ReportedRightTrigger
@@ -180,14 +196,8 @@ void SteamControllerCore::handleState(const uint8_t* p, int size, int offset, bo
                            toWireStick(rightStickX), toWireStick(-rightStickY));
     }
 
-    // Touchpads: normalised 0..1 with (0,0) top-left, as SDL does; pressure 0..1
-    int padShift = timestampedPads ? 2 : 0;
-    bool lTouch = bit(buttons, BTN_LPAD_TOUCH);
-    bool rTouch = bit(buttons, BTN_RPAD_TOUCH);
-    m_LeftPadTouched = updatePad(0, m_LeftPadTouched, lTouch, s16(p, offset + 17 + padShift),
-                                 s16(p, offset + 19 + padShift), u16(p, offset + 21 + padShift));
-    m_RightPadTouched = updatePad(1, m_RightPadTouched, rTouch, s16(p, offset + 23 + padShift),
-                                  s16(p, offset + 25 + padShift), u16(p, offset + 27 + padShift));
+    if (!leftWasTouched && lTouch) left();
+    if (!rightWasTouched && rTouch) right();
 
     if (m_Config.motion) {
         // Raw IMU: gyro full scale 2000 deg/s, accel 2 g. Axis order follows SDL's Triton driver.

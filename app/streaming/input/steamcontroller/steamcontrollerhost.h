@@ -2,8 +2,8 @@
 // Bridge between the Steam Controller (2026) links and the host connection: the process-wide
 // registry that maps Moonlight controller numbers to links (so the common-c callbacks, which
 // arrive on the control receive thread, reach the driver without the SDL event queue), the
-// LiSend* calls made from the reader threads (touch, motion, battery, attributes), and the SDL
-// user events that hand link arrival/removal and the button/stick/trigger state to the main
+// LiSend* calls made from the reader threads (motion, battery, attributes), and the SDL
+// user events that hand link arrival/removal and the ordered pad and button/stick/trigger state to the main
 // thread. The main thread owns the 16 controller slots and the gamepad mask, and runs the state
 // through the same gamepad logic as SDL pads (combos, in-stream menu, face button swap, mouse
 // emulation) before sending it with sendState().
@@ -31,13 +31,16 @@ public:
 
     // One state report of a link (Limelight button flags, triggers, sticks).
     struct InputState {
+        bool touch = false;
+        uint8_t pad = 0, eventType = 0;
+        uint32_t pointer = 0;
+        float x = 0, y = 0, pressure = 0;
         int buttonFlags = 0;
         uint8_t lt = 0, rt = 0;
         short lsX = 0, lsY = 0, rsX = 0, rsY = 0;
     };
     // The reports one link generation queued since the last takeInput(), oldest first. Reports
-    // that only move sticks or triggers are coalesced; every button change is kept (up to
-    // MAX_QUEUED_STATES, then the newest overwrites the last).
+    // moving only sticks or triggers coalesce unless a touch intervenes.
     struct InputBatch {
         std::shared_ptr<SteamControllerLink> link;
         int generation = 0;
@@ -75,6 +78,7 @@ public:
     // Main thread: the state SdlInputHandler computed for this slot. Sent only while the link
     // generation is announced to the current host connection and input is not held back
     // (unfocused window, in-stream menu). True if it was sent.
+    static void sendTouch(const SteamControllerLink& link, int generation, const InputState& state);
     static bool sendState(const SteamControllerLink& link, int generation, int buttonFlags, uint8_t lt, uint8_t rt,
                           short lsX, short lsY, short rsX, short rsY);
 

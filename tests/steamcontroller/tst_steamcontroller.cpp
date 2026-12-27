@@ -28,6 +28,7 @@ using namespace SteamController;
 // host bridge sends is recorded so the focus policy can be checked.
 struct HostState { short number, mask; int flags; uint8_t lt, rt; short lsX, lsY, rsX, rsY; };
 struct HostTouch { uint8_t number, event, pad; uint32_t pointer; };
+static std::string g_HostOrder;
 static std::vector<HostState> g_HostStates;
 static std::vector<HostTouch> g_HostTouches;
 struct HostMotion { uint8_t number, type; float x, y, z; };
@@ -38,11 +39,13 @@ extern "C" {
 int LiSendControllerArrivalEvent(uint8_t, uint16_t, uint8_t, uint32_t, uint16_t) { g_HostArrivals++; return 0; }
 int LiSendMultiControllerEvent(uint8_t number, uint16_t mask, int flags, unsigned char lt, unsigned char rt, short lsX, short lsY, short rsX, short rsY)
 {
+    g_HostOrder += 'S';
     g_HostStates.push_back({(short)number, (short)mask, flags, lt, rt, lsX, lsY, rsX, rsY});
     return 0;
 }
 int LiSendControllerTouchEvent2(uint8_t number, uint8_t event, uint8_t pad, uint32_t pointer, float, float, float)
 {
+    g_HostOrder += event == LI_TOUCH_EVENT_MOVE ? 'M' : event == LI_TOUCH_EVENT_DOWN ? 'D' : 'U';
     g_HostTouches.push_back({number, event, pad, pointer});
     return 0;
 }
@@ -995,6 +998,10 @@ static size_t mainThread()
     size_t n = 0;
     for (const auto& batch : batches) {
         for (const auto& st : batch.states) {
+            if (st.touch) {
+                SteamControllerHost::sendTouch(*batch.link, batch.generation, st);
+                continue;
+            }
             n++;
             if (!unfocused) {
                 SteamControllerHost::sendState(*batch.link, batch.generation, st.buttonFlags, st.lt, st.rt, st.lsX, st.lsY, st.rsX, st.rsY);
@@ -1347,9 +1354,21 @@ static void testHostFocusTouchAndMotion()
         g_Now += 20;
         g_HostTouches.clear(); g_HostMotionLog.clear();
         input(*link, held);
+        mainThread();
         check(downsOn(0, 0) == 1 && downsOn(rightPad, rightPointer) == 1 && gyros(false) == 1,
               split ? "split pads: the report after the announcement puts both fingers down and reports the gyro"
                     : "dual pads: the report after the announcement puts both fingers down and reports the gyro");
+
+        g_HostOrder.clear();
+        lifted[2] ^= 2; // B
+        auto moved = held;
+        moved[2] ^= 1; // A
+        moved[20] ^= 1; moved[26] ^= 1; // Move both fingers.
+        input(*link, moved);
+        input(*link, lifted);
+        input(*link, held);
+        mainThread();
+        check(g_HostOrder == "MMSUUSSDD", "MOVE and UP precede state, fresh DOWN follows it across one SDL drain");
 
         // Finger held across the focus change, gyro nonzero at the time of loss.
         g_HostTouches.clear(); g_HostMotionLog.clear(); g_HostStates.clear();
@@ -1363,11 +1382,12 @@ static void testHostFocusTouchAndMotion()
         SteamControllerHost::notifyWindowFocus(true, false);
         g_Now += 20;
         input(*link, held);   // unchanged finger positions, unchanged gyro sample
+        check(g_HostStates.empty() && g_HostTouches.empty(), "pad and button updates wait for the same SDL drain");
+        mainThread();
         check(downsOn(0, 0) == 1 && downsOn(rightPad, rightPointer) == 1 && moves() == 0,
               "focus regained re-establishes a finger held across the change with a fresh DOWN, not a MOVE");
         check(gyros(false) == 1 && gyros(true) == 0, "focus regained resends the current gyro sample even though it is unchanged");
-        check(g_HostStates.empty(), "the state is not sent from the reader thread");
-        mainThread();
+
         check(g_HostStates.size() == 1 && g_HostStates[0].flags != 0,
               "the next report resends the held state, which the main thread sends");
 
@@ -1383,6 +1403,7 @@ static void testHostFocusTouchAndMotion()
         SteamControllerHost::notifyWindowFocus(true, false);
         g_Now += 20;
         input(*link, held);
+        mainThread();
         check(downsOn(0, 0) == 1 && downsOn(rightPad, rightPointer) == 1 && moves() == 0,
               "a contact begun while unfocused gets its DOWN when focus returns");
         host.shutdown();
