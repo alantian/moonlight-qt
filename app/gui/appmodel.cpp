@@ -1,4 +1,6 @@
 #include "appmodel.h"
+#include "computermodel.h"
+#include "onlinecomputerentries.h"
 
 #include <utility>
 
@@ -36,6 +38,9 @@ void AppModel::initialize(ComputerManager* computerManager, QString computerUuid
     QVector<NvApp> appList;
     {
         QReadLocker lock(&m_Computer->lock);
+        if (canOpenStartupLibrary(*m_Computer)) {
+            ComputerModel::setLastComputerUuid(m_Computer->uuid);
+        }
         m_CurrentGameId = m_Computer->currentGameId;
         appList = m_Computer->appList;
     }

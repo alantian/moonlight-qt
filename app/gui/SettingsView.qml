@@ -3042,6 +3042,22 @@ Flickable {
                 }
 
                 CheckBox {
+                    id: openLastPcCheck
+                    width: parent.width
+                    text: qsTr("Open last PC on startup")
+                    font.pointSize: 12
+                    checked: StreamingPreferences.openLastPc
+                    onCheckedChanged: {
+                        StreamingPreferences.openLastPc = checked
+                    }
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Open the last PC’s app list if it is online and paired. Never wake the PC or launch an app automatically.")
+                }
+
+                CheckBox {
                     id: uiGamepadNavigationCheck
                     objectName: "uiGamepadNavigationCheck"
                     width: parent.width

@@ -497,7 +497,6 @@ NvHTTP::startApp(QString verb,
                                    LiGetLaunchUrlQueryParameters(),
                                    LAUNCH_TIMEOUT_MS);
 
-    qInfo() << "Launch response:" << response;
 
     // Throws if the request failed
     verifyResponseStatus(response);
@@ -528,7 +527,6 @@ NvHTTP::performHostAction(const NvApp& app, bool& needsConfirmation)
                                    "&localAudioPlayMode=0",
                                    LAUNCH_TIMEOUT_MS);
 
-    qInfo() << "Host action response:" << response;
 
     try {
         verifyResponseStatus(response);
@@ -557,7 +555,6 @@ NvHTTP::quitApp()
                                    nullptr,
                                    QUIT_TIMEOUT_MS);
 
-    qInfo() << "Quit response:" << response;
 
     // Throws if the request failed
     verifyResponseStatus(response);
@@ -762,7 +759,7 @@ NvHTTP::verifyResponseStatus(QString xml)
                 QString statusMessage = xmlReader.attributes().value("status_message").toString();
                 if (statusCode != 401) {
                     // 401 is expected for unpaired PCs when we fetch serverinfo over HTTPS
-                    qWarning() << "Request failed:" << statusCode << statusMessage;
+                    qWarning() << "Request failed:" << statusCode;
                 }
                 if (statusCode == -1 && statusMessage == "Invalid") {
                     // Special case handling an audio capture error which GFE doesn't
@@ -1000,6 +997,11 @@ NvHTTP::openConnection(QUrl url,
     const QString command = url.path().mid(1);
 
     QNetworkRequest request(url);
+    if (command == "pyrowave-udp-probe" && m_PreferHttps) {
+        // The URL uses the receiver's resolved IP so UDP and HTTPS reach the
+        // same peer. Verify a CA-issued certificate against the original name.
+        request.setPeerVerifyName(m_BaseUrlHttps.host());
+    }
     if (powerAction) {
         // Never follow a redirect with the certificate or replay a power POST.
         request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
@@ -1123,7 +1125,7 @@ NvHTTP::openConnection(QUrl url,
     connect(connectTimer, &QTimer::timeout, reply, [reply, logLevel, url]() {
         if (!reply->isFinished()) {
             if (logLevel >= NvLogLevel::NVLL_ERROR) {
-                qWarning() << "Aborting timed out connection for" << url.toString();
+                qWarning() << "Aborting timed out connection for" << url.path();
             }
 
             reply->setProperty("timeout_reason", "connection_timeout");
@@ -1135,7 +1137,7 @@ NvHTTP::openConnection(QUrl url,
 #endif
 
     if (logLevel >= NvLogLevel::NVLL_VERBOSE) {
-        qInfo() << "Executing request:" << url.toString();
+        qInfo() << "Executing request:" << url.path();
     }
     if (!reply->isFinished()) {
         if (m_ReconnectBudget) {
@@ -1151,11 +1153,11 @@ NvHTTP::openConnection(QUrl url,
         if (m_ReconnectBudget && m_ReconnectBudget->stopped()) {
             // Not a timeout: the reconnect was cancelled or ran out of time
             if (logLevel >= NvLogLevel::NVLL_ERROR) {
-                qWarning() << "Aborting request for" << url.toString() << "(reconnect stopped)";
+                qWarning() << "Aborting request for" << url.path() << "(reconnect stopped)";
             }
         }
         else if (logLevel >= NvLogLevel::NVLL_ERROR) {
-            qWarning() << "Aborting timed out request for" << url.toString();
+            qWarning() << "Aborting timed out request for" << url.path();
             if (command == "pyrowave-udp-probe") {
                 qWarning() << "PyroWave probe HTTP progress: status"
                            << reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()
@@ -1216,7 +1218,7 @@ NvHTTP::openConnection(QUrl url,
             if (reason.isEmpty()) {
                 reason = tr("The host rejected the bandwidth test (HTTP %1).").arg(probeStatus);
             }
-            qWarning() << "PyroWave UDP test rejected:" << probeStatus << reason;
+            qWarning() << "PyroWave UDP test rejected:" << probeStatus;
             GfeHttpResponseException exception(probeStatus,
                 tr("PyroWave UDP test: %1").arg(reason));
             delete reply;
@@ -1236,7 +1238,7 @@ NvHTTP::openConnection(QUrl url,
             throw exception;
         }
         else {
-            QtNetworkReplyException exception(reply->error(), reply->errorString());
+            QtNetworkReplyException exception(reply->error(), reply->errorString().section(QLatin1Char('?'), 0, 0));
             delete reply;
             throw exception;
         }

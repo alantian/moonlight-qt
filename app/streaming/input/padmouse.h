@@ -35,7 +35,7 @@ inline void step(Motion& motion, uint32_t now, int rawX, int rawY, int height, i
         return;
     }
 
-    const float tilt = std::min(1.0f, (length - 0.15f) / 0.80f);
+    const float tilt = std::min<float>(1.0f, (length - 0.15f) / 0.80f);
     const float speed = 0.12f * tilt + 0.88f * std::pow(tilt, 2.5f);
     const float scale = 1.5f * height * speed * (elapsed / 1000.0f) / length;
     dx = take(motion.carryX, x * scale);

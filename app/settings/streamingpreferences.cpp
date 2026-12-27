@@ -83,6 +83,7 @@
 #define SER_PYROWAVEHOLDLASTFRAME "pyroWaveHoldLastFrame"
 #define SER_PYROWAVEGPUBOOST "pyrowavegpuboost"
 #define SER_DETECTNETBLOCKING "detectnetblocking"
+#define SER_OPENLASTPC "openlastpc"
 #define SER_SHOWPERFOVERLAY "showperfoverlay"
 #define SER_SHOWFRAMETIMEGRAPH "showframetimegraph"
 #define SER_SWAPMOUSEBUTTONS "swapmousebuttons"
@@ -299,6 +300,7 @@ void StreamingPreferences::reload()
     detectNetworkBlocking = settings.value(SER_DETECTNETBLOCKING, true).toBool();
     showPerformanceOverlay = settings.value(SER_SHOWPERFOVERLAY, false).toBool();
     showFrametimeGraph = settings.value(SER_SHOWFRAMETIMEGRAPH, false).toBool();
+    openLastPc = settings.value(SER_OPENLASTPC, false).toBool();
     packetSize = settings.value(SER_PACKETSIZE, 0).toInt();
     pyroWavePaceMbps = settings.value(SER_PYROWAVEPACE, 0).toInt();
     pyroWaveHoldLastFrame = settings.value(SER_PYROWAVEHOLDLASTFRAME, false).toBool();
@@ -584,6 +586,7 @@ void StreamingPreferences::save()
     settings.setValue(SER_DETECTNETBLOCKING, detectNetworkBlocking);
     settings.setValue(SER_SHOWPERFOVERLAY, showPerformanceOverlay);
     settings.setValue(SER_SHOWFRAMETIMEGRAPH, showFrametimeGraph);
+    settings.setValue(SER_OPENLASTPC, openLastPc);
     settings.setValue(SER_AUDIOCFG, static_cast<int>(audioConfig));
     settings.setValue(SER_SPATIALAUDIOCFG, static_cast<int>(spatialAudioConfig));
     settings.setValue(SER_HDR, enableHdr);

@@ -245,6 +245,7 @@ public:
     Q_PROPERTY(bool detectNetworkBlocking MEMBER detectNetworkBlocking NOTIFY detectNetworkBlockingChanged)
     Q_PROPERTY(bool showPerformanceOverlay MEMBER showPerformanceOverlay NOTIFY showPerformanceOverlayChanged)
     Q_PROPERTY(bool showFrametimeGraph MEMBER showFrametimeGraph NOTIFY showFrametimeGraphChanged)
+    Q_PROPERTY(bool openLastPc MEMBER openLastPc NOTIFY openLastPcChanged)
     Q_PROPERTY(AudioConfig audioConfig MEMBER audioConfig NOTIFY audioConfigChanged)
     Q_PROPERTY(SpatialAudioConfig spatialAudioConfig MEMBER spatialAudioConfig NOTIFY spatialAudioConfigChanged)
     Q_PROPERTY(VideoCodecConfig videoCodecConfig MEMBER videoCodecConfig NOTIFY videoCodecConfigChanged)
@@ -379,6 +380,8 @@ public:
     bool detectNetworkBlocking;
     bool showPerformanceOverlay;
     bool showFrametimeGraph;
+    // Open the app list of the PC last used when the app starts
+    bool openLastPc;
     bool swapMouseButtons;
     // Windows: a pen/stylus goes to the host as a pen (pressure, tilt, eraser, side buttons,
     // hover) when the host supports pen events; otherwise it stays mouse/touch input
@@ -488,6 +491,7 @@ signals:
     void detectNetworkBlockingChanged();
     void showPerformanceOverlayChanged();
     void showFrametimeGraphChanged();
+    void openLastPcChanged();
     void mouseButtonsChanged();
     void stylusAsPenChanged();
     void muteOnFocusLossChanged();

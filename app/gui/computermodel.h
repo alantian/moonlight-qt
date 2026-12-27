@@ -41,6 +41,10 @@ public:
 
     Q_INVOKABLE void deleteComputer(QString uuid);
 
+    Q_INVOKABLE void beginStartupSelection();
+    Q_INVOKABLE void cancelStartupSelection();
+    static void setLastComputerUuid(const QString& uuid);
+
     Q_INVOKABLE QString generatePinString();
 
     Q_INVOKABLE void pairComputer(int computerIndex, QString pin);
@@ -68,6 +72,7 @@ public:
     Q_INVOKABLE Session* createSessionForCurrentGame(int computerIndex);
 
 signals:
+    void startupLibraryReady(QString uuid, QString name);
     void calibrationHostsChanged();
     void pairingCompleted(QVariant error);
     void connectionTestCompleted(int result, QString blockedPorts);
@@ -83,5 +88,9 @@ private:
 
     QVector<QSharedPointer<NvComputer>> m_Computers;
     ComputerManager* m_ComputerManager;
+    bool eventFilter(QObject* watched, QEvent* event) override;
+    void checkStartupSelection();
+    bool m_StartupChecked = false;
+    QString m_StartupUuid;
     QString m_PairingComputerUuid;
 };

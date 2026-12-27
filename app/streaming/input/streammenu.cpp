@@ -152,6 +152,7 @@ void SdlInputHandler::openStreamMenu()
 
     // Nothing reaches the host while the menu is open: release everything held
     // on every pad (not resynced on close; the next pad event does that)
+    releaseAllEmulatedMouseButtons();
     for (int i = 0; i < MAX_GAMEPADS; i++) {
         if (m_GamepadState[i].controller != nullptr) {
             LiSendMultiControllerEvent(m_GamepadState[i].index, m_GamepadMask,
