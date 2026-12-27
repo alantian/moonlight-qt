@@ -292,6 +292,11 @@ void SdlInputHandler::handleMouseEmulationTick(int slot)
         return;
     }
 
+    if (m_SmoothGamepadMouse && m_StreamMenuOpen) {
+        gamepad->mouseMotion = {SDL_GetTicks(), 0, 0};
+        return;
+    }
+
     int rawX;
     int rawY;
 
@@ -305,12 +310,16 @@ void SdlInputHandler::handleMouseEmulationTick(int slot)
         rawY = -gamepad->rsY;
     }
 
-    float deltaX;
-    float deltaY;
+    if (m_SmoothGamepadMouse) {
+        int deltaX, deltaY;
+        PadMouse::step(gamepad->mouseMotion, SDL_GetTicks(), rawX, rawY, m_StreamHeight, deltaX, deltaY);
+        if (deltaX || deltaY) LiSendMouseMoveEvent((short)deltaX, (short)deltaY);
+        return;
+    }
 
     // Produce a base vector for mouse movement with increased speed as we deviate further from center
-    deltaX = qPow(rawX / 32766.0f * MOUSE_EMULATION_MOTION_MULTIPLIER, 3);
-    deltaY = qPow(rawY / 32766.0f * MOUSE_EMULATION_MOTION_MULTIPLIER, 3);
+    float deltaX = qPow(rawX / 32766.0f * MOUSE_EMULATION_MOTION_MULTIPLIER, 3);
+    float deltaY = qPow(rawY / 32766.0f * MOUSE_EMULATION_MOTION_MULTIPLIER, 3);
 
     // Enforce deadzones
     deltaX = deltaX > MOUSE_EMULATION_DEADZONE ? deltaX - MOUSE_EMULATION_DEADZONE :
@@ -520,7 +529,9 @@ void SdlInputHandler::processControllerButton(GamepadState* state, SDL_Controlle
                 }
                 else if (m_GamepadMouse) {
                     void* slotParam = (void*)(uintptr_t)(state - m_GamepadState);
-                    state->mouseEmulationTimer = SDL_AddTimer(MOUSE_EMULATION_POLLING_INTERVAL, SdlInputHandler::mouseEmulationTimerCallback, slotParam);
+                    state->mouseMotion = {SDL_GetTicks(), 0, 0};
+                    const Uint32 interval = m_SmoothGamepadMouse ? PadMouse::IntervalMs : MOUSE_EMULATION_POLLING_INTERVAL;
+                    state->mouseEmulationTimer = SDL_AddTimer(interval, SdlInputHandler::mouseEmulationTimerCallback, slotParam);
 
                     // Send a neutral state for this gamepad before suppressing updates
                     sendGamepadState(state);

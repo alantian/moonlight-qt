@@ -241,6 +241,7 @@ public:
     Q_PROPERTY(bool configurationWarnings MEMBER configurationWarnings NOTIFY configurationWarningsChanged)
     Q_PROPERTY(bool richPresence MEMBER richPresence NOTIFY richPresenceChanged)
     Q_PROPERTY(bool gamepadMouse MEMBER gamepadMouse NOTIFY gamepadMouseChanged)
+    Q_PROPERTY(bool smoothGamepadMouse MEMBER smoothGamepadMouse NOTIFY smoothGamepadMouseChanged)
     Q_PROPERTY(bool detectNetworkBlocking MEMBER detectNetworkBlocking NOTIFY detectNetworkBlockingChanged)
     Q_PROPERTY(bool showPerformanceOverlay MEMBER showPerformanceOverlay NOTIFY showPerformanceOverlayChanged)
     Q_PROPERTY(bool showFrametimeGraph MEMBER showFrametimeGraph NOTIFY showFrametimeGraphChanged)
@@ -374,6 +375,7 @@ public:
     bool configurationWarnings;
     bool richPresence;
     bool gamepadMouse;
+    bool smoothGamepadMouse;
     bool detectNetworkBlocking;
     bool showPerformanceOverlay;
     bool showFrametimeGraph;
@@ -482,6 +484,7 @@ signals:
     void configurationWarningsChanged();
     void richPresenceChanged();
     void gamepadMouseChanged();
+    void smoothGamepadMouseChanged();
     void detectNetworkBlockingChanged();
     void showPerformanceOverlayChanged();
     void showFrametimeGraphChanged();

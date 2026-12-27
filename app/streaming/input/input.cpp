@@ -21,6 +21,7 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
     : m_Window(nullptr),
       m_MultiController(prefs.multiController),
       m_GamepadMouse(prefs.gamepadMouse),
+      m_SmoothGamepadMouse(prefs.smoothGamepadMouse),
       m_DualSenseHaptics(prefs.dualSenseHaptics),
       m_SwapMouseButtons(prefs.swapMouseButtons),
       m_ReverseScrollDirection(prefs.reverseScrollDirection),
