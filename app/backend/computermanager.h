@@ -248,9 +248,8 @@ public:
     // If autoConfirm is set and the host asks for the tile to be launched again to
     // confirm, that second request is sent once (the user already confirmed in our UI).
     void performHostAction(QSharedPointer<NvComputer> computer, const NvApp& app, bool autoConfirm);
-/^>>>>>>> bffea/d
+
     static QMap<QString, QSharedPointer<NvComputer>> loadSavedHosts();
->>>>>>> bffea0134 (feat(cli): list saved host addresses without connecting)
 
     QVector<QSharedPointer<NvComputer>> getComputers();
 
