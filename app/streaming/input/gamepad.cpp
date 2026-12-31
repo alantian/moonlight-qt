@@ -848,7 +848,7 @@ void SdlInputHandler::reconcileGamepadMask()
     int actualMask = 0;
     for (int i = 0; i < MAX_GAMEPADS; i++) {
         if (m_GamepadState[i].controller != nullptr || m_GamepadState[i].steamOwned || m_GamepadGonePending[i]) {
-            actualMask |= (1 << m_GamepadState[i].index);
+            actualMask |= (1 << i);
         }
     }
 
