@@ -72,6 +72,7 @@ constexpr size_t speakerQueueLimit = 16;
 // Speaker gaps up to this many frames (20 ms) are concealed instead of flushed.
 constexpr uint64_t speakerConcealFrames = 960;
 constexpr auto period = std::chrono::nanoseconds(32000000000LL / SAXENSE_RATE);
+constexpr auto hapticsMaxAge = idleTimeout + hapticsCap * period;
 
 Clock::time_point nextReportDeadline(Clock::time_point deadline, Clock::time_point now) {
     // Catch up a late wake, but skip missed ticks after a scheduler stall.
@@ -121,13 +122,13 @@ struct Backend {
     // Dedicated device-submission gate. Never acquire it under registryMutex.
     std::mutex speakerSubmissionMutex;
     std::mutex mutex;
+    std::thread worker;
     std::deque<Chunk> queue;
     std::deque<SpeakerChunk> speakerQueue;
     bool stopped = false;
     bool failed = false;
     bool waveformMode = false;
     bool speakerMode = false;
-    Clock::time_point lastNonzero {};
     uint32_t latestSequence = 0;
     bool haveInputSequence = false;
     SpeakerCursor speakerCursor;
@@ -137,6 +138,17 @@ struct Backend {
     virtual void makeHapticsRoom() { if (queue.size() >= 8) queue.clear(); }
     virtual bool speakerOutputReady() const { return false; }
     virtual bool dropIdleSpeakerSilence() const { return false; }
+
+    void stop() {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (!stopped) {
+                stopped = true;
+                notify();
+            }
+        }
+        if (worker.joinable()) worker.join();
+    }
 
     template<class Submit>
     bool submitSpeakerFrame(uint64_t owner, Submit submit) {
@@ -174,7 +186,6 @@ struct Backend {
         const auto now = Clock::now();
         const bool nonzero = std::any_of(pcm, pcm + frames * 4u,
                                         [](uint8_t sample) { return sample != 0; });
-        if (nonzero) lastNonzero = now;
         // An open USB audio endpoint can send zeros indefinitely. Once the
         // effect has drained, those packets must neither acquire rumble
         // priority nor keep writing silence over ordinary rumble commands.
@@ -295,19 +306,28 @@ struct HapticsBuffer {
     int signalFrames = 0;
     bool primed = false;
     Clock::time_point lastPacket{};
+    Clock::time_point lastNonzero{};
 
     void clear() {
         SDL_AudioStreamClear(stream);
         pendingFrames = signalFrames = 0;
         primed = false;
         lastPacket = {};
+        lastNonzero = {};
     }
 
-    bool put(const Chunk& chunk) {
+    bool put(const Chunk& chunk, Clock::time_point now) {
+        // Expire the previous burst before new input refreshes the idle timer,
+        // even if SDL has already flushed the old samples to its output queue.
+        if (lastNonzero != Clock::time_point{} && now - lastNonzero > hapticsMaxAge)
+            clear();
         if (SDL_AudioStreamPut(stream, chunk.pcm.data(), chunk.frames * ML_HAPTICS_FRAME_BYTES) < 0)
             return false;
         pendingFrames += chunk.frames;
-        if (chunk.nonzero) signalFrames = pendingFrames;
+        if (chunk.nonzero) {
+            signalFrames = pendingFrames;
+            lastNonzero = chunk.received;
+        }
         lastPacket = chunk.received;
         return true;
     }
@@ -419,7 +439,6 @@ struct Playback final : Backend {
     SDL_GameController* controller = nullptr;
     SDL_AudioStream* converter = nullptr;
     std::condition_variable wake;
-    std::thread worker;
 #if defined(__linux__) || defined(_WIN32) || defined(__APPLE__)
     std::unique_ptr<DualSenseBtAudio> speaker;
     // The silent 0x36 setup report switches the pad into its audio session.
@@ -431,9 +450,7 @@ struct Playback final : Backend {
 #endif
 
     ~Playback() override {
-        { std::lock_guard<std::mutex> lock(mutex); stopped = true; }
-        wake.notify_all();
-        if (worker.joinable()) worker.join();
+        stop();
         if (converter) SDL_FreeAudioStream(converter);
     }
 
@@ -542,7 +559,7 @@ struct Playback final : Backend {
                     haptics.clear();
                 haveSequence = !stale;
                 expected = chunk.sequence + 1;
-                if (!stale && !haptics.put(chunk)) {
+                if (!stale && !haptics.put(chunk, now)) {
                     failed = true;
                     break;
                 }
@@ -552,9 +569,9 @@ struct Playback final : Backend {
             uint8_t samples[SAXENSE_PCM_BYTES] {};
             // Allow a buffered burst to drain, but never replay it after a
             // stall longer than the entire buffer plus the idle grace period.
-            const auto quiet = now - lastNonzero;
+            const auto quiet = now - haptics.lastNonzero;
             const bool hapticsIdle = !waveformMode || (quiet > idleTimeout &&
-                (!haptics.signalFrames || quiet > idleTimeout + hapticsCap * period));
+                (!haptics.signalFrames || quiet > hapticsMaxAge));
             const bool includeHaptics = waveformMode;
             if (waveformMode && hapticsIdle) {
                 haptics.clear();
@@ -620,7 +637,6 @@ constexpr auto usbCloseDelay = std::chrono::seconds(5);
 // used and closed there, and the destructor joins the worker first.
 struct UsbPlayback : Backend {
     SDL_GameController* controller = nullptr;
-    std::thread worker;
     const char* api = "";
 
     bool speakerOutputReady() const override { return true; }
@@ -633,12 +649,6 @@ struct UsbPlayback : Backend {
     // Waits for a PCM notification (and device period while rendering).
     // A negative timeout waits until notified.
     virtual bool waitForDevice(bool rendering, std::chrono::milliseconds timeout) = 0;
-
-    void stop() {
-        { std::lock_guard<std::mutex> lock(mutex); stopped = true; }
-        notify();
-        if (worker.joinable()) worker.join();
-    }
 
     void play() {
         constexpr size_t prebufferFrames = 480;   // 10 ms absorbs packet jitter.
@@ -661,6 +671,7 @@ struct UsbPlayback : Backend {
         bool active = false;
         bool started = false;
         auto startBy = Clock::now();
+        Clock::time_point lastNonzero{};
         uint64_t renderedSpeakerOwner = 0;
         bool speakerActive = false;
         bool speakerStarted = false;
@@ -672,14 +683,7 @@ struct UsbPlayback : Backend {
             speakerActive = speakerStarted = false;
         };
         std::unique_lock<std::mutex> lock(mutex);
-        while (!stopped) {
-            // Reconnect can rotate a retained endpoint without recreating this
-            // worker. Discard its private FIFO at the next synchronized turn.
-            if (renderedSpeakerOwner != speakerOwnerToken) {
-              renderedSpeakerOwner = speakerOwnerToken;
-              speakerBuffer.clear();
-              speakerActive = speakerStarted = false;
-            }
+        while (!stopped && !failed) {
             if (!deviceOpen && (!queue.empty() || !speakerQueue.empty())) {
                 // First audible PCM for this pad (ingress already drops idle
                 // silence): open the endpoint now. After a failure, drop PCM
@@ -720,6 +724,20 @@ struct UsbPlayback : Backend {
                 startBy = Clock::now() + prebufferTimeout;
             }
             const auto now = Clock::now();
+            // Rotation can also happen while SDL rumble runs unlocked. Check
+            // before consuming new packets so they cannot refresh an expired
+            // FIFO or get discarded with the previous owner's samples.
+            if (renderedSpeakerOwner != speakerOwnerToken ||
+                (speakerActive && now - speakerBuffer.previous.received > idleTimeout)) {
+                renderedSpeakerOwner = speakerOwnerToken;
+                speakerBuffer.clear();
+                speakerActive = speakerStarted = false;
+            }
+            if (haveSequence && now - lastNonzero > idleTimeout) {
+                actuatorFifo.clear();
+                started = haveSequence = false;
+                startBy = now + prebufferTimeout;
+            }
             while (!queue.empty()) {
                 const Chunk& chunk = queue.front();
                 const bool stale = now - chunk.received > staleChunk;
@@ -732,6 +750,7 @@ struct UsbPlayback : Backend {
                 }
                 if (!stale && !late) {
                     expected = chunk.sequence + 1; haveSequence = true;
+                    if (chunk.nonzero) lastNonzero = chunk.received;
                     for (unsigned i = 0; i < chunk.frames * 2u; ++i)
                       actuatorFifo.push_back(
                           int16_t(MlHapticsRead16(chunk.pcm.data() + i * 2)));
@@ -751,16 +770,12 @@ struct UsbPlayback : Backend {
                                  actuatorFifo.end() - prebufferFrames * 2);
             if (speakerFifo.size() > maxFrames * 2)
               speakerFifo.erase(speakerFifo.begin(),
-                                speakerFifo.end() - prebufferFrames * 2);
+                                speakerFifo.end() - maxFrames * 2);
             if (active && now - lastNonzero > idleTimeout) {
                 // Already-submitted samples drain; afterwards the engine renders silence.
                 actuatorFifo.clear();
                 active = false; started = false; haveSequence = false;
                 waveformMode = false;
-            }
-            if (speakerActive && now - speakerBuffer.previous.received > idleTimeout) {
-              speakerBuffer.clear();
-              speakerActive = speakerStarted = false;
             }
             speakerMode = speakerActive;
             lock.unlock();
@@ -1682,7 +1697,9 @@ void DualSenseHaptics::detach(unsigned slot) {
         if (speakerSlots[slot].owner == retired->speakerOwnerToken)
             speakerSlots[slot].cursor = retired->speakerCursor;
     }
-    // Join before the SDL controller is closed. receive() never retains owners.
+    // A stream reset can retain this backend. Join outside the registry lock
+    // before the caller closes the SDL controller, regardless of its lifetime.
+    retired->stop();
 }
 
 bool DualSenseHaptics::playing(unsigned slot) {
