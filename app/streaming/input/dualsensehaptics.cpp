@@ -1474,12 +1474,13 @@ std::shared_ptr<Backend> openUsb(SDL_GameController* controller, const char* pat
 // SDL can report a Bluetooth DualSense as USB in its GUID. The kernel knows:
 // /sys/class/hidraw/hidrawN/device/uevent has HID_ID=0005:... for Bluetooth.
 static bool hidrawIsBluetooth(const char* path) {
-    const char* base = path ? strrchr(path, '/') : nullptr;
-    if (!base || strncmp(base + 1, "hidraw", 6) != 0) return false;
+    if (!path || strncmp(path, "/dev/hidraw", 11) != 0 || !path[11] ||
+            path[11 + strspn(path + 11, "0123456789")] != 0) return false;
+    const char* base = path + 4;
     std::ifstream uevent(std::string("/sys/class/hidraw/") + (base + 1) + "/device/uevent");
     std::string line;
     while (std::getline(uevent, line))
-        if (line.rfind("HID_ID=", 0) == 0) return line.compare(7, 4, "0005") == 0;
+        if (line.rfind("HID_ID=", 0) == 0) return line.compare(7, 5, "0005:") == 0;
     return false;
 }
 #endif
