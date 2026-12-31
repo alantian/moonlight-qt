@@ -54,6 +54,7 @@ Contents:
 - [Auto-reconnect](#auto-reconnect)
 - [Wait through network dropouts](#wait-through-network-dropouts)
 - [Other Wake Addresses](#other-wake-addresses)
+- [List saved PCs](#list-saved-pcs)
 - [Deep links](#deep-links)
 - [Match the display's resolution and refresh rate](#match-the-displays-resolution-and-refresh-rate)
 - [Video packet size](#video-packet-size)
@@ -691,6 +692,14 @@ A MAC address that is not valid is refused and nothing is saved: the dialog open
 and what you typed. The addresses are
 listed in the tile's **View Details** and are removed with the PC. On Windows, the MAC address of an
 adapter is the "Physical address" in `ipconfig /all`; the adapter must have Wake-on-LAN turned on.
+
+## List saved PCs
+
+Run `moonlight hosts` from a terminal. On macOS, use
+`/Applications/Moonlight.app/Contents/MacOS/Moonlight hosts` if Moonlight is outside your PATH.
+The command prints one address per saved PC with a known address, including offline PCs.
+It omits the default port and shows nonstandard ports as `192.0.2.1:48001` or
+`[2001:db8::1]:48001`. An empty list produces no output. Moonlight does not poll or wake PCs.
 
 ## Deep links
 
