@@ -1667,6 +1667,7 @@ public:
 
 private:
     bool m_HwAccel;
+    SDL_Window* m_Window = nullptr;
     AVBufferRef* m_HwContext;
     CAMetalLayer* m_MetalLayer;
     CAMetalDisplayLink* m_MetalDisplayLink API_AVAILABLE(macos(14.0));
