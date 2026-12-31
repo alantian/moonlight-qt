@@ -1979,10 +1979,10 @@ static void testSamePathCollections()
         auto links = manager.links();
         r.links = links.size();
         r.ble = links.size() == 1 && links[0]->isBle() && links[0]->info().path == "bt/controller";
-        r.keptLine = has(logLine("opened bt/controller"), "usage page 0x0001; Bluetooth LE node, feature report 1 read unanswered) as Bluetooth LE slot 0")
-                     && !logLine("bt/controller (product 0x1303, usage page 0x0001) did not answer a feature report 1 read; kept as the Bluetooth LE controller's only HID node").empty();
-        r.usbRejected = !logLine("usb/if0 (product 0x1302, interface 0, usage page 0x0001) did not answer").empty() && !io.state("usb/if0")->open;
-        r.puckRejected = !logLine("puck/if2 (product 0x1304, interface 2, usage page 0x0001) did not answer").empty() && !io.state("puck/if2")->open;
+        r.keptLine = has(logLine(("opened " + logPath("bt/controller")).c_str()), "usage page 0x0001; Bluetooth LE node, feature report 1 read unanswered) as Bluetooth LE slot 0")
+                     && !logLine((logPath("bt/controller") + " (product 0x1303, usage page 0x0001) did not answer a feature report 1 read; kept as the Bluetooth LE controller's only HID node").c_str()).empty();
+        r.usbRejected = !logLine((logPath("usb/if0") + " (product 0x1302, interface 0, usage page 0x0001) did not answer").c_str()).empty() && !io.state("usb/if0")->open;
+        r.puckRejected = !logLine((logPath("puck/if2") + " (product 0x1304, interface 2, usage page 0x0001) did not answer").c_str()).empty() && !io.state("puck/if2")->open;
         for (const auto& path : io.opened) r.oddOpened |= path == "bt/odd";
         manager.stop(0);
         return r;
@@ -1994,7 +1994,7 @@ static void testSamePathCollections()
           "macOS: unanswered USB and puck collections are still rejected, and a Bluetooth node with interface 1 is not a candidate");
     PlatformRun winRun = runPlatform(ClientPlatform::Windows);
     check(winRun.links == 0 && !winRun.keptLine && winRun.usbRejected && winRun.puckRejected && !winRun.oddOpened
-          && !logLine("bt/controller (product 0x1303, interface -1, usage page 0x0001) did not answer").empty(),
+          && !logLine((logPath("bt/controller") + " (product 0x1303, interface -1, usage page 0x0001) did not answer").c_str()).empty(),
           "Windows: the same unanswered Bluetooth LE collection is rejected, as before");
     PlatformRun linuxRun = runPlatform(ClientPlatform::Linux);
     check(linuxRun.links == 1 && linuxRun.ble && linuxRun.keptLine && linuxRun.usbRejected && linuxRun.puckRejected && !linuxRun.oddOpened,
@@ -2008,7 +2008,7 @@ static void testSamePathCollections()
     macCfg.keepUnansweredBleNodes = SteamControllerConfig::keepsUnansweredBleNodes(ClientPlatform::MacOS);
     SteamControllerManager manager5(io5, macCfg, 500, &events5);
     run(manager5);
-    check(manager5.links().size() == 1 && has(logLine("opened bt/answers"), "usage page 0x0001; accepted a feature report 1 read) as Bluetooth LE slot 0")
+    check(manager5.links().size() == 1 && has(logLine(("opened " + logPath("bt/answers")).c_str()), "usage page 0x0001; accepted a feature report 1 read) as Bluetooth LE slot 0")
           && logLine("kept as the Bluetooth LE controller's only HID node").empty(),
           "macOS: a Bluetooth LE node on usage page 0x0001 that answers the probe is opened by it");
     manager5.stop(0);
