@@ -1448,7 +1448,7 @@ public:
     bool startDisplayLink()
     {
         if (m_VrrEnabled) {
-            return; // The shared VRR worker owns cadence and drawable presentation.
+            return false; // The shared VRR worker owns cadence and drawable presentation.
         }
         if (@available(macOS 14, *)) {
             if (m_MetalDisplayLink != nullptr) {
