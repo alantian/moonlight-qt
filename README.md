@@ -20,6 +20,8 @@ curl -fsSL https://raw.githubusercontent.com/alantian/moonlight-qt/vibe/scripts/
 
 ## What this fork adds over upstream
 
+- Toolbar focus preserves Back, Escape and gamepad menu shortcuts ([NanamiMio, #2162](https://github.com/moonlight-stream/moonlight-qt/pull/2162)).
+
 How to turn on and use these features (settings, shortcuts per operating system, gamepad combinations, command-line options): **[adds-doc.md](adds-doc.md)**.
 
 **Vibeshine host features**
