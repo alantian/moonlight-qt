@@ -51,6 +51,7 @@ Contents:
 - [Pen input (Windows)](#pen-input-windows)
 - [Spatial audio (macOS)](#spatial-audio-macos)
 - [Adaptive audio buffer](#adaptive-audio-buffer)
+- [Audio catch-up](#audio-catch-up)
 - [Auto-reconnect](#auto-reconnect)
 - [Wait through network dropouts](#wait-through-network-dropouts)
 - [Other Wake Addresses](#other-wake-addresses)
@@ -622,6 +623,22 @@ To see it working, turn on [debug logging](#debug-logging-and-log-export): the l
 `Adaptive audio buffer: … refills, final target … ms` when the stream ends.
 For a single stream from the command line, use `--adaptive-audio-buffer` / `--no-adaptive-audio-buffer`.
 
+## Audio catch-up
+
+Under **Settings > Audio Settings**, enable **Adaptive audio buffer** and then
+**Audio catch-up**. Both are off by default. Start a new stream with the standard
+SDL audio output on Windows, Linux or macOS. Spatial audio on macOS and the
+native Steam Link audio backend bypass this option.
+
+If the queue stays at least 10 ms above its target for two seconds, Moonlight
+trims short pieces of decoded audio and crossfades the join across all channels.
+The extra delay should gradually shrink. The refill target itself stays the same.
+Look for `Audio catch-up: trimmed` in debug logs. After the queue runs dry
+following a trim, Moonlight waits longer before trying again.
+
+For one stream, use `--adaptive-audio-buffer --audio-catch-up` or turn catch-up
+off with `--no-audio-catch-up`.
+
 ## Auto-reconnect
 
 **Hosts:** any host.
@@ -860,6 +877,7 @@ These options are added to Moonlight's `stream` command, for example
 | `--video-super-resolution` / `--no-video-super-resolution` | Turn [Video Super Resolution](#video-super-resolution) on or off. |
 | `--steam-controller` / `--no-steam-controller` | Turn the [Steam Controller (2026)](#steam-controller-2026) driver on or off. Its options have `--steam-controller-…` switches too, listed in [docs/steam_controller.md](docs/steam_controller.md#preferences-settings-gamepad-settings). |
 | `--auto-reconnect` / `--no-auto-reconnect` | Turn [auto-reconnect](#auto-reconnect) on or off. |
+| `--audio-catch-up` / `--no-audio-catch-up` | Turn [Audio catch-up](#audio-catch-up) on or off with the adaptive buffer. |
 | `--adaptive-audio-buffer` / `--no-adaptive-audio-buffer` | Turn the [adaptive audio buffer](#adaptive-audio-buffer) on or off. |
 | `--gamepad-poll-thread` / `--no-gamepad-poll-thread` | Turn [reading controllers on their own thread](#read-controllers-on-their-own-thread) on or off. |
 | `--debug` | Turn [debug logging](#debug-logging-and-log-export) on for this run. It works with every command. |

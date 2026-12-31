@@ -74,3 +74,21 @@ private:
     uint32_t m_Dropped;
     uint32_t m_Packets;
 };
+
+// Audio-thread state for optional catch-up. A packet is interleaved Float32 PCM.
+// Crossfade at a shared lag across channels and return how many frames to skip.
+class PcmCatchUp
+{
+public:
+    uint32_t trim(float* pcm, uint32_t frames, uint32_t channels,
+                  const AdaptiveAudioBufferPolicy& buffer, uint32_t queued, uint32_t nowMs);
+
+private:
+    uint32_t m_WindowMs = 2000;
+    uint32_t m_HighSinceMs = 0;
+    uint32_t m_LastCutMs = 0;
+    uint32_t m_Lowest = 0;
+    uint32_t m_Budget = 0;
+    bool m_Tracking = false;
+    bool m_CutSinceDry = false;
+};

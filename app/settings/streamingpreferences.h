@@ -260,6 +260,7 @@ public:
     Q_PROPERTY(bool stylusAsPen MEMBER stylusAsPen NOTIFY stylusAsPenChanged)
     Q_PROPERTY(bool muteOnFocusLoss MEMBER muteOnFocusLoss NOTIFY muteOnFocusLossChanged)
     Q_PROPERTY(bool adaptiveAudioBuffer MEMBER adaptiveAudioBuffer NOTIFY adaptiveAudioBufferChanged)
+    Q_PROPERTY(bool audioCatchUp MEMBER audioCatchUp NOTIFY audioCatchUpChanged)
     Q_PROPERTY(int packetSize MEMBER packetSize NOTIFY packetSizeChanged)
     Q_PROPERTY(bool backgroundGamepad MEMBER backgroundGamepad NOTIFY backgroundGamepadChanged)
     Q_PROPERTY(bool dualSenseHaptics MEMBER dualSenseHaptics NOTIFY dualSenseHapticsChanged)
@@ -389,6 +390,7 @@ public:
     bool muteOnFocusLoss;
     // "Adaptive audio buffer" (opt-in; streaming/audio/adaptiveaudiobuffer.h)
     bool adaptiveAudioBuffer;
+    bool audioCatchUp;
     bool backgroundGamepad;
     // Vibeshine DualSense waveform haptics (0x5601) and speaker PCM (0x5602).
     // Only controls whether this client offers the capabilities; hosts that
@@ -496,6 +498,7 @@ signals:
     void stylusAsPenChanged();
     void muteOnFocusLossChanged();
     void adaptiveAudioBufferChanged();
+    void audioCatchUpChanged();
     void packetSizeChanged();
     void backgroundGamepadChanged();
     void dualSenseHapticsChanged();

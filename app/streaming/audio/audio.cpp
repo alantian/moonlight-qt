@@ -32,7 +32,7 @@ IAudioRenderer* Session::createAudioRenderer(const POPUS_MULTISTREAM_CONFIGURATI
     // Handle explicit ML_AUDIO setting and fail if the requested backend fails
     QString mlAudio = qgetenv("ML_AUDIO").toLower();
     if (mlAudio == "sdl") {
-        TRY_INIT_RENDERER_ARGS(SdlAudioRenderer, (m_Preferences->adaptiveAudioBuffer), opusConfig)
+        TRY_INIT_RENDERER_ARGS(SdlAudioRenderer, (m_Preferences->adaptiveAudioBuffer, m_Preferences->audioCatchUp), opusConfig)
         return nullptr;
     }
 #ifdef HAVE_COREAUDIO
@@ -72,7 +72,7 @@ IAudioRenderer* Session::createAudioRenderer(const POPUS_MULTISTREAM_CONFIGURATI
 #endif
 
     // Default to SDL
-    TRY_INIT_RENDERER_ARGS(SdlAudioRenderer, (m_Preferences->adaptiveAudioBuffer), opusConfig)
+    TRY_INIT_RENDERER_ARGS(SdlAudioRenderer, (m_Preferences->adaptiveAudioBuffer, m_Preferences->audioCatchUp), opusConfig)
 
     return nullptr;
 }

@@ -139,6 +139,48 @@ class TestAdaptiveAudioBuffer : public QObject
     Q_OBJECT
 
 private slots:
+    void catchUp()
+    {
+        AdaptiveAudioBufferPolicy buffer(true, kRate);
+        PcmCatchUp policy;
+        float pcm[240 * 2] = {};
+        auto trim = [&](uint32_t ms, uint32_t queuedMs = 35) {
+            return policy.trim(pcm, 240, 2, buffer, queuedMs * kFramesPerMs, ms);
+        };
+        QCOMPARE(trim(0), 0u); // Priming
+        QVERIFY(buffer.onPacket(960, 0, 0).resume);
+        QCOMPARE(trim(0u - 2000u), 0u);
+        QCOMPARE(trim(0u - 1u), 0u);
+        QCOMPARE(trim(0), 96u); // Wrap, silence
+        QCOMPARE(trim(79), 0u);
+        QCOMPARE(trim(80, 21), 0u); // Would eat into target
+        QCOMPARE(trim(90, 0), 0u); // Underrun after a cut
+        QCOMPARE(trim(100), 0u);
+        QCOMPARE(trim(2100), 0u);
+        QCOMPARE(trim(16100), 96u);
+        QCOMPARE(buffer.targetMs(), 20u);
+    }
+
+    void catchUpCrossfade()
+    {
+        AdaptiveAudioBufferPolicy buffer(true, kRate);
+        QVERIFY(buffer.onPacket(960, 0, 0).resume);
+        PcmCatchUp policy;
+        float pcm[192 * 2];
+        for (int i = 0; i < 192; ++i) {
+            pcm[2 * i] = i < 96 ? 1.f : -1.f;
+            pcm[2 * i + 1] = -pcm[2 * i];
+        }
+        QCOMPARE(policy.trim(pcm, 192, 2, buffer, 1920, 0), 0u);
+        QCOMPARE(policy.trim(pcm, 192, 2, buffer, 1920, 2000), 0u); // Poor match
+        QCOMPARE(policy.trim(pcm, 191, 2, buffer, 1920, 2080), 0u); // Too short
+        QCOMPARE(policy.trim(pcm, 192, 2, buffer, 1920, 2080), 96u);
+        QVERIFY(pcm[192] > 0.98f && pcm[382] < -0.98f);
+        for (int i = 96; i < 192; ++i) {
+            QCOMPARE(pcm[i * 2], -pcm[i * 2 + 1]);
+        }
+    }
+
     void constants()
     {
         // Same as alantian/moonlight-ios PR #1

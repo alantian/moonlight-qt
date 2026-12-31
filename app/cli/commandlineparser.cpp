@@ -394,6 +394,7 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
     parser.addToggleOption("fractional-vsync", "fractional V-Sync (even frame cadence at 2-4x refresh)");
     parser.addToggleOption("mute-on-focus-loss", "mute audio when Moonlight window loses focus");
     parser.addToggleOption("adaptive-audio-buffer", "adaptive audio buffer (more audio latency after a network stall, fewer crackles)");
+    parser.addToggleOption("audio-catch-up", "audio catch-up (requires adaptive audio buffer)");
     parser.addToggleOption("background-gamepad", "background gamepad input");
     parser.addToggleOption("gamepad-poll-thread", "reading gamepads on their own thread");
     parser.addToggleOption("reverse-scroll-direction", "inverted scroll direction");
@@ -541,6 +542,7 @@ void StreamCommandLineParser::parse(const QStringList &args, StreamingPreference
 
     // Resolve --adaptive-audio-buffer and --no-adaptive-audio-buffer options
     preferences->adaptiveAudioBuffer = parser.getToggleOptionValue("adaptive-audio-buffer", preferences->adaptiveAudioBuffer);
+    preferences->audioCatchUp = parser.getToggleOptionValue("audio-catch-up", preferences->audioCatchUp);
 
     // Resolve --background-gamepad and --no-background-gamepad options
     preferences->backgroundGamepad = parser.getToggleOptionValue("background-gamepad", preferences->backgroundGamepad);
