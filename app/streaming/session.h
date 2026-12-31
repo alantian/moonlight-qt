@@ -1,6 +1,7 @@
 #pragma once
 
-#include <QMap>
+#include <atomic>
+
 #include <QSemaphore>
 #include <atomic>
 #include <QQuickWindow>
@@ -19,88 +20,6 @@
 #if defined(Q_OS_DARWIN) && defined(HAVE_FFMPEG)
 #include "video/ffmpeg-renderers/macdisplaytiming.h"
 #endif
-
-class SupportedVideoFormatList : public QList<int>
-{
-public:
-    operator int() const
-    {
-        int value = 0;
-
-        for (const int v : *this) {
-            value |= v;
-        }
-
-        return value;
-    }
-
-    void
-    removeByMask(int mask)
-    {
-        int i = 0;
-        while (i < this->length()) {
-            if (this->value(i) & mask) {
-                this->removeAt(i);
-            }
-            else {
-                i++;
-            }
-        }
-    }
-
-    void
-    deprioritizeByMask(int mask)
-    {
-        QList<int> deprioritizedList;
-
-        int i = 0;
-        while (i < this->length()) {
-            if (this->value(i) & mask) {
-                deprioritizedList.append(this->takeAt(i));
-            }
-            else {
-                i++;
-            }
-        }
-
-        this->append(std::move(deprioritizedList));
-    }
-
-    int maskByServerCodecModes(int serverCodecModes)
-    {
-        int mask = 0;
-
-        const QMap<int, int> mapping = {
-            {SCM_H264, VIDEO_FORMAT_H264},
-            {SCM_H264_HIGH8_444, VIDEO_FORMAT_H264_HIGH8_444},
-            {SCM_HEVC, VIDEO_FORMAT_H265},
-            {SCM_HEVC_MAIN10, VIDEO_FORMAT_H265_MAIN10},
-            {SCM_HEVC_REXT8_444, VIDEO_FORMAT_H265_REXT8_444},
-            {SCM_HEVC_REXT10_444, VIDEO_FORMAT_H265_REXT10_444},
-            {SCM_AV1_MAIN8, VIDEO_FORMAT_AV1_MAIN8},
-            {SCM_AV1_MAIN10, VIDEO_FORMAT_AV1_MAIN10},
-            {SCM_AV1_HIGH8_444, VIDEO_FORMAT_AV1_HIGH8_444},
-            {SCM_AV1_HIGH10_444, VIDEO_FORMAT_AV1_HIGH10_444},
-            {SCM_PYROWAVE, VIDEO_FORMAT_PYROWAVE},
-            {SCM_PYROWAVE_444, VIDEO_FORMAT_PYROWAVE_444},
-            {SCM_PYROWAVE_HDR10, VIDEO_FORMAT_PYROWAVE_HDR10},
-            {SCM_PYROWAVE_HDR10_444, VIDEO_FORMAT_PYROWAVE_HDR10_444},
-        };
-
-        for (QMap<int, int>::const_iterator it = mapping.cbegin(); it != mapping.cend(); ++it) {
-            if (serverCodecModes & it.key()) {
-                mask |= it.value();
-                serverCodecModes &= ~it.key();
-            }
-        }
-
-        // Make sure nobody forgets to update this for new SCM values
-        SDL_assert(serverCodecModes == 0);
-
-        int val = *this;
-        return val & mask;
-    }
-};
 
 class ReconnectBudget;
 
@@ -253,18 +172,7 @@ private:
     bool validateLaunch(SDL_Window* testWindow);
     void applyAutoPyroWaveBitrate(int packetSize, bool yuv444, bool hdr);
 
-    // Upstream's SCM_MASK_10BIT/SCM_MASK_YUV444 exclude PyroWave because its
-    // bits are ambiguous with upstream codecs. Include them only while PyroWave
-    // is still a candidate for a host that unambiguously advertises it.
-    int pyroWaveScmMask(int scmBits) const
-    {
-        return (m_Computer->isPyroWaveAdvertised() &&
-                (m_SupportedVideoFormats & VIDEO_FORMAT_MASK_PYROWAVE)) ? scmBits : 0;
-    }
-
     void emitLaunchWarning(QString text);
-
-    bool pyroWaveDecodable(SDL_Window* testWindow);
 
     bool populateDecoderProperties(SDL_Window* window, int frameRate, bool probeMacUltraLowLatency = false);
 
@@ -293,17 +201,6 @@ private:
     void notifyMouseEmulationMode(bool enabled);
 
     void updateOptimalWindowDisplayMode();
-
-    enum class DecoderAvailability {
-        None,
-        Software,
-        Hardware
-    };
-
-    static
-    DecoderAvailability getDecoderAvailability(SDL_Window* window,
-                                               StreamingPreferences::VideoDecoderSelection vds,
-                                               int videoFormat, int width, int height, int frameRate);
 
     static
     bool chooseDecoder(StreamingPreferences::VideoDecoderSelection vds,
@@ -398,7 +295,7 @@ private:
     bool m_IsFullScreen;
     bool m_HevcPacingAlternative = false;
     bool m_PyroWaveSdrFallback = false; // HDR on, but only 8-bit PyroWave decodes: SDR stream
-    SupportedVideoFormatList m_SupportedVideoFormats; // Sorted in order of descending priority
+    int m_SelectedVideoFormat = 0;
     STREAM_CONFIGURATION m_StreamConfig;
     DECODER_RENDERER_CALLBACKS m_VideoCallbacks;
     AUDIO_RENDERER_CALLBACKS m_AudioCallbacks;

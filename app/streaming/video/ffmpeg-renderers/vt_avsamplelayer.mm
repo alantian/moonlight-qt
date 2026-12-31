@@ -180,17 +180,21 @@ public:
         return true;
     }
 
-    virtual void waitToRender() override
+    virtual bool waitToRender() override
     {
         if (m_DisplayLink != nullptr) {
             // Vsync is enabled, so wait for a swap before returning
             SDL_LockMutex(m_VsyncMutex);
-            if (SDL_CondWaitTimeout(m_VsyncPassed, m_VsyncMutex, 100) == SDL_MUTEX_TIMEDOUT) {
+            int err = SDL_CondWaitTimeout(m_VsyncPassed, m_VsyncMutex, 100);
+            SDL_UnlockMutex(m_VsyncMutex);
+            if (err == SDL_MUTEX_TIMEDOUT) {
                 SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                             "V-sync wait timed out after 100 ms");
+                return false;
             }
-            SDL_UnlockMutex(m_VsyncMutex);
         }
+
+        return true;
     }
 
     // Caller frees frame after we return
@@ -274,12 +278,15 @@ public:
             CVBufferSetAttachment(pixBuf, kCVImageBufferCGColorSpaceKey, m_ColorSpace, kCVAttachmentMode_ShouldPropagate);
         }
 
-        // Attach HDR metadata if it has been provided by the host
-        if (m_MasteringDisplayColorVolume != nullptr) {
-            CVBufferSetAttachment(pixBuf, kCVImageBufferMasteringDisplayColorVolumeKey, m_MasteringDisplayColorVolume, kCVAttachmentMode_ShouldPropagate);
-        }
-        if (m_ContentLightLevelInfo != nullptr) {
-            CVBufferSetAttachment(pixBuf, kCVImageBufferContentLightLevelInfoKey, m_ContentLightLevelInfo, kCVAttachmentMode_ShouldPropagate);
+        // Attach HDR metadata if it has been provided by the host and not already
+        // present in the bitstream (which is frame-synchronized).
+        if (frame->color_trc == AVCOL_TRC_SMPTE2084) {
+            if (m_MasteringDisplayColorVolume != nullptr && !CVBufferHasAttachment(pixBuf, kCVImageBufferMasteringDisplayColorVolumeKey)) {
+                CVBufferSetAttachment(pixBuf, kCVImageBufferMasteringDisplayColorVolumeKey, m_MasteringDisplayColorVolume, kCVAttachmentMode_ShouldPropagate);
+            }
+            if (m_ContentLightLevelInfo != nullptr && !CVBufferHasAttachment(pixBuf, kCVImageBufferContentLightLevelInfoKey)) {
+                CVBufferSetAttachment(pixBuf, kCVImageBufferContentLightLevelInfoKey, m_ContentLightLevelInfo, kCVAttachmentMode_ShouldPropagate);
+            }
         }
 
         // If the format has changed or doesn't exist yet, construct it with the
@@ -398,7 +405,6 @@ public:
                 else {
                     SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                                 "Unable to rasterize layer due to missing NSScreen");
-                    SDL_assert(false);
                 }
             }
 
@@ -450,7 +456,9 @@ public:
         }
 
         // Update text contents
-        [m_OverlayTextFields[type] setStringValue: [NSString stringWithUTF8String:Session::get()->getOverlayManager().getOverlayText(type).c_str()]];
+        std::string overlayText = Session::get()->getOverlayManager().getOverlayText(type);
+        NSString* nsOverlayText = [NSString stringWithUTF8String:overlayText.c_str()];
+        [m_OverlayTextFields[type] setStringValue:nsOverlayText ? nsOverlayText : @""];
 
         // Unhide if it's enabled
         [m_OverlayTextFields[type] setHidden: !Session::get()->getOverlayManager().isOverlayEnabled(type)];

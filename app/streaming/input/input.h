@@ -81,7 +81,7 @@ struct GamepadState {
 // SDL_USEREVENT code (with Session's own, in session.cpp): a gamepad that went has stayed away
 #define SDL_CODE_GAMECONTROLLER_GONE 111
 
-#define MAX_FINGERS 2
+#define MAX_TRACKED_FINGERS 10
 
 // Pushed by the Haptic rumble feel timer when a transient boost ends (handled by Session)
 #define SDL_CODE_GAMECONTROLLER_RUMBLE_BOOST_END 106
@@ -94,6 +94,54 @@ struct GamepadState {
 #define GAMEPAD_HAPTIC_SIMPLE_LOWFREQ_MOTOR_WEIGHT 0.8
 
 #define SDL_CODE_MOUSE_EMULATION_TICK 200
+#define SDL_CODE_TOUCH_TIMER 201
+
+struct TouchTimer {
+    SDL_TimerID id;
+    uintptr_t token;
+};
+
+struct AbsTouchState {
+    bool active;
+    SDL_TouchID touchId;
+    SDL_FingerID fingerId;
+    float downX;
+    float downY;
+
+    bool hasLastUp;
+    Uint32 lastUpTime;
+    float lastUpX;
+    float lastUpY;
+
+    char pressedButton;
+    TouchTimer longPressTimer;
+};
+
+enum class RelTouchGestureState {
+    Idle = 0,
+    PendingTapOrDrag,
+    Dragging,
+    Completed,
+};
+
+struct RelTouchFinger {
+    bool active;
+    SDL_TouchID touchId;
+    SDL_FingerID fingerId;
+    float downX;
+    float downY;
+};
+
+struct RelTouchState {
+    RelTouchGestureState gestureState;
+    RelTouchFinger fingers[MAX_TRACKED_FINGERS];
+    int activeFingerCount;
+    Uint32 lastFingerDownTime;
+    char dragButton;
+    char tapReleaseButton;
+    TouchTimer dragTimer;
+    TouchTimer tapReleaseTimer;
+};
 
 class SdlInputHandler
 {
@@ -196,6 +244,8 @@ public:
     void handleTouchFingerEvent(SDL_TouchFingerEvent* event);
 
     void handleMouseEmulationTick(int slot);
+
+    void handleTouchTimerExpired(uintptr_t token);
 
     int getAttachedGamepadMask();
 
@@ -303,6 +353,8 @@ private:
                                    short lsX, short lsY, short rsX, short rsY, bool unfocused);
 #endif
 
+    void reconcileGamepadMask();
+
     void handleAbsoluteFingerEvent(SDL_TouchFingerEvent* event);
 
     void emulateAbsoluteFingerEvent(SDL_TouchFingerEvent* event);
@@ -316,6 +368,24 @@ private:
     void handleRelativeFingerEvent(SDL_TouchFingerEvent* event);
 
     void releasePendingMouseCapture();
+
+    bool startTouchTimer(TouchTimer& timer, Uint32 delayMs);
+
+    void cancelTouchTimer(TouchTimer& timer);
+
+    bool consumeTouchTimer(TouchTimer& timer, uintptr_t token);
+
+    void resetTouchState();
+
+    void handleLongPressTimerExpired();
+
+    void handleDragTimerExpired();
+
+    void handleTapReleaseTimerExpired();
+
+    void triggerRelativeTapClick(char button);
+
+    bool hasLostRelativeTouchFinger() const;
 
     void performSpecialKeyCombo(KeyCombo combo);
 
@@ -361,7 +431,7 @@ private:
     bool m_StreamMenuSelectionTouched = false;
 
     static
-    Uint32 longPressTimerCallback(Uint32 interval, void* param);
+    bool isTouchFingerLost(SDL_TouchID touchId, SDL_FingerID fingerId);
 
     static
     Uint32 mouseEmulationTimerCallback(Uint32 interval, void* param);
@@ -373,13 +443,7 @@ private:
     void endGamepadGoneGrace(int index, bool tellHost);
 
     static
-    Uint32 releaseLeftButtonTimerCallback(Uint32 interval, void* param);
-
-    static
-    Uint32 releaseRightButtonTimerCallback(Uint32 interval, void* param);
-
-    static
-    Uint32 dragTimerCallback(Uint32 interval, void* param);
+    Uint32 touchTimerCallback(Uint32 interval, void* param);
 
     SDL_Window* m_Window;
     bool m_MultiController;
@@ -436,6 +500,8 @@ private:
     // when the host's view of the slot was reset
     bool m_SteamResync[MAX_GAMEPADS];
 #endif
+    bool m_OverrodeIgnoreDevices;
+    bool m_OverrodeIgnoreDevicesExcept;
     QStringList m_IgnoreDeviceGuids;
     StreamingPreferences::CaptureSysKeysMode m_CaptureSystemKeysMode;
     bool m_BackgroundGamepad;
@@ -448,9 +514,6 @@ private:
         bool enabled;
     } m_SpecialKeyCombos[KeyComboMax];
 
-    SDL_TouchFingerEvent m_LastTouchDownEvent;
-    SDL_TouchFingerEvent m_LastTouchUpEvent;
-    SDL_TimerID m_LongPressTimer;
     int m_StreamWidth;
     int m_StreamHeight;
     bool m_AbsoluteMouseMode;
@@ -466,12 +529,8 @@ private:
     bool m_PenInRange = false;       // the pen hovers or touches (WM_POINTER)
     uint64_t m_LastPenMessageMs = 0; // GetTickCount64() of the last pen WM_POINTER message
 
-    SDL_TouchFingerEvent m_TouchDownEvent[MAX_FINGERS];
-    SDL_TimerID m_LeftButtonReleaseTimer;
-    SDL_TimerID m_RightButtonReleaseTimer;
-    SDL_TimerID m_DragTimer;
-    char m_DragButton;
-    int m_NumFingersDown;
+    AbsTouchState m_AbsTouch;
+    RelTouchState m_RelTouch;
 
     static const int k_ButtonMap[];
 };

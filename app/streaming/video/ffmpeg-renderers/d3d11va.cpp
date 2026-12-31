@@ -265,6 +265,8 @@ D3D11VARenderer::D3D11VARenderer(int decoderSelectionPass)
       m_VrrPriorFrameStatsTimeUs(0),
       m_VrrPriorFrameStatsPresentRefreshSequence(0),
       m_VrrPriorFrameStatsRefreshSequence(0),
+      m_FrameWaitableObject(nullptr),
+      m_FrameLatencyWaitCompleted(false),
       m_OverlayLock(0),
       m_HwDeviceContext(nullptr)
 {
@@ -358,6 +360,11 @@ D3D11VARenderer::~D3D11VARenderer()
 
     m_RenderTargetView.Reset();
     m_CompositionPresenter.reset();
+
+    if (m_FrameWaitableObject != nullptr) {
+        CloseHandle(m_FrameWaitableObject);
+    }
+
     m_SwapChain.Reset();
 
     m_RenderSharedTextureArray.Reset();
@@ -856,14 +863,16 @@ bool D3D11VARenderer::initialize(PDECODER_PARAMETERS params)
     // + 1 extra for DWM to hold on to for DirectFlip
     //
     // Even though we allocate 3 front buffers for pre-rendered frames,
-    // they won't actually increase presentation latency because we
-    // always use SyncInterval 0 which replaces the last one.
+    // they won't actually increase presentation latency because we either
+    // use SyncInterval 0 (which replaces the last one) or cap latency to
+    // 1 frame via IDXGISwapChain2::SetMaximumFrameLatency() on a waitable
+    // swapchain.
     //
     // IDXGIDevice1 has a SetMaximumFrameLatency() function, but counter-
-    // intuitively we must avoid it to reduce latency. If we set our max
-    // frame latency to 1 on thedevice, our SyncInterval 0 Present() calls
-    // will block on DWM (acting like SyncInterval 1) rather than doing
-    // the non-blocking present we expect.
+    // intuitively we must avoid it for non-waitable swapchains to reduce
+    // latency. If we set our max frame latency to 1 on the device, our
+    // SyncInterval 0 Present() calls will block on DWM (acting like
+    // SyncInterval 1) rather than doing the non-blocking present we expect.
     //
     // NB: 3 total buffers seems sufficient on NVIDIA hardware but
     // causes performance issues (buffer starvation) on AMD GPUs.
@@ -904,8 +913,11 @@ bool D3D11VARenderer::initialize(PDECODER_PARAMETERS params)
     // Provision its DXGI fallback here, then choose admission after setup.
     bool createWaitable = DxgiWaitable::eligible(params->enableVrr, params->enableVsync, params->testOnly) &&
                           m_VrrFallbackReason == VrrFallbackReason::NoFallback;
+    bool fixedWaitable = !params->enableVrr && params->enableVsync && !params->testOnly &&
+        (params->enableFramePacing ||
+         (SDL_GetWindowFlags(params->window) & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN);
     for (;;) {
-        if (createWaitable)
+        if (createWaitable || fixedWaitable)
             swapChainDesc.Flags |= DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
         else
             swapChainDesc.Flags &= ~DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
@@ -921,13 +933,14 @@ bool D3D11VARenderer::initialize(PDECODER_PARAMETERS params)
             }
         }
         if (SUCCEEDED(hr)) break;
-        if (!createWaitable) {
+        if (!createWaitable && !fixedWaitable) {
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "DXGI swapchain initialization failed: %x", hr);
             return false;
         }
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
             "DXGI waitable pacing unavailable (%x); using normal DXGI pacing", hr);
         createWaitable = false;
+        fixedWaitable = false;
         m_DxgiFrameLatencyHandle.Close();
         m_SwapChain.Reset();
         swapChain.Reset();
@@ -945,6 +958,29 @@ bool D3D11VARenderer::initialize(PDECODER_PARAMETERS params)
                      "IDXGIFactory::MakeWindowAssociation() failed: %x",
                      hr);
         return false;
+    }
+
+    if (fixedWaitable) {
+        SDL_assert(params->enableVsync);
+
+        // We only want one buffered frame on our waitable swapchain to minimize latency
+        hr = m_SwapChain->SetMaximumFrameLatency(1);
+        if (FAILED(hr)) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "IDXGISwapChain2::SetMaximumFrameLatency() failed: %x",
+                         hr);
+            return false;
+        }
+
+        m_FrameWaitableObject = m_SwapChain->GetFrameLatencyWaitableObject();
+        if (m_FrameWaitableObject == nullptr) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "IDXGISwapChain2::GetFrameLatencyWaitableObject() failed");
+            return false;
+        }
+
+        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                    "Using waitable swapchain for V-Sync");
     }
 
     // Query the created swapchain rather than trusting the requested
@@ -1118,6 +1154,47 @@ bool D3D11VARenderer::prepareDecoderContextInGetFormat(AVCodecContext *context, 
     return true;
 }
 
+bool D3D11VARenderer::waitToRender()
+{
+    if (m_FrameWaitableObject != nullptr && !m_FrameLatencyWaitCompleted) {
+        // Wait for the swapchain to be ready for the next frame before Pacer
+        // latches the next AVFrame from its queue. This ensures we always render
+        // the freshest available frame with minimal display latency.
+        DWORD result = WaitForSingleObject(m_FrameWaitableObject, 100);
+        if (result == WAIT_OBJECT_0) {
+            m_FrameLatencyWaitCompleted = true;
+        }
+        else if (result == WAIT_TIMEOUT) {
+            // Since Pacer retries waitToRender() until we're ready, check for
+            // device removal here so GPU resets still recover promptly.
+            HRESULT reason = m_RenderDevice->GetDeviceRemovedReason();
+            if (FAILED(reason)) {
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                             "D3D11 device removed while waiting to render: %x",
+                             reason);
+
+                SDL_Event event;
+                event.type = SDL_RENDER_DEVICE_RESET;
+                SDL_PushEvent(&event);
+            }
+            return false;
+        }
+        else {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "WaitForSingleObject(m_FrameWaitableObject) failed: %lu (err=%lu)",
+                         result, GetLastError());
+
+            SDL_Event event;
+            event.type = SDL_RENDER_DEVICE_RESET;
+            SDL_PushEvent(&event);
+            SDL_Delay(10);
+            return false;
+        }
+    }
+
+    return true;
+}
+
 void D3D11VARenderer::renderFrame(AVFrame* frame)
 {
     renderFrameWithCaptureTiming(frame, {});
@@ -1131,10 +1208,14 @@ void D3D11VARenderer::renderFrameWithCaptureTiming(AVFrame* frame, const Capture
 
     // Keep the existing fixed/unpaced behavior intact while sharing the same
     // preparation and final Present helpers used by the opt-in VRR backend.
+    if (!m_RenderTargetView) {
+        unlockPresentation();
+        return;
+    }
     bool prepared = prepareFrameForPresent(frame);
     VrrPresentFeedback capture;
     HRESULT hr = prepared ?
-        presentPreparedFrame({0, legacyPresentFlags()}, observer ? &capture : nullptr) : E_FAIL;
+        presentPreparedFrame({m_FrameWaitableObject ? 1u : 0u, legacyPresentFlags()}, observer ? &capture : nullptr) : E_FAIL;
 
     unlockPresentation();
 
@@ -1155,6 +1236,11 @@ void D3D11VARenderer::renderFrameWithCaptureTiming(AVFrame* frame, const Capture
         queueRenderDeviceReset();
         return;
     }
+
+    if (m_FrameWaitableObject != nullptr) {
+        // Present succeeded, so wait for the waitable object before rendering the next frame
+        m_FrameLatencyWaitCompleted = false;
+    }
 }
 
 void D3D11VARenderer::renderOverlay(Overlay::OverlayType type)
@@ -1172,12 +1258,11 @@ void D3D11VARenderer::renderOverlay(Overlay::OverlayType type)
     ComPtr<ID3D11ShaderResourceView> overlayTextureResourceView = m_OverlayTextureResourceViews[type];
     SDL_AtomicUnlock(&m_OverlayLock);
 
-    if (!overlayTexture) {
+    if (!overlayTexture || !overlayVertexBuffer) {
         return;
     }
 
-    // If there was a texture, there must also be a vertex buffer and SRV
-    SDL_assert(overlayVertexBuffer);
+    // If there was a texture, there must also be an SRV
     SDL_assert(overlayTextureResourceView);
 
     // Bind vertex buffer
@@ -1309,7 +1394,21 @@ void D3D11VARenderer::bindColorConversion(bool frameChanged, AVFrame* frame)
     CSC_CONST_BUF constBuf = {};
     std::array<float, 9> cscMatrix;
     std::array<float, 3> yuvOffsets;
-    getFramePremultipliedCscConstants(frame, cscMatrix, yuvOffsets);
+    double bitnessScaleFactor;
+    switch (m_TextureFormat)
+    {
+    case DXGI_FORMAT_P010:
+        // P010 stores 10-bit values in the upper 10 bits of 16-bit words (shifted left by 6),
+        // so R16_UNORM/R16G16_UNORM sampling yields (code << 6) / 65535 instead of code / 1023.
+        bitnessScaleFactor = 65535.0 / (double)(1023 << 6);
+        break;
+    default:
+        // NV12 (R8/R8G8_UNORM), AYUV (R8G8B8A8_UNORM), and Y410 (R10G10B10A2_UNORM)
+        // are already normalized directly across [0, (1 << bitsPerChannel) - 1].
+        bitnessScaleFactor = 1.0;
+        break;
+    }
+    getFramePremultipliedCscConstants(frame, cscMatrix, yuvOffsets, bitnessScaleFactor);
 
     std::copy(yuvOffsets.cbegin(), yuvOffsets.cend(), constBuf.offsets);
 
@@ -1956,17 +2055,27 @@ void D3D11VARenderer::notifyOverlayUpdated(Overlay::OverlayType type)
 
 bool D3D11VARenderer::createOverlayVertexBuffer(Overlay::OverlayType type, int width, int height, ComPtr<ID3D11Buffer>& newVertexBuffer)
 {
+    if (m_DisplayWidth <= 0 || m_DisplayHeight <= 0) {
+        newVertexBuffer.Reset();
+        return false;
+    }
+
     SDL_FRect renderRect = {};
 
     if (type == Overlay::OverlayStatusUpdate) {
         // Bottom Left
         renderRect.x = 0;
-        renderRect.y = 0;
+        renderRect.y = SDL_min(0, m_DisplayHeight - height);
     }
     else if (type == Overlay::OverlayDebug) {
         // Top left
         renderRect.x = 0;
         renderRect.y = m_DisplayHeight - height;
+    }
+    else {
+        SDL_assert(false);
+        newVertexBuffer.Reset();
+        return false;
     }
 
     renderRect.w = width;
@@ -2050,10 +2159,20 @@ bool D3D11VARenderer::notifyWindowChanged(PWINDOW_STATE_CHANGE_INFO stateInfo)
     }
 
     if (stateInfo->stateChangeFlags & WINDOW_STATE_CHANGE_SIZE) {
+        if (stateInfo->width <= 0 || stateInfo->height <= 0) {
+            return false;
+        }
+
         // Resize our swapchain and reconstruct size-dependent resources
 
-        DXGI_SWAP_CHAIN_DESC1 swapchainDesc;
-        m_SwapChain->GetDesc1(&swapchainDesc);
+        DXGI_SWAP_CHAIN_DESC1 swapchainDesc = {};
+        HRESULT hr = m_SwapChain->GetDesc1(&swapchainDesc);
+        if (FAILED(hr)) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                         "IDXGISwapChain1::GetDesc1() failed: %x",
+                         hr);
+            return false;
+        }
 
         // Exclude concurrent rendering and presentation
         lockPresentation();
@@ -2084,10 +2203,11 @@ bool D3D11VARenderer::notifyWindowChanged(PWINDOW_STATE_CHANGE_INFO stateInfo)
         SDL_AtomicUnlock(&m_OverlayLock);
 
         // We must release all references to the back buffer
+        m_RenderDeviceContext->OMSetRenderTargets(0, nullptr, nullptr);
         m_RenderTargetView.Reset();
         m_RenderDeviceContext->Flush();
 
-        HRESULT hr = m_SwapChain->ResizeBuffers(0, stateInfo->width, stateInfo->height, DXGI_FORMAT_UNKNOWN, swapchainDesc.Flags);
+        hr = m_SwapChain->ResizeBuffers(0, stateInfo->width, stateInfo->height, DXGI_FORMAT_UNKNOWN, swapchainDesc.Flags);
         if (FAILED(hr)) {
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                          "IDXGISwapChain::ResizeBuffers() failed: %x",
@@ -2303,12 +2423,10 @@ int D3D11VARenderer::getRendererAttributes()
     // This renderer supports HDR
     attributes |= RENDERER_ATTRIBUTE_HDR_SUPPORT;
 
-    // This renderer requires frame pacing to synchronize with VBlank when we're in full-screen.
-    // In windowed mode, we will render as fast we can and DWM will grab whatever is latest at the
-    // time unless the user opts for pacing. We will use pacing in full-screen mode and normal DWM
-    // sequencing in full-screen desktop mode to behave similarly to the DXVA2 renderer.
-    if ((SDL_GetWindowFlags(m_DecoderParams.window) & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN) {
-        attributes |= RENDERER_ATTRIBUTE_FORCE_PACING;
+    // When using a waitable swapchain, we pace frames directly via waitToRender()
+    // and Present(1, 0) rather than using Pacer's external DxVsyncSource.
+    if (m_FrameWaitableObject != nullptr) {
+        attributes |= RENDERER_ATTRIBUTE_SELF_PACING;
     }
 
     return attributes;

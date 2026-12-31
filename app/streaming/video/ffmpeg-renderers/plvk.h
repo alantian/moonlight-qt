@@ -68,6 +68,10 @@ private:
 
 #endif
 
+#if defined(PLVK_USE_DYNAMIC_SWAPCHAIN_DEPTH) && !defined(PLVK_USE_EARLY_RENDER_TO_WAIT)
+#error "PLVK_USE_DYNAMIC_SWAPCHAIN_DEPTH requires PLVK_USE_EARLY_RENDER_TO_WAIT"
+#endif
+
 class PlVkRenderer : public IFFmpegRenderer, public IVrrFramePresenter {
 public:
     QString getCalibrationIdentity() override;
@@ -108,7 +112,7 @@ public:
     virtual void setSuspended(bool suspended) override;
     virtual bool restoreFixedPresentation(VrrFallbackReason reason) override;
     virtual bool testRenderFrame(AVFrame* frame) override;
-    virtual void waitToRender() override;
+    virtual bool waitToRender() override;
     virtual void cleanupRenderContext() override;
     virtual void notifyOverlayUpdated(Overlay::OverlayType) override;
     virtual bool notifyWindowChanged(PWINDOW_STATE_CHANGE_INFO) override;
@@ -141,8 +145,14 @@ private:
     int64_t m_GpuTracePts = -1;
     uint64_t m_GpuTraceOutputUs = 0;
 
+#ifdef PLVK_USE_DYNAMIC_SWAPCHAIN_DEPTH
+    bool shouldMonitorSwapchainDepth() const {
+        return m_VkPresentMode == VK_PRESENT_MODE_FIFO_KHR && m_SwapchainDepth < 2;
+    }
     void beginRenderTiming();
-    void endRenderTiming();
+    void recordRenderWaitTiming();
+    void endRenderTiming(uint64_t renderTimeUs, uint64_t queueDelayUs);
+#endif
     void selectPresentationMode(PDECODER_PARAMETERS params);
     void selectLegacyPresentMode(PDECODER_PARAMETERS params);
     bool acquirePendingSwapchainFrame(const char* earlyRenderFailureMessage);
@@ -151,7 +161,6 @@ private:
     void recoverFromScheduledPresentationFailure(const char* reason);
     bool submitPendingSwapchainFrame();
     bool submitSwapchainFrame(uint64_t* submissionUs = nullptr);
-    void finishVrrRenderTiming();
     bool cancelVrrFrame();
     bool waitForVrrGpuReady(VrrPresentFeedback& feedback);
     void queueRenderDeviceReset();
@@ -187,7 +196,13 @@ private:
 
 #ifdef PLVK_USE_DYNAMIC_SWAPCHAIN_DEPTH
     int m_DelayedPresents = 0;
-    Uint32 m_RenderStartTime = 0;
+    uint64_t m_RenderStartTimeUs = 0;
+    uint64_t m_LastWaitTimeUs = 0;
+    bool m_HasValidWaitTiming = false;
+    int m_DisplayFps = 0;
+    int m_EffectiveFps = 0;
+    int m_LastDrawableWidth = 0;
+    int m_LastDrawableHeight = 0;
 #endif
 
     // SDL state
@@ -284,7 +299,6 @@ private:
     bool m_VrrRenderIntoDeferred = false;
     bool m_VrrFramePrepared = false;
     bool m_VrrRenderSucceeded = false;
-    bool m_VrrRenderTimingActive = false;
 #ifdef Q_OS_LINUX
     // pl_map_avframe_ex() retains its own AVFrame reference. Keep that mapping
     // alive after swapchain submission until every imported source plane has

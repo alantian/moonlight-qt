@@ -44,5 +44,6 @@ private:
 private:
     ComputerManager *m_ComputerManager;
     QString m_ComputerName;
+    NvAddress m_SearchAddress;
     QTimer *m_TimeoutTimer;
 };
