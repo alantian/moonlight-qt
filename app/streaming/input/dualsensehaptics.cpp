@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <cstdio>
+#include <cstring>
 #endif
 #ifdef __APPLE__
 #include <AudioToolbox/AudioToolbox.h>
@@ -1469,6 +1470,21 @@ std::shared_ptr<Backend> openUsb(SDL_GameController* controller, const char* pat
 #endif
 }
 
+#ifdef HAVE_DUALSENSE_ALSA
+// SDL can report a Bluetooth DualSense as USB in its GUID. The kernel knows:
+// /sys/class/hidraw/hidrawN/device/uevent has HID_ID=0005:... for Bluetooth.
+static bool hidrawIsBluetooth(const char* path) {
+    if (!path || strncmp(path, "/dev/hidraw", 11) != 0 || !path[11] ||
+            path[11 + strspn(path + 11, "0123456789")] != 0) return false;
+    const char* base = path + 4;
+    std::ifstream uevent(std::string("/sys/class/hidraw/") + (base + 1) + "/device/uevent");
+    std::string line;
+    while (std::getline(uevent, line))
+        if (line.rfind("HID_ID=", 0) == 0) return line.compare(7, 5, "0005:") == 0;
+    return false;
+}
+#endif
+
 bool DualSenseHaptics::attach(unsigned slot, SDL_GameController* controller) {
     if (slot >= registry.size()) return false;
 #if defined(_WIN32) || defined(HAVE_DUALSENSE_ALSA) || defined(__APPLE__)
@@ -1477,7 +1493,14 @@ bool DualSenseHaptics::attach(unsigned slot, SDL_GameController* controller) {
          SDL_GameControllerGetProduct(controller) == 0x0df2)) {
         const char* path = SDL_GameControllerPath(controller);
         const SDL_JoystickGUID guid = SDL_JoystickGetGUID(SDL_GameControllerGetJoystick(controller));
-        if (path && (guid.data[0] | guid.data[1] << 8) == 0x0003) { // SDL_HARDWARE_BUS_USB
+        bool usbBus = path && (guid.data[0] | guid.data[1] << 8) == 0x0003; // SDL_HARDWARE_BUS_USB
+#ifdef HAVE_DUALSENSE_ALSA
+        if (usbBus && hidrawIsBluetooth(path)) {
+            SDL_LogInfo(SDL_LOG_CATEGORY_INPUT, "DualSense slot %u: SDL reports USB, the kernel reports Bluetooth (%s)", slot, path);
+            usbBus = false;
+        }
+#endif
+        if (usbBus) {
             {
                 std::lock_guard<std::mutex> lock(registryMutex);
                 if (registry[slot]) return false;

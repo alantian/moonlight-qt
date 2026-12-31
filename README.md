@@ -20,6 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/alantian/moonlight-qt/vibe/scripts/
 
 ## What this fork adds over upstream
 
+- Linux checks the kernel transport when SDL reports a Bluetooth DualSense as USB ([MarkJabo](https://github.com/MarkJabo/moonlight-qt/commit/8628e6c32e0842d6b30d06975b3909861bdf4830)).
 - List saved PC addresses offline with `moonlight hosts` ([JohnAdib, #2159](https://github.com/moonlight-stream/moonlight-qt/pull/2159)) ([how to use](adds-doc.md#list-saved-pcs)).
 - Toolbar focus preserves Back, Escape and gamepad menu shortcuts ([NanamiMio, #2162](https://github.com/moonlight-stream/moonlight-qt/pull/2162)).
 
