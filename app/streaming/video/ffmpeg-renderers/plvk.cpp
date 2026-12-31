@@ -3251,7 +3251,6 @@ void PlVkRenderer::renderFrameWithCaptureTiming(AVFrame *frame, const CapturePre
     }
 #endif
 
-#ifndef PLVK_USE_EARLY_RENDER_TO_WAIT
     auto renderParams = videoRenderParams();
     if (m_GpuTrace && m_VrrPreparingFrame) {
         renderParams.info_callback = gpuRenderInfo;
