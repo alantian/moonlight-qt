@@ -4,6 +4,7 @@
 // it reports decoded input to a sink and is driven by canned reports in tests/steamcontroller.
 #pragma once
 
+#include "steamcontrollerplatform.h"
 #include "steamcontrollerprotocol.h"
 #include <cstdint>
 
@@ -25,12 +26,23 @@ struct SteamControllerConfig {
     int hapticMasterGainDb = 0;      // written as setting 76 in the link's own settings (0 = not written)
 
     // Enumeration policy for a Bluetooth LE node that does not answer the feature report 1 probe.
-    // Linux lists one hidraw node per controller (uhid) with no vendor collection entry, and a
-    // GET_REPORT the Bluetooth stack does not carry leaves the probe unanswered: keeping the node
-    // accepts the controller anyway and lets its own settings write tell. Windows and macOS list
-    // one path per collection, where an unanswered probe is a keyboard or mouse collection and
-    // is never kept. The runner sets the platform default; tests exercise both.
+    // Linux lists one hidraw node per controller (uhid) and macOS one HID device per controller,
+    // which may be listed with no vendor collection entry (on macOS the primary usage page is
+    // often 0x0001, Generic Desktop), and a GET_REPORT the Bluetooth stack does not carry leaves
+    // the probe unanswered: keeping the node accepts the controller anyway and lets its own
+    // settings write tell. Windows lists one path per collection, where an unanswered probe is
+    // a keyboard or mouse collection and is never kept. The runner sets the platform default
+    // (keepsUnansweredBleNodes); tests exercise every platform's.
     bool keepUnansweredBleNodes = false;
+
+    // The platform default for keepUnansweredBleNodes: the platforms that list one HID node per
+    // Bluetooth LE controller. macOS follows RamazanKara's Nightjar (GPL-3.0-only,
+    // desktop-media/src/steam_controller_2026/hid.rs; nightjar#324), which takes 28de:1303 with
+    // interface <= 0 there whatever its usage page.
+    static constexpr bool keepsUnansweredBleNodes(SteamController::ClientPlatform platform)
+    {
+        return platform == SteamController::ClientPlatform::Linux || platform == SteamController::ClientPlatform::MacOS;
+    }
 };
 
 // Receives what one controller decoded. Values are already in the Moonlight wire convention:

@@ -62,6 +62,9 @@ public:
     static constexpr int OUTPUT_RETRY_MS = 40;
     static constexpr int OUTPUT_FAILURES_BEFORE_DISCONNECT = 3;
     static constexpr int RUMBLE_TICK_MS = 40;
+    // The longest an ordinary host rumble lasts without another word from the host, as
+    // SDL_GameControllerRumble() is given for SDL pads (gamepad.cpp).
+    static constexpr int HOST_RUMBLE_MAX_MS = 30000;
     static constexpr int SUMMARY_MS = 10000;
 
     // Host-side events. Called with the link's mutex held (see steamcontrollerhost.cpp for the
@@ -123,7 +126,12 @@ public:
     // Host side (any thread). Pass the registry's announced generation to reject
     // feedback after a reconnect, atomically with mutation under the link mutex.
     // Zero leaves local callers unscoped. False means the request was rejected.
+    // A Steam haptic report (0x80..0x85) a host relays from its emulated Steam Controller. A
+    // 0x80 rumble among them is refreshed for the rumble hold setting only.
     bool steamHaptic(const uint8_t* report, int length, uint64_t nowMs, int expectedGeneration = 0);
+    // The ordinary host rumble (ConnListenerRumble). Hosts send it when the value changes and a
+    // zero to stop it: it is refreshed until that zero, HOST_RUMBLE_MAX_MS at most.
+    void setRumbleSuppressed(bool suppress, uint64_t nowMs, int generation);
     bool rumble(uint16_t lowFreqMotor, uint16_t highFreqMotor, uint64_t nowMs, int expectedGeneration = 0);
     bool setMotionRate(uint8_t motionType, uint16_t reportRateHz, int expectedGeneration = 0);
     // A host's Steam settings write (ConnListenerSteamSettings). Only a Bluetooth LE link takes
@@ -173,6 +181,8 @@ private:
     void writeFailedLocked(int generation, uint64_t nowMs);
     void writeSucceededLocked();
     void enqueueLocked(std::vector<uint8_t> report, uint64_t nowMs, bool settings = false);
+    // rumbleLifeMs: how long a non-stop 0x80 in this report is refreshed (0 = until it is replaced).
+    bool hapticLocked(const uint8_t* report, int length, uint64_t nowMs, int expectedGeneration, int rumbleLifeMs);
     // Bluetooth LE haptic knobs (config): 0x82 tick/click gain boost, 0x81 pulse on-time scale.
     void adjustBleHapticLocked(std::vector<uint8_t>& report);
     void logLinkSettingsLocked(bool ok);
@@ -230,7 +240,9 @@ private:
     uint64_t m_StrikedSeq = 0;
     int m_RetryDelayMs = OUTPUT_RETRY_MS;
 
-    // Rumble hold
+    // The 0x80 rumble being refreshed and when it ends (Steam's report: the rumble hold; the
+    // ordinary host rumble: HOST_RUMBLE_MAX_MS)
+    bool m_RumbleSuppressed = false;
     bool m_HasRepeatingRumble = false;
     std::vector<uint8_t> m_RepeatingRumble;
     uint64_t m_RumbleDeadlineMs = 0, m_RumbleTickDueMs = 0;

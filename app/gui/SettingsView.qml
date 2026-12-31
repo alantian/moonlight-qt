@@ -3730,7 +3730,7 @@ Flickable {
                     ToolTip.delay: 1000
                     ToolTip.timeout: 5000
                     ToolTip.visible: hovered
-                    ToolTip.text: qsTr("A rumble from the host is refreshed on the controller every 40 ms until this time passes, then the motors stop; choose \"Until the host says stop\" only when the host reliably sends a stop.")
+                    ToolTip.text: qsTr("This limit applies only to Steam rumble reports. Ordinary game rumble stops when the host sends a stop or after 30 seconds.")
                 }
 
                 CheckBox {

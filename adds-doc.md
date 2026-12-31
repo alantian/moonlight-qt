@@ -489,13 +489,15 @@ controllers are not affected.
    cannot both use it.
 3. On Linux only, add the udev rule from
    [docs/steam_controller.md](docs/steam_controller.md#before-the-first-stream), then unplug and
-   replug the controller. Windows and macOS need nothing.
+   replug the controller. On macOS, if prompted, allow Moonlight in **System Settings > Privacy & Security > Input Monitoring**, then quit and reopen Moonlight.
 4. Tick **Settings > Gamepad Settings > Drive a Steam Controller (2026) directly (USB, wireless puck
    or Bluetooth LE)**. It is off by default.
 
 The same group has the options that start with **Steam Controller:** (gyro and accelerometer,
 trackpads as DualShock touchpad halves, grip buttons, rumble hold limit, stretch sticks to a full
-circle) and three for Bluetooth LE haptics. The defaults are fine to start with.
+circle) and three for Bluetooth LE haptics. **Steam Controller: rumble hold limit** applies only to
+reports relayed by Steam. Ordinary game rumble continues until the host sends a stop or 30 seconds
+pass. When background gamepad input is off, losing focus stops rumble.
 
 **Moonlight's controller shortcuts work as with any other controller.** On the Steam Controller,
 Select is **View** and Start is **Menu**. This is the same on Windows, Linux and macOS.

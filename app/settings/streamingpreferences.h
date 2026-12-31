@@ -435,7 +435,7 @@ public:
     bool steamControllerMotion;
     bool steamControllerSplitPads;
     SteamControllerGrips steamControllerGrips;
-    int steamControllerRumbleHold;   // ms a host rumble is held without a refresh; 0 = unlimited
+    int steamControllerRumbleHold;   // ms a relayed Steam 0x80 rumble report is held without a refresh; 0 = unlimited
     bool steamControllerStickStretch;
     // Bluetooth LE links only (the Android BLE driver's haptic knobs); the USB/puck path ignores them
     int steamControllerHapticBoost;       // dB added to Steam's 0x82 tick/click gain byte (0, 6, 12, 20)

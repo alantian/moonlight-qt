@@ -107,6 +107,23 @@ void SteamControllerHost::setActiveGamepadMask(uint16_t mask)
     r.mask = mask;
 }
 
+// Link callbacks take the registry lock while holding the device lock.
+// Snapshot the links first, then update their output policy without nesting locks.
+static void updateRumblePolicy()
+{
+    Registry& r = registry();
+    std::vector<std::pair<std::shared_ptr<SteamControllerLink>, int>> devices;
+    bool suppress;
+    {
+        std::lock_guard<std::mutex> lock(r.mutex);
+        suppress = r.suspended || r.suppressed;
+        for (const auto& e : r.entries) devices.emplace_back(e.link, e.generation);
+    }
+    for (const auto& device : devices) {
+        device.first->setRumbleSuppressed(suppress, SteamController::nowMs(), device.second);
+    }
+}
+
 void SteamControllerHost::announce(uint8_t controllerNumber, const std::shared_ptr<SteamControllerLink>& link, int generation)
 {
     if (controllerNumber >= MAX_STEAM_SLOTS || !link) return;
@@ -130,6 +147,7 @@ void SteamControllerHost::announce(uint8_t controllerNumber, const std::shared_p
                     controllerNumber, LI_CTYPE_STEAM, capabilities, supported, link->name().c_str(), r.mask);
         LiSendControllerArrivalEvent(controllerNumber, r.mask, LI_CTYPE_STEAM, supported, capabilities);
     }
+    updateRumblePolicy();
     // Resend state and pad DOWNs; attributes and battery right after the arrival when known
     // (the link calls back into linkAttributes()/linkBattery(), which look the number up).
     link->requestInputReset();
@@ -275,17 +293,23 @@ static void applySuppression(Registry& r, bool suppress)
 void SteamControllerHost::notifyWindowFocus(bool focused, bool backgroundGamepad)
 {
     Registry& r = registry();
-    std::lock_guard<std::mutex> lock(r.mutex);
-    r.unfocused = !focused && !backgroundGamepad;
-    applySuppression(r, r.unfocused || r.menuOpen);
+    {
+        std::lock_guard<std::mutex> lock(r.mutex);
+        r.unfocused = !focused && !backgroundGamepad;
+        applySuppression(r, r.unfocused || r.menuOpen);
+    }
+    updateRumblePolicy();
 }
 
 void SteamControllerHost::notifyStreamMenu(bool open)
 {
     Registry& r = registry();
-    std::lock_guard<std::mutex> lock(r.mutex);
-    r.menuOpen = open;
-    applySuppression(r, r.unfocused || r.menuOpen);
+    {
+        std::lock_guard<std::mutex> lock(r.mutex);
+        r.menuOpen = open;
+        applySuppression(r, r.unfocused || r.menuOpen);
+    }
+    updateRumblePolicy();
 }
 
 void SteamControllerHost::takeInput(std::vector<InputBatch>& batches, bool& unfocused)
@@ -321,10 +345,13 @@ bool SteamControllerHost::sendState(const SteamControllerLink& link, int generat
 void SteamControllerHost::suspend()
 {
     Registry& r = registry();
-    std::lock_guard<std::mutex> lock(r.mutex);
-    r.suspended = true;
-    // Every slot has to be announced to the next connection before it sends anything.
-    for (Entry& e : r.entries) e.announced = false;
+    {
+        std::lock_guard<std::mutex> lock(r.mutex);
+        r.suspended = true;
+        // Every slot has to be announced to the next connection before it sends anything.
+        for (Entry& e : r.entries) e.announced = false;
+    }
+    updateRumblePolicy();
 }
 
 void SteamControllerHost::resume()
