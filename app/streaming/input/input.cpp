@@ -35,9 +35,10 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
       m_PointerRegionLockMode(prefs.pointerRegionLockMode),
       m_FakeMouseCaptureActive(false),
       m_KeyboardCaptureActive(false),
+      m_OverrodeIgnoreDevices(false),
+      m_OverrodeIgnoreDevicesExcept(false),
       m_CaptureSystemKeysMode(prefs.captureSysKeysMode),
       m_MouseCursorCapturedVisibilityState(SDL_DISABLE),
-      m_LongPressTimer(0),
       m_StreamWidth(streamWidth),
       m_StreamHeight(streamHeight),
       m_AbsoluteMouseMode(prefs.absoluteMouseMode),
@@ -47,12 +48,7 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
       m_NativePenHwnd(nullptr),
       m_NativePenLogged(false),
       m_LastPenX(0.5f),
-      m_LastPenY(0.5f),
-      m_LeftButtonReleaseTimer(0),
-      m_RightButtonReleaseTimer(0),
-      m_DragTimer(0),
-      m_DragButton(0),
-      m_NumFingersDown(0)
+      m_LastPenY(0.5f)
 {
     DualSenseHaptics::resetSpeakerGenerationFloor();
 
@@ -194,12 +190,6 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
     m_OldIgnoreDevicesExcept = SDL_GetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT);
 
     QString streamIgnoreDevices = qgetenv("STREAM_GAMECONTROLLER_IGNORE_DEVICES");
-    QString streamIgnoreDevicesExcept = qgetenv("STREAM_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT");
-
-    if (!streamIgnoreDevices.isEmpty() && !streamIgnoreDevices.endsWith(',')) {
-        streamIgnoreDevices += ',';
-    }
-    streamIgnoreDevices += m_OldIgnoreDevices;
 
 #if HAVE_STEAM_CONTROLLER_DRIVER
     // The Steam Controller (2026) driver below opens the controller's vendor HID collection
@@ -237,8 +227,23 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
     // For SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES, we use the union of SDL_GAMECONTROLLER_IGNORE_DEVICES
     // and STREAM_GAMECONTROLLER_IGNORE_DEVICES while streaming. STREAM_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT
     // overrides SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT while streaming.
-    SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES, streamIgnoreDevices.toUtf8());
-    SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, streamIgnoreDevicesExcept.toUtf8());
+    // Use SDL_HINT_OVERRIDE so these can override SDL_GAMECONTROLLER_IGNORE_DEVICES* environment variables.
+    if (!streamIgnoreDevices.isEmpty()) {
+        if (!m_OldIgnoreDevices.isEmpty()) {
+            if (!streamIgnoreDevices.endsWith(',')) {
+                streamIgnoreDevices += ',';
+            }
+            streamIgnoreDevices += m_OldIgnoreDevices;
+        }
+        SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES, streamIgnoreDevices.toUtf8(), SDL_HINT_OVERRIDE);
+        m_OverrodeIgnoreDevices = true;
+    }
+
+    if (qEnvironmentVariableIsSet("STREAM_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT")) {
+        QString streamIgnoreDevicesExcept = qgetenv("STREAM_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT");
+        SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, streamIgnoreDevicesExcept.toUtf8(), SDL_HINT_OVERRIDE);
+        m_OverrodeIgnoreDevicesExcept = true;
+    }
 
     // We must initialize joystick explicitly before gamecontroller in order
     // to ensure we receive gamecontroller attach events for gamepads where
@@ -285,9 +290,8 @@ SdlInputHandler::SdlInputHandler(StreamingPreferences& prefs, int streamWidth, i
     m_GamepadMask = getAttachedGamepadMask();
 
     SDL_zero(m_GamepadState);
-    SDL_zero(m_LastTouchDownEvent);
-    SDL_zero(m_LastTouchUpEvent);
-    SDL_zero(m_TouchDownEvent);
+    SDL_zero(m_AbsTouch);
+    SDL_zero(m_RelTouch);
 
 #if HAVE_STEAM_CONTROLLER_DRIVER
     m_SteamHost = nullptr;
@@ -364,10 +368,9 @@ SdlInputHandler::~SdlInputHandler()
         }
     }
 
-    SDL_RemoveTimer(m_LongPressTimer);
-    SDL_RemoveTimer(m_LeftButtonReleaseTimer);
-    SDL_RemoveTimer(m_RightButtonReleaseTimer);
-    SDL_RemoveTimer(m_DragTimer);
+    cancelTouchTimer(m_AbsTouch.longPressTimer);
+    cancelTouchTimer(m_RelTouch.dragTimer);
+    cancelTouchTimer(m_RelTouch.tapReleaseTimer);
 
 #if !SDL_VERSION_ATLEAST(2, 0, 9)
     SDL_QuitSubSystem(SDL_INIT_HAPTIC);
@@ -384,8 +387,28 @@ SdlInputHandler::~SdlInputHandler()
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "0");
 
     // Restore the ignored devices
-    SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES, m_OldIgnoreDevices.toUtf8());
-    SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, m_OldIgnoreDevicesExcept.toUtf8());
+    if (m_OverrodeIgnoreDevices) {
+#if SDL_VERSION_ATLEAST(2, 24, 0)
+        if (m_OldIgnoreDevices.isNull()) {
+            SDL_ResetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES);
+        }
+        else
+#endif
+        {
+            SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES, m_OldIgnoreDevices.toUtf8(), SDL_HINT_OVERRIDE);
+        }
+    }
+    if (m_OverrodeIgnoreDevicesExcept) {
+#if SDL_VERSION_ATLEAST(2, 24, 0)
+        if (m_OldIgnoreDevicesExcept.isNull()) {
+            SDL_ResetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT);
+        }
+        else
+#endif
+        {
+            SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, m_OldIgnoreDevicesExcept.toUtf8(), SDL_HINT_OVERRIDE);
+        }
+    }
 #if HAVE_STEAM_CONTROLLER_DRIVER
     if (m_SteamHintChanged) {
         SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_STEAM, m_OldHidapiSteamHint.toUtf8());
@@ -466,6 +489,9 @@ void SdlInputHandler::notifyFocusLost()
         }
     }
 #endif
+    // Reset touch gesture state and release any held touch-emulated mouse buttons
+    // in case the OS drops SDL_FINGERUP events across focus loss.
+    resetTouchState();
 }
 
 void SdlInputHandler::notifyFocusGained()
@@ -631,5 +657,116 @@ void SdlInputHandler::handleTouchFingerEvent(SDL_TouchFingerEvent* event)
     }
     else {
         handleRelativeFingerEvent(event);
+    }
+}
+
+Uint32 SdlInputHandler::touchTimerCallback(Uint32, void* param)
+{
+    // Push an event to the main thread so touch timers never race with
+    // touch state updates, mouse button releases, or handler teardown.
+    SDL_Event event = {};
+    event.type = SDL_USEREVENT;
+    event.user.code = SDL_CODE_TOUCH_TIMER;
+    event.user.data1 = param;
+    SDL_PushEvent(&event);
+
+    return 0;
+}
+
+bool SdlInputHandler::isTouchFingerLost(SDL_TouchID touchId, SDL_FingerID fingerId)
+{
+    int numFingers = SDL_GetNumTouchFingers(touchId);
+    for (int i = 0; i < numFingers; i++) {
+        SDL_Finger* finger = SDL_GetTouchFinger(touchId, i);
+        if (finger != nullptr && finger->id == fingerId) {
+            return false;
+        }
+    }
+
+    SDL_Event events[32];
+    int count = SDL_PeepEvents(events, (int)SDL_arraysize(events), SDL_PEEKEVENT, SDL_FINGERUP, SDL_FINGERUP);
+    if (count < 0 || count == (int)SDL_arraysize(events)) {
+        // Conservatively assume a matching SDL_FINGERUP may still be queued
+        return false;
+    }
+
+    for (int i = 0; i < count; i++) {
+        if (events[i].tfinger.touchId == touchId && events[i].tfinger.fingerId == fingerId) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool SdlInputHandler::startTouchTimer(TouchTimer& timer, Uint32 delayMs)
+{
+    static uintptr_t s_NextTouchTimerToken = 0;
+
+    cancelTouchTimer(timer);
+
+    timer.token = ++s_NextTouchTimerToken;
+    if (timer.token == 0) {
+        timer.token = ++s_NextTouchTimerToken;
+    }
+
+    timer.id = SDL_AddTimer(delayMs, touchTimerCallback, (void*)timer.token);
+    if (timer.id == 0) {
+        timer.token = 0;
+        return false;
+    }
+
+    return true;
+}
+
+void SdlInputHandler::cancelTouchTimer(TouchTimer& timer)
+{
+    if (timer.id != 0) {
+        SDL_RemoveTimer(timer.id);
+        timer.id = 0;
+    }
+    timer.token = 0;
+}
+
+bool SdlInputHandler::consumeTouchTimer(TouchTimer& timer, uintptr_t token)
+{
+    if (token == 0 || timer.token != token) {
+        return false;
+    }
+
+    timer.id = 0;
+    timer.token = 0;
+    return true;
+}
+
+void SdlInputHandler::resetTouchState()
+{
+    cancelTouchTimer(m_AbsTouch.longPressTimer);
+    if (m_AbsTouch.pressedButton != 0) {
+        LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, m_AbsTouch.pressedButton);
+    }
+    SDL_zero(m_AbsTouch);
+
+    cancelTouchTimer(m_RelTouch.dragTimer);
+    cancelTouchTimer(m_RelTouch.tapReleaseTimer);
+    if (m_RelTouch.dragButton != 0) {
+        LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, m_RelTouch.dragButton);
+    }
+    if (m_RelTouch.tapReleaseButton != 0) {
+        LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, m_RelTouch.tapReleaseButton);
+    }
+    SDL_zero(m_RelTouch);
+}
+
+void SdlInputHandler::handleTouchTimerExpired(uintptr_t token)
+{
+    if (consumeTouchTimer(m_AbsTouch.longPressTimer, token)) {
+        handleLongPressTimerExpired();
+    }
+    else if (consumeTouchTimer(m_RelTouch.dragTimer, token)) {
+        handleDragTimerExpired();
+    }
+    else if (consumeTouchTimer(m_RelTouch.tapReleaseTimer, token)) {
+        handleTapReleaseTimerExpired();
     }
 }

@@ -5,6 +5,7 @@
 #include <QImageWriter>
 #include <QCryptographicHash>
 #include <QFileInfo>
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QImage>
@@ -28,6 +29,18 @@ BoxArtManager::BoxArtManager(QObject *parent) :
     if (!boxArtDir.exists()) {
         boxArtDir.mkpath(".");
     }
+
+    connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, [this]() {
+        m_Abort.store(true, std::memory_order_relaxed);
+        m_ThreadPool.clear();
+    });
+}
+
+BoxArtManager::~BoxArtManager()
+{
+    m_Abort.store(true, std::memory_order_relaxed);
+    m_ThreadPool.clear();
+    m_ThreadPool.waitForDone();
 }
 
 QString
@@ -93,11 +106,13 @@ QUrl BoxArtManager::loadBoxArt(QSharedPointer<NvComputer> computer, NvApp& app)
 
     // If we get here, we need to fetch asynchronously.
     // Deduplicate concurrent network fetches for the same host and app.
-    QPair<QString, int> fetchKey(computer->uuid, app.id);
-    if (!m_PendingFetches.contains(fetchKey)) {
-        m_PendingFetches.insert(fetchKey);
-        NetworkBoxArtLoadTask* netLoadTask = new NetworkBoxArtLoadTask(this, computer, app);
-        m_ThreadPool.start(netLoadTask);
+    if (!m_Abort.load(std::memory_order_relaxed)) {
+        QPair<QString, int> fetchKey(computer->uuid, app.id);
+        if (!m_PendingFetches.contains(fetchKey)) {
+            m_PendingFetches.insert(fetchKey);
+            NetworkBoxArtLoadTask* netLoadTask = new NetworkBoxArtLoadTask(this, computer, app);
+            m_ThreadPool.start(netLoadTask);
+        }
     }
 
     // Return the placeholder then we can notify the caller
@@ -120,14 +135,14 @@ void BoxArtManager::handleBoxArtLoadComplete(QSharedPointer<NvComputer> computer
 {
     m_PendingFetches.remove(qMakePair(computer->uuid, app.id));
 
-    if (!image.isEmpty() && !computer->isDeleted()) {
+    if (!m_Abort.load(std::memory_order_relaxed) && !image.isEmpty() && !computer->isDeleted()) {
         emit boxArtLoadComplete(computer, app, image);
     }
 }
 
 QUrl BoxArtManager::loadBoxArtFromNetwork(QSharedPointer<NvComputer> computer, const NvApp& app)
 {
-    if (computer->isDeleted()) {
+    if (computer->isDeleted() || m_Abort.load(std::memory_order_relaxed)) {
         return QUrl();
     }
 

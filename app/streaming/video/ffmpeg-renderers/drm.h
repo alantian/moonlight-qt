@@ -173,7 +173,7 @@ class DrmRenderer : public IFFmpegRenderer {
         }
 
         bool isValid() const {
-            return m_ObjectType != 0;
+            return m_ObjectId != 0;
         }
 
         void load(int fd, uint32_t objectId, uint32_t objectType) {
@@ -466,8 +466,13 @@ class DrmRenderer : public IFFmpegRenderer {
             return ret;
         }
 
+        std::unique_lock<std::recursive_mutex> lockTransaction() {
+            return std::unique_lock<std::recursive_mutex>(m_Lock);
+        }
+
         void disablePlane(const DrmPropertyMap& plane) {
             if (plane.isValid()) {
+                std::lock_guard lg { m_Lock };
                 configurePlane(plane, 0, 0, 0, 0, 0, 0, 0, 0, 0);
                 flipPlane(plane, 0, 0);
             }
@@ -483,34 +488,32 @@ class DrmRenderer : public IFFmpegRenderer {
                             "Restoring previously active plane: %u",
                             plane.objectId());
 
-                {
-                    std::lock_guard lg { m_Lock };
-                    auto &pb = m_PlaneBuffers[plane.objectId()];
+                std::lock_guard lg { m_Lock };
+                auto &pb = m_PlaneBuffers[plane.objectId()];
 
-                    // Free any pending buffers first
-                    if (pb.pendingFbId) {
-                        drmModeRmFB(m_Fd, pb.pendingFbId);
-                        pb.pendingFbId = 0;
-                    }
-                    if (pb.pendingDumbBuffer) {
-                        struct drm_mode_destroy_dumb destroyBuf = {};
-                        destroyBuf.handle = pb.pendingDumbBuffer;
-                        drmIoctl(m_Fd, DRM_IOCTL_MODE_DESTROY_DUMB, &destroyBuf);
-                        pb.pendingDumbBuffer = 0;
-                    }
-
-                    // Since we restore the FB_ID, remember that we need to swap
-                    // pending buffers to current after committing in apply().
-                    // This would normally be done in flipPlane(), but we can't
-                    // use that here as it takes ownership of the FB.
-                    //
-                    // Since we cleared our pending buffers, the result is that
-                    // apply() will free the current buffers and believe that no
-                    // buffers are currently set. This will ensure it doesn't
-                    // later free the restored FB_ID (which would happen if we
-                    // used flipPlane() normally).
-                    pb.modified = true;
+                // Free any pending buffers first
+                if (pb.pendingFbId) {
+                    drmModeRmFB(m_Fd, pb.pendingFbId);
+                    pb.pendingFbId = 0;
                 }
+                if (pb.pendingDumbBuffer) {
+                    struct drm_mode_destroy_dumb destroyBuf = {};
+                    destroyBuf.handle = pb.pendingDumbBuffer;
+                    drmIoctl(m_Fd, DRM_IOCTL_MODE_DESTROY_DUMB, &destroyBuf);
+                    pb.pendingDumbBuffer = 0;
+                }
+
+                // Since we restore the FB_ID, remember that we need to swap
+                // pending buffers to current after committing in apply().
+                // This would normally be done in flipPlane(), but we can't
+                // use that here as it takes ownership of the FB.
+                //
+                // Since we cleared our pending buffers, the result is that
+                // apply() will free the current buffers and believe that no
+                // buffers are currently set. This will ensure it doesn't
+                // later free the restored FB_ID (which would happen if we
+                // used flipPlane() normally).
+                pb.modified = true;
 
                 // Restore the old plane properties and FB_ID
                 restoreToInitial(plane);
@@ -790,7 +793,7 @@ public:
 private:
     const char* getDrmColorEncodingValue(AVFrame* frame);
     const char* getDrmColorRangeValue(AVFrame* frame);
-    bool mapSoftwareFrame(AVFrame* frame, AVDRMFrameDescriptor* mappedFrame);
+    bool mapSoftwareFrame(AVFrame* frame, AVDRMFrameDescriptor* mappedFrame, uint32_t* gemHandle);
     bool addFbForFrame(AVFrame* frame, uint32_t* newFbId, bool testMode);
     bool uploadSurfaceToFb(SDL_Surface *surface, uint32_t* handle, uint32_t* fbId);
     bool mapDumbBuffer(uint32_t handle, size_t size, void** mapping);
@@ -840,7 +843,6 @@ private:
         uint32_t pitch;
         uint64_t size;
         uint8_t* mapping;
-        int primeFd;
     } m_SwFrame[k_SwFrameCount];
 
 #ifdef HAVE_EGL

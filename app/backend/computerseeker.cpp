@@ -1,8 +1,10 @@
 #include "computerseeker.h"
 #include "computermanager.h"
+#include <QHostAddress>
 #include <QTimer>
 #include <QReadLocker>
 #include <QSet>
+#include <QUrl>
 
 ComputerSeeker::ComputerSeeker(ComputerManager *manager, QString computerName, QObject *parent)
     : QObject(parent), m_ComputerManager(manager), m_ComputerName(computerName),
@@ -67,9 +69,34 @@ bool ComputerSeeker::matchComputer(QSharedPointer<NvComputer> computer, const QS
         }
     }
 
+    NvAddress searchAddress;
+    // Handle an unbracketed IPv6 address
+    if (QHostAddress(computerName).protocol() == QAbstractSocket::IPv6Protocol) {
+        searchAddress = NvAddress(computerName, 0);
+    }
+    else {
+        // Handle a bracketed IPv6 address, hostname, IPv4 address, etc
+        QUrl url("moonlight://" + computerName, QUrl::StrictMode);
+        if (url.isValid() &&
+            !url.host().isEmpty() &&
+            url.port(-1) != 0 &&
+            url.path().isEmpty() &&
+            !url.hasQuery() &&
+            !url.hasFragment() &&
+            url.userInfo().isEmpty()) {
+            searchAddress = NvAddress(url.host(), url.port(0));
+        }
+    }
+
     const auto uniqueAddresses = computer->uniqueAddresses();
     for (const NvAddress& addr : uniqueAddresses) {
         if (addr.address().toLower() == value || addr.toString().toLower() == value) {
+            return true;
+        }
+
+        if (!searchAddress.isNull() &&
+            addr.address().compare(searchAddress.address(), Qt::CaseInsensitive) == 0 &&
+            (searchAddress.port() == 0 || searchAddress.port() == addr.port())) {
             return true;
         }
     }

@@ -61,6 +61,7 @@ public:
     virtual void setSuspended(bool suspended) override;
     virtual bool restoreFixedPresentation(VrrFallbackReason reason) override;
 
+    virtual bool waitToRender() override;
     virtual void notifyOverlayUpdated(Overlay::OverlayType) override;
     virtual bool notifyWindowChanged(PWINDOW_STATE_CHANGE_INFO stateInfo) override;
     virtual int getRendererAttributes() override;
@@ -303,6 +304,8 @@ private:
     uint64_t m_VrrPriorFrameStatsTimeUs;
     uint64_t m_VrrPriorFrameStatsPresentRefreshSequence;
     uint64_t m_VrrPriorFrameStatsRefreshSequence;
+    HANDLE m_FrameWaitableObject;
+    bool m_FrameLatencyWaitCompleted;
 
     std::array<Microsoft::WRL::ComPtr<ID3D11PixelShader>, PixelShaders::_COUNT> m_VideoPixelShaders;
     Microsoft::WRL::ComPtr<ID3D11Buffer> m_VideoVertexBuffer;

@@ -10,6 +10,7 @@
 #include <QtDebug>
 #include <QNetworkProxy>
 #include <QNetworkProxyFactory>
+#include <QSslConfiguration>
 #include <QFont>
 #include <QCursor>
 #include <QElapsedTimer>
@@ -569,6 +570,16 @@ static void applyDebugModeToLogger(bool enabled)
 
 int main(int argc, char *argv[])
 {
+#ifdef Q_OS_WIN32
+#ifndef QT_DEBUG
+    // Remove CWD and PATH from the library search path on release builds
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+#else
+    // Only remove CWD on debug builds, since Qt Creator depends on PATH
+    SetDllDirectoryW(L"");
+#endif
+#endif
+
     // Available headlessly from every package; includes the exact covered source.
     if (argc == 2 && strcmp(argv[1], "--haptics-license") == 0) {
         for (const char* name : {"PROVENANCE.md", "LICENSE-MPL-2.0", "LICENSE-GPL-3.0", "SAxense.c", "packet.h", "README.md"}) {
@@ -613,10 +624,16 @@ int main(int argc, char *argv[])
         Path::initialize(false);
     }
 
-    // Override the default QML cache directory with the one we chose
-    if (qEnvironmentVariableIsEmpty("QML_DISK_CACHE_PATH")) {
-        qputenv("QML_DISK_CACHE_PATH", Path::getQmlCacheDir().toUtf8());
-    }
+#ifndef STEAM_LINK
+    // Disable the QML disk cache to avoid issues with stale qmlc files across upgrades
+    //
+    // NB: We leave it enabled on Steam Link since it's extremely CPU-constrained
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    qputenv("QML_DISK_CACHE", "aot");
+#else
+    qputenv("QML_DISABLE_DISK_CACHE", "1");
+#endif
+#endif
 
 #ifdef Q_OS_WIN32
     // Grab the original std handles before we potentially redirect them later
@@ -966,6 +983,14 @@ int main(int argc, char *argv[])
     }
 
     QGuiApplication app(argc, argv);
+
+#ifdef Q_OS_WIN32
+    // Prevent Qt from probing UNIX-style CA directories on Windows
+    QSslConfiguration defaultSslConfig = QSslConfiguration::defaultConfiguration();
+    defaultSslConfig.setCaCertificates(QSslConfiguration::systemCaCertificates());
+    QSslConfiguration::setDefaultConfiguration(defaultSslConfig);
+#endif
+
 
     QStringList launchArgs = app.arguments();
 

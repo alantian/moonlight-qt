@@ -99,6 +99,7 @@ void SdlInputHandler::releaseAllEmulatedMouseButtons()
             releaseEmulatedMouseButtons(&m_GamepadState[i]);
         }
     }
+    resetTouchState();
 }
 
 static int getGamepadButtons(GamepadState* state)
@@ -831,6 +832,42 @@ void SdlInputHandler::sendControllerArrival(GamepadState* state)
 #endif
 }
 
+void SdlInputHandler::reconcileGamepadMask()
+{
+    if (!m_MultiController) {
+        return;
+    }
+
+    // Wait until all queued controller arrival events have been processed before
+    // pruning any pre-populated bits from m_GamepadMask.
+    SDL_Event pendingAdd;
+    if (SDL_PeepEvents(&pendingAdd, 1, SDL_PEEKEVENT, SDL_CONTROLLERDEVICEADDED, SDL_CONTROLLERDEVICEADDED) != 0) {
+        return;
+    }
+
+    int actualMask = 0;
+    for (int i = 0; i < MAX_GAMEPADS; i++) {
+        if (m_GamepadState[i].controller != nullptr || m_GamepadState[i].steamOwned || m_GamepadGonePending[i]) {
+            actualMask |= (1 << i);
+        }
+    }
+
+    int staleMask = m_GamepadMask & ~actualMask;
+    if (staleMask != 0) {
+        m_GamepadMask = actualMask;
+        updateSteamGamepadMask();
+        for (int i = 0; i < MAX_GAMEPADS; i++) {
+            if (staleMask & (1 << i)) {
+                SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                            "Clearing stale gamepad %d from mask",
+                            i);
+                LiSendMultiControllerEvent(i, m_GamepadMask,
+                                           0, 0, 0, 0, 0, 0, 0);
+            }
+        }
+    }
+}
+
 void SdlInputHandler::initializeControllers()
 {
     // The host uses the first arrival for a player until disconnect. In merged
@@ -854,6 +891,7 @@ void SdlInputHandler::initializeControllers()
             handleControllerDeviceEvent(&event);
         }
     }
+    reconcileGamepadMask();
 }
 
 void SdlInputHandler::handleControllerDeviceEvent(SDL_ControllerDeviceEvent* event)

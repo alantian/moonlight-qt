@@ -182,7 +182,7 @@ bool VDPAURenderer::initialize(PDECODER_PARAMETERS params)
             qputenv("VDPAU_DRIVER_PATH", driverPath);
             err = av_hwdevice_ctx_create(&m_HwContext,
                                          AV_HWDEVICE_TYPE_VDPAU,
-                                         nullptr, nullptr, 0);
+                                         displayName, nullptr, 0);
             if (err == 0) {
                 // Success!
                 break;
@@ -443,16 +443,22 @@ void VDPAURenderer::notifyOverlayUpdated(Overlay::OverlayType type)
         if (type == Overlay::OverlayStatusUpdate) {
             // Bottom Left
             overlayRect.x0 = 0;
-            overlayRect.y0 = m_DisplayHeight - newSurface->h;
+            overlayRect.y0 = SDL_max(0, (int)m_DisplayHeight - newSurface->h);
         }
         else if (type == Overlay::OverlayDebug) {
             // Top left
             overlayRect.x0 = 0;
             overlayRect.y0 = 0;
         }
+        else {
+            SDL_assert(false);
+            m_VdpBitmapSurfaceDestroy(newBitmapSurface);
+            SDL_FreeSurface(newSurface);
+            return;
+        }
 
-        overlayRect.x1 = overlayRect.x0 + newSurface->w;
-        overlayRect.y1 = overlayRect.y0 + newSurface->h;
+        overlayRect.x1 = SDL_min(overlayRect.x0 + (uint32_t)newSurface->w, m_DisplayWidth);
+        overlayRect.y1 = SDL_min(overlayRect.y0 + (uint32_t)newSurface->h, m_DisplayHeight);
 
         // Surface data is no longer needed
         SDL_FreeSurface(newSurface);
@@ -505,10 +511,17 @@ void VDPAURenderer::renderOverlay(VdpOutputSurface destination, Overlay::Overlay
         return;
     }
 
+    VdpRect srcRect = {
+        0,
+        0,
+        m_OverlayRect[type].x1 - m_OverlayRect[type].x0,
+        m_OverlayRect[type].y1 - m_OverlayRect[type].y0
+    };
+
     status = m_VdpOutputSurfaceRenderBitmapSurface(destination,
                                                    &m_OverlayRect[type],
                                                    m_OverlaySurface[type],
-                                                   nullptr,
+                                                   &srcRect,
                                                    nullptr,
                                                    &m_OverlayBlendState,
                                                    0);
@@ -523,13 +536,15 @@ void VDPAURenderer::renderOverlay(VdpOutputSurface destination, Overlay::Overlay
     }
 }
 
-void VDPAURenderer::waitToRender()
+bool VDPAURenderer::waitToRender()
 {
     VdpOutputSurface chosenSurface = m_OutputSurface[m_NextSurfaceIndex];
 
     // Wait for the next render target surface to be idle before proceeding
     VdpTime pts;
     m_VdpPresentationQueueBlockUntilSurfaceIdle(m_PresentationQueue, chosenSurface, &pts);
+
+    return true;
 }
 
 void VDPAURenderer::renderFrame(AVFrame* frame)
