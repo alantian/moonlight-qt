@@ -2,9 +2,10 @@
 
 #include <Limelight.h>
 
-SdlAudioRenderer::SdlAudioRenderer(bool adaptiveBuffer)
+SdlAudioRenderer::SdlAudioRenderer(bool adaptiveBuffer, bool audioCatchUp)
     : m_AdaptiveBufferRequested(adaptiveBuffer),
       m_AdaptiveBuffer(false, 0),
+      m_CatchUpEnabled(adaptiveBuffer && audioCatchUp),
       m_BytesPerAudioFrame(0),
       m_AudioDevice(0),
       m_AudioBuffer(nullptr)
@@ -166,6 +167,7 @@ void SdlAudioRenderer::audioSampleSkipped()
     // Muted (e.g. mute on focus loss): without this, the first packet after unmuting would
     // look like a long delivery gap and raise the buffer target to its maximum for the stream
     m_AdaptiveBuffer.forgetLastPacket();
+    m_CatchUp = PcmCatchUp{};
 }
 
 // "Adaptive audio buffer": replaces the 30 ms pending rule and the 50 ms backpressure wait
@@ -178,10 +180,10 @@ bool SdlAudioRenderer::submitAudioAdaptive(int bytesWritten)
         return false;
     }
 
-    AdaptiveAudioBufferPolicy::Decision decision =
-            m_AdaptiveBuffer.onPacket(bytesWritten / m_BytesPerAudioFrame,
-                                      SDL_GetQueuedAudioSize(m_AudioDevice) / m_BytesPerAudioFrame,
-                                      SDL_GetTicks());
+    const Uint32 frames = bytesWritten / m_BytesPerAudioFrame;
+    const Uint32 queued = SDL_GetQueuedAudioSize(m_AudioDevice) / m_BytesPerAudioFrame;
+    const Uint32 nowMs = SDL_GetTicks();
+    const auto decision = m_AdaptiveBuffer.onPacket(frames, queued, nowMs);
 
     if (decision.pause) {
         SDL_PauseAudioDevice(m_AudioDevice, 1);
@@ -195,7 +197,17 @@ bool SdlAudioRenderer::submitAudioAdaptive(int bytesWritten)
         return true;
     }
 
-    if (SDL_QueueAudio(m_AudioDevice, m_AudioBuffer, bytesWritten) < 0) {
+    float* pcm = static_cast<float*>(m_AudioBuffer);
+    if (m_CatchUpEnabled && !decision.resume) {
+        const Uint32 channels = m_BytesPerAudioFrame / sizeof(float);
+        const Uint32 skipped = m_CatchUp.trim(pcm, frames, channels, m_AdaptiveBuffer, queued, nowMs);
+        pcm += skipped * channels;
+        bytesWritten -= skipped * m_BytesPerAudioFrame;
+        if (skipped) {
+            SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION, "Audio catch-up: trimmed %u frames", skipped);
+        }
+    }
+    if (SDL_QueueAudio(m_AudioDevice, pcm, bytesWritten) < 0) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                      "Failed to queue audio sample: %s",
                      SDL_GetError());

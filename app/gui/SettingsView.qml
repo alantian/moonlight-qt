@@ -2435,6 +2435,22 @@ Flickable {
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("For networks that deliver audio in bursts (e.g. Wi-Fi): after a network stall, waits to rebuild a larger audio buffer before playing again. Trades extra audio latency after a stall for fewer crackles.")
                 }
+
+                CheckBox {
+                    id: audioCatchUpCheck
+                    objectName: "audioCatchUpCheck"
+                    width: parent.width
+                    text: qsTr("Audio catch-up")
+                    font.pointSize: 12
+                    enabled: adaptiveAudioBufferCheck.checked
+                    checked: StreamingPreferences.audioCatchUp
+                    onClicked: StreamingPreferences.audioCatchUp = checked
+
+                    ToolTip.delay: 1000
+                    ToolTip.timeout: 5000
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Gradually trim extra audio when the adaptive buffer stays above its target. Applies to standard audio output.")
+                }
             }
         }
 

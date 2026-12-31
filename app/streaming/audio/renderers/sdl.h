@@ -8,7 +8,7 @@ class SdlAudioRenderer : public IAudioRenderer
 {
 public:
     // adaptiveBuffer: the opt-in "Adaptive audio buffer" (AdaptiveAudioBufferPolicy)
-    explicit SdlAudioRenderer(bool adaptiveBuffer = false);
+    explicit SdlAudioRenderer(bool adaptiveBuffer = false, bool audioCatchUp = false);
 
     virtual ~SdlAudioRenderer();
 
@@ -27,6 +27,8 @@ private:
 
     bool m_AdaptiveBufferRequested;
     AdaptiveAudioBufferPolicy m_AdaptiveBuffer;
+    bool m_CatchUpEnabled;
+    PcmCatchUp m_CatchUp;
     Uint32 m_BytesPerAudioFrame;
     SDL_AudioDeviceID m_AudioDevice;
     void* m_AudioBuffer;
