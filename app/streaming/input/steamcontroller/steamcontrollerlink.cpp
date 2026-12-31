@@ -276,6 +276,7 @@ bool SteamControllerLink::hapticLocked(const uint8_t* report, int length, uint64
         adjustBleHapticLocked(copy);
     }
     if (id == OUT_RUMBLE) {
+        if (m_RumbleSuppressed && stopKey(copy) < 0) return true;
         m_HasRepeatingRumble = stopKey(copy) < 0;
         m_RepeatingRumble = copy;
         m_RumbleDeadlineMs = rumbleLifeMs == 0 ? NEVER : nowMs + rumbleLifeMs;
@@ -312,6 +313,18 @@ void SteamControllerLink::adjustBleHapticLocked(std::vector<uint8_t>& r)
             r[3] = (uint8_t)(scaled >> 8);
             m_SummaryAdjusted++;
         }
+    }
+}
+
+void SteamControllerLink::setRumbleSuppressed(bool suppress, uint64_t nowMs, int generation)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (!m_Connected || m_Stopped || generation != m_Generation) return;
+    m_RumbleSuppressed = suppress;
+    if (suppress && m_HasRepeatingRumble) {
+        m_HasRepeatingRumble = false;
+        enqueueLocked(motorStop(), nowMs);
+        if (wake) wake();
     }
 }
 

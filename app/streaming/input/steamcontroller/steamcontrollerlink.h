@@ -131,6 +131,7 @@ public:
     bool steamHaptic(const uint8_t* report, int length, uint64_t nowMs, int expectedGeneration = 0);
     // The ordinary host rumble (ConnListenerRumble). Hosts send it when the value changes and a
     // zero to stop it: it is refreshed until that zero, HOST_RUMBLE_MAX_MS at most.
+    void setRumbleSuppressed(bool suppress, uint64_t nowMs, int generation);
     bool rumble(uint16_t lowFreqMotor, uint16_t highFreqMotor, uint64_t nowMs, int expectedGeneration = 0);
     bool setMotionRate(uint8_t motionType, uint16_t reportRateHz, int expectedGeneration = 0);
     // A host's Steam settings write (ConnListenerSteamSettings). Only a Bluetooth LE link takes
@@ -241,6 +242,7 @@ private:
 
     // The 0x80 rumble being refreshed and when it ends (Steam's report: the rumble hold; the
     // ordinary host rumble: HOST_RUMBLE_MAX_MS)
+    bool m_RumbleSuppressed = false;
     bool m_HasRepeatingRumble = false;
     std::vector<uint8_t> m_RepeatingRumble;
     uint64_t m_RumbleDeadlineMs = 0, m_RumbleTickDueMs = 0;

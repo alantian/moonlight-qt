@@ -1709,6 +1709,13 @@ static void testOrdinaryRumbleEnds()
         input(*link, state(0x45)); run(manager);
         g_Now += 200; run(manager);
         check(link->connected() && device->countWrites(0x80) == 51, "the old rumble does not resume on the reconnected controller");
+        link->rumble(100, 200, g_Now); run(manager);
+        link->setRumbleSuppressed(true, g_Now, link->generation()); run(manager);
+        check(device->writes.back() == motorStop(), "focus loss stops rumble");
+        const int quietWrites = device->countWrites(0x80);
+        link->rumble(200, 300, g_Now); g_Now += 80; run(manager);
+        check(device->countWrites(0x80) == quietWrites, "late rumble cannot restart while unfocused");
+        link->setRumbleSuppressed(false, g_Now, link->generation());
         // Stream end: the stop sequence turns the motors off and nothing follows it.
         device->writes.clear();
         link->rumble(100, 200, g_Now); run(manager);

@@ -120,7 +120,7 @@ Steam Controller: asked macOS for Input Monitoring access: not granted (answer t
 | Gyro and accelerometer | on | `steamcontrollermotion`, `--[no-]steam-controller-motion` |
 | Trackpads as DualShock touchpad halves | on | `steamcontrollersplitpads`, `--[no-]steam-controller-split-pads` |
 | Grip buttons (L4 L5 R4 R5): paddles / DualShock extras / off | paddles | `steamcontrollergrips` (0/1/2), `--steam-controller-grips paddles|ds4|off` |
-| Rumble hold limit: 0.25 s / 0.5 s / 1 s / 2 s / until the host says stop | 0.5 s | `steamcontrollerrumblehold` (ms, 0 = unlimited), `--steam-controller-rumble-hold <ms>` |
+| Steam Controller: rumble hold limit (Steam reports only)  0.25 s / 0.5 s / 1 s / 2 s / until the host says stop | 0.5 s | `steamcontrollerrumblehold` (ms, 0 = unlimited), `--steam-controller-rumble-hold <ms>` |
 | Stretch sticks to a full circle | off | `steamcontrollerstickstretch`, `--[no-]steam-controller-stick-stretch` |
 | Over Bluetooth LE: pad click boost (as the host sends it / +6 / +12 / +20 dB) | as sent | `steamcontrollerhapticboost` (dB), `--steam-controller-haptic-boost <dB>` |
 | Over Bluetooth LE: pad slide pulse length (as the host sends it / 1.5x / 2x / 3x) | as sent | `steamcontrollerhapticpulsescale` (percent), `--steam-controller-haptic-pulse-scale <percent>` |
