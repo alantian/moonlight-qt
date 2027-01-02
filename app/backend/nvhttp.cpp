@@ -677,6 +677,12 @@ NvHTTP::getAppList()
                     else if (XML_NAME_EQUALS(name, "IsAppCollectorGame")) {
                         app.isAppCollectorGame = xmlReader.readElementText() == "1";
                     }
+                    else if (XML_NAME_EQUALS(name, "PyroshineSource")) {
+                        QString source = xmlReader.readElementText();
+                        if (!source.isEmpty()) {
+                            app.pyroshineSources.append(source);
+                        }
+                    }
                     else if (XML_NAME_EQUALS(name, "UUID")) {
                         app.uuid = xmlReader.readElementText().trimmed();
                     }

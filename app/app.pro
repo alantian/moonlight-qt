@@ -277,6 +277,7 @@ HEADERS += \
     backend/richpresencemanager.h \
     cli/commandlineparser.h \
     cli/deeplinkparser.h \
+    cli/listappsoutput.h \
     cli/listapps.h \
     cli/quitstream.h \
     cli/startstream.h \

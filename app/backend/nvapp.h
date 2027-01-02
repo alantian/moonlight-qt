@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QSettings>
+#include <QStringList>
 
 class NvApp
 {
@@ -17,7 +18,8 @@ public:
                 hidden == other.hidden &&
                 directLaunch == other.directLaunch &&
                 artVersion == other.artVersion &&
-                uuid == other.uuid;
+                uuid == other.uuid &&
+                pyroshineSources == other.pyroshineSources;
     }
 
     bool operator!=(const NvApp& other) const
@@ -86,6 +88,11 @@ public:
 
     // App UUID (Sunshine-family hosts). Empty on GFE and older hosts.
     QString uuid;
+
+    // Launcher identities ("steam:892970") a Pyroshine host reports for this
+    // app in <PyroshineSource>. Host metadata only: never persisted, refreshed
+    // with every app list.
+    QStringList pyroshineSources;
 };
 
 Q_DECLARE_METATYPE(NvApp)

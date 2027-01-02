@@ -55,6 +55,7 @@ Contents:
 - [Auto-reconnect](#auto-reconnect)
 - [Wait through network dropouts](#wait-through-network-dropouts)
 - [Other Wake Addresses](#other-wake-addresses)
+- [List apps as JSON](#list-apps-as-json)
 - [List saved PCs](#list-saved-pcs)
 - [Deep links](#deep-links)
 - [Match the display's resolution and refresh rate](#match-the-displays-resolution-and-refresh-rate)
@@ -711,6 +712,23 @@ A MAC address that is not valid is refused and nothing is saved: the dialog open
 and what you typed. The addresses are
 listed in the tile's **View Details** and are removed with the PC. On Windows, the MAC address of an
 adapter is the "Physical address" in `ipconfig /all`; the adapter must have Wake-on-LAN turned on.
+
+## List apps as JSON
+
+Pair the PC in Moonlight and keep it online. From a terminal, replace `Gaming PC`
+with its name, UUID or address. Quote names that contain spaces.
+
+- Windows or Linux — `moonlight list --json "Gaming PC"`
+- macOS — `/Applications/Moonlight.app/Contents/MacOS/Moonlight list --json "Gaming PC"`
+
+A successful request prints one UTF-8 JSON line to standard output. Check that
+`schema` is `1` and that `host.name` and `host.uuid` identify the intended PC.
+Each entry in `apps` has `name`, numeric `id` and `hdrSupported`. Hosts may
+also supply an app `uuid` or a `sources` array of launcher IDs. Local settings
+such as hidden apps are omitted. An empty library gives `"apps":[]`.
+
+Add `--verbose` for progress on standard error. Use `--csv` or `--json` separately.
+If the command fails, check the exit status and the message on standard error.
 
 ## List saved PCs
 

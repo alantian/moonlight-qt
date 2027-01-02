@@ -1,10 +1,12 @@
 #include "listapps.h"
+#include "listappsoutput.h"
 
 #include "backend/boxartmanager.h"
 #include "backend/computermanager.h"
 #include "backend/computerseeker.h"
 
 #include <QCoreApplication>
+#include <QReadLocker>
 
 #include <exception>
 #include <stdio.h>
@@ -68,7 +70,7 @@ public:
                 m_BoxArtManager = new BoxArtManager(q);
 
                 if (m_Arguments.isVerbose()) {
-                    fprintf(stdout, "Establishing connection to PC...\n");
+                    fprintf(progressStream(m_Arguments.isPrintJSON()), "Establishing connection to PC...\n");
                 }
             }
             break;
@@ -88,7 +90,7 @@ public:
                     m_Computer = event.computer;
 
                     if (m_Arguments.isVerbose()) {
-                        fprintf(stdout, "Loading app list...\n");
+                        fprintf(progressStream(m_Arguments.isPrintJSON()), "Loading app list...\n");
                     }
 
                     // To avoid race conditions where ComputerSeeker stops async polling, but
@@ -99,7 +101,27 @@ public:
                         NvHTTP http{m_Computer.data()};
 
                         const auto appList = http.getAppList();
-                        m_Arguments.isPrintCSV() ? printAppsCSV(appList) : printApps(appList);
+                        if (m_Arguments.isPrintJSON()) {
+                            QString hostName, hostUuid;
+                            {
+                                QReadLocker lock(&m_Computer->lock);
+                                hostName = m_Computer->name;
+                                hostUuid = m_Computer->uuid;
+                            }
+                            const QByteArray line = appListJsonLine(hostName, hostUuid, appList);
+                            if (fwrite(line.constData(), 1, size_t(line.size()), stdout) != size_t(line.size()) ||
+                                    fflush(stdout) != 0) {
+                                fprintf(stderr, "Failed to write the app list\n");
+                                QCoreApplication::exit(1);
+                                break;
+                            }
+                        }
+                        else if (m_Arguments.isPrintCSV()) {
+                            printAppsCSV(appList);
+                        }
+                        else {
+                            printApps(appList);
+                        }
 
                         QCoreApplication::exit(0);
                     } catch (std::exception& exception) {
