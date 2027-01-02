@@ -13,6 +13,7 @@ SUBDIRS = \
     controllermodel \
     deadzone \
     deeplink \
+    forwardedkeys \
     fractionalvsync \
     gamepadgrace \
     gamepadpollthread \
