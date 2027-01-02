@@ -16,6 +16,7 @@ SUBDIRS = \
     fractionalvsync \
     gamepadgrace \
     gamepadpollthread \
+    listapps \
     menuclosemask \
     networkgrace \
     penmath \

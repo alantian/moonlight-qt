@@ -21,6 +21,7 @@ curl -fsSL https://raw.githubusercontent.com/alantian/moonlight-qt/vibe/scripts/
 ## What this fork adds over upstream
 
 - Linux checks the kernel transport when SDL reports a Bluetooth DualSense as USB ([MarkJabo](https://github.com/MarkJabo/moonlight-qt/commit/8628e6c32e0842d6b30d06975b3909861bdf4830)).
+- List apps from a paired PC as JSON with `moonlight list --json HOST`, adapted from [karsyboy/Pyrolight](https://github.com/karsyboy/Pyrolight/commit/6d15e4c182909698e215bbf2ee9e4c2191da24ce) ([how to use](adds-doc.md#list-apps-as-json)).
 - List saved PC addresses offline with `moonlight hosts` ([JohnAdib, #2159](https://github.com/moonlight-stream/moonlight-qt/pull/2159)) ([how to use](adds-doc.md#list-saved-pcs)).
 - Toolbar focus preserves Back, Escape and gamepad menu shortcuts ([NanamiMio, #2162](https://github.com/moonlight-stream/moonlight-qt/pull/2162)).
 
@@ -77,22 +78,6 @@ How to turn on and use these features (settings, shortcuts per operating system,
 - A gamepad that drops out (wireless hiccup, or the gone/back/gone sequence of a pad switching off) stays plugged in on the host for 5 seconds with nothing pressed; back by then, it carries on and the game never loses it (automatic; with "Force gamepad #1 always connected" the host's pad never unplugs anyway; no protocol change, any host) — from [bobbe3636/moonlight-qt_PenPressure](https://github.com/bobbe3636/moonlight-qt_PenPressure)
 - Fix: a gamepad's stick and trigger moves are no longer sent ahead of a button press that came before them (the axis batching reached past queued button events); an upstream bug — after [anyosag/LuzLunar](https://github.com/anyosag/LuzLunar), kept ready for upstream on [`upstream-fix/gamepad-axis-fold-order`](https://github.com/alantian/moonlight-qt/compare/master...upstream-fix/gamepad-axis-fold-order)
 - Optional controller reading on its own thread (Settings > Gamepad Settings > "Read controllers on their own thread", off by default): gamepads are read every 250 µs instead of with the stream's 1 ms event loop, so a press reaches the host a little sooner; events are still handled on the main thread (combos and mouse mode unchanged); needs SDL3 / sdl2-compat (all current builds), any host — from [anyosag/LuzLunar](https://github.com/anyosag/LuzLunar) ([how to use](adds-doc.md#read-controllers-on-their-own-thread))
-
-## Steam Deck library launches (PyroDeck)
-
-[PyroDeck](https://github.com/karsyboy/pyrodeck) starts Pyrolight from a game's
-Steam library page. It reads the host's apps with:
-
-```sh
-pyrolight list --json HOST
-```
-
-This prints one JSON line: `schema` (1), the `host`'s `name` and `uuid`, and
-`apps` with each app's `name`, `id`, `hdrSupported`, `hidden` and `sources`.
-`sources` holds the launcher identities a Pyroshine host reports for the app,
-such as `steam:892970`; it is empty for other hosts. Pyrolight uses its own
-pairing for the request, as for `list` and `stream`.
-
 
 **Pen and touch input**
 - Windows pen tablets and pen displays as a real pen on the host: pressure, tilt, eraser, side buttons and hover, read natively from Windows (Settings > Input Settings > "Treat stylus as pen", off by default; only with hosts that support pen input, others keep the pen as a mouse) — from [bobbe3636/moonlight-qt_PenPressure](https://github.com/bobbe3636/moonlight-qt_PenPressure) ([how to use](adds-doc.md#pen-input-windows))

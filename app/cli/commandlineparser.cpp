@@ -684,7 +684,7 @@ void ListCommandLineParser::parse(const QStringList &args)
     parser.addPositionalArgument("host", "Host computer name, UUID, or IP address", "<host>");
 
     parser.addFlagOption("csv",     "Print as CSV with additional information");
-    parser.addFlagOption("json",    "Print as JSON with additional information, including host-reported launcher identities");
+    parser.addFlagOption("json",    "Print host and app metadata as a single JSON line");
     parser.addFlagOption("verbose", "Displays additional information");
 
     if (!parser.parse(args)) {

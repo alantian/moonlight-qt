@@ -1,13 +1,12 @@
 #include "listapps.h"
+#include "listappsoutput.h"
 
 #include "backend/boxartmanager.h"
 #include "backend/computermanager.h"
 #include "backend/computerseeker.h"
 
 #include <QCoreApplication>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
+#include <QReadLocker>
 
 #include <exception>
 #include <stdio.h>
@@ -71,7 +70,7 @@ public:
                 m_BoxArtManager = new BoxArtManager(q);
 
                 if (m_Arguments.isVerbose()) {
-                    fprintf(stdout, "Establishing connection to PC...\n");
+                    fprintf(progressStream(m_Arguments.isPrintJSON()), "Establishing connection to PC...\n");
                 }
             }
             break;
@@ -91,7 +90,7 @@ public:
                     m_Computer = event.computer;
 
                     if (m_Arguments.isVerbose()) {
-                        fprintf(stdout, "Loading app list...\n");
+                        fprintf(progressStream(m_Arguments.isPrintJSON()), "Loading app list...\n");
                     }
 
                     // To avoid race conditions where ComputerSeeker stops async polling, but
@@ -103,7 +102,19 @@ public:
 
                         const auto appList = http.getAppList();
                         if (m_Arguments.isPrintJSON()) {
-                            printAppsJSON(appList);
+                            QString hostName, hostUuid;
+                            {
+                                QReadLocker lock(&m_Computer->lock);
+                                hostName = m_Computer->name;
+                                hostUuid = m_Computer->uuid;
+                            }
+                            const QByteArray line = appListJsonLine(hostName, hostUuid, appList);
+                            if (fwrite(line.constData(), 1, size_t(line.size()), stdout) != size_t(line.size()) ||
+                                    fflush(stdout) != 0) {
+                                fprintf(stderr, "Failed to write the app list\n");
+                                QCoreApplication::exit(1);
+                                break;
+                            }
                         }
                         else if (m_Arguments.isPrintCSV()) {
                             printAppsCSV(appList);
@@ -141,34 +152,6 @@ public:
         for (int i = 0; i < apps.length(); i++) {
             printAppCSV(apps[i]);
         }
-    }
-
-    // Machine-readable listing for integrations such as PyroDeck. The schema
-    // number changes only on incompatible changes; consumers ignore unknown keys.
-    // "sources" holds the launcher identities a Pyroshine host reports
-    // ("steam:892970"); it is empty for other hosts and for manual entries.
-    void printAppsJSON(const QVector<NvApp>& apps) const
-    {
-        QJsonArray jsonApps;
-        for (const NvApp& app : apps) {
-            QJsonObject jsonApp;
-            jsonApp["name"] = app.name;
-            jsonApp["id"] = app.id;
-            jsonApp["hdrSupported"] = app.hdrSupported;
-            jsonApp["hidden"] = app.hidden;
-            jsonApp["sources"] = QJsonArray::fromStringList(app.pyroshineSources);
-            jsonApps.append(jsonApp);
-        }
-
-        QJsonObject host;
-        host["name"] = m_Computer->name;
-        host["uuid"] = m_Computer->uuid;
-
-        QJsonObject root;
-        root["schema"] = 1;
-        root["host"] = host;
-        root["apps"] = jsonApps;
-        fprintf(stdout, "%s\n", QJsonDocument(root).toJson(QJsonDocument::Compact).constData());
     }
 
     void printAppCSV(NvApp app) const

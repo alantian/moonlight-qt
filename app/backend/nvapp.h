@@ -88,6 +88,7 @@ public:
 
     // App UUID (Sunshine-family hosts). Empty on GFE and older hosts.
     QString uuid;
+
     // Launcher identities ("steam:892970") a Pyroshine host reports for this
     // app in <PyroshineSource>. Host metadata only: never persisted, refreshed
     // with every app list.

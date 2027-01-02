@@ -18,6 +18,13 @@ with TemporaryDirectory() as home:
                                 env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "HOME": home})
         assert result.stdout.splitlines() == list(expected), result.stdout
 
+    # Conflicting formats fail before discovery and leave stdout clean.
+    conflict = subprocess.run([binary, "list", "--verbose", "--json", "--csv", "example.invalid"],
+                              cwd=home, timeout=20, text=True, capture_output=True,
+                              env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "HOME": home})
+    assert conflict.returncode != 0 and not conflict.stdout, conflict
+    assert "--csv and --json cannot be combined" in conflict.stderr, conflict.stderr
+
     check()
     settings.write_text(r"""[hosts]
 size=3
