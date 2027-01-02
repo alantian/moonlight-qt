@@ -248,6 +248,7 @@ HEADERS += \
     streaming/input/steamcontroller/steamcontrollerlink.h \
     streaming/input/rumbleroute.h \
     streaming/input/controllermodel.h \
+    streaming/input/forwardedkeys.h \
     streaming/input/gamepadgrace.h \
     streaming/networkgrace.h \
     streaming/input/gamepadpollthread.h \

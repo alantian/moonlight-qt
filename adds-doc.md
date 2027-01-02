@@ -35,6 +35,7 @@ Contents:
 - [Gamepad stream menu](#gamepad-stream-menu)
 - [Open last PC on startup](#open-last-pc-on-startup)
 - [Turn off gamepad navigation in Moonlight's windows](#turn-off-gamepad-navigation-in-moonlights-windows)
+- [Media keys](#media-keys)
 - [Pointer region lock](#pointer-region-lock)
 - [Stats overlay and frametime graph](#stats-overlay-and-frametime-graph)
 - [PyroWave codec](#pyrowave-codec)
@@ -177,6 +178,18 @@ With it off, the gamepad's buttons, left stick and triggers do nothing in Moonli
 the pages no longer select their first item when a gamepad is connected. Gamepads still work as
 usual while streaming, and the [gamepad stream menu](#gamepad-stream-menu) still opens with its
 button combination. Check it on again to get gamepad navigation back.
+
+## Media keys
+
+On a Linux desktop, open **Settings > Input Settings**, enable **Capture system
+keyboard shortcuts** and choose **in fullscreen** or **always**. Start a stream
+and focus its window. For **in fullscreen**, enter fullscreen first.
+**Ctrl + Alt + Shift + K** toggles keyboard capture during a stream.
+
+Press volume up or down and check the volume on the host. Mute, play/pause,
+stop, next track and previous track are also forwarded while capture is active.
+Your desktop may reserve some keys before Moonlight can receive them.
+Windows and macOS clients keep these media keys local.
 
 ## Pointer region lock
 

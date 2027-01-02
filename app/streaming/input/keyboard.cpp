@@ -1,4 +1,5 @@
 #include "streaming/session.h"
+#include "forwardedkeys.h"
 #include "diagnostics/debugmode.h"
 
 #include <Limelight.h>
@@ -270,6 +271,7 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
     char modifiers;
     char flags;
     bool shouldNotConvertToScanCodeOnServer = false;
+    bool mediaKey = false;
 
     if (event->repeat) {
         // Ignore repeat key down events
@@ -507,6 +509,39 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
                 keyCode = 0xAC;
                 modifiers |= MODIFIER_EXTENDED;
                 break;
+#if !defined(Q_OS_WIN32) && !defined(Q_OS_DARWIN)
+            // Windows and macOS don't allow us to suppress the local action of
+            // media keys, so we don't forward them on those platforms.
+            case SDL_SCANCODE_MUTE:
+            case SDL_SCANCODE_AUDIOMUTE:
+                keyCode = 0xAD;
+                mediaKey = true;
+                break;
+            case SDL_SCANCODE_VOLUMEDOWN:
+                keyCode = 0xAE;
+                mediaKey = true;
+                break;
+            case SDL_SCANCODE_VOLUMEUP:
+                keyCode = 0xAF;
+                mediaKey = true;
+                break;
+            case SDL_SCANCODE_AUDIONEXT:
+                keyCode = 0xB0;
+                mediaKey = true;
+                break;
+            case SDL_SCANCODE_AUDIOPREV:
+                keyCode = 0xB1;
+                mediaKey = true;
+                break;
+            case SDL_SCANCODE_AUDIOSTOP:
+                keyCode = 0xB2;
+                mediaKey = true;
+                break;
+            case SDL_SCANCODE_AUDIOPLAY:
+                keyCode = 0xB3;
+                mediaKey = true;
+                break;
+#endif
             case SDL_SCANCODE_SEMICOLON:
                 keyCode = 0xBA;
                 break;
@@ -566,15 +601,18 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
         }
     }
 
+    // Only apply the capture policy to the media scancodes above. Another
+    // mapping may produce the same virtual key code.
+    if (mediaKey) {
+        modifiers |= MODIFIER_EXTENDED;
+    }
     keyCode |= 0x8000;
     flags = shouldNotConvertToScanCodeOnServer ? SS_KBE_FLAG_NON_NORMALIZED : 0;
 
-    // Track the key state so we always know which keys are down
-    if (event->state == SDL_PRESSED) {
-        m_KeysDown.insert(MAKE_KEYPRESS_STATE(keyCode, modifiers, flags));
-    }
-    else {
-        m_KeysDown.remove(MAKE_KEYPRESS_STATE(keyCode, modifiers, flags));
+    const auto key = MAKE_KEYPRESS_STATE(keyCode, modifiers, flags);
+    if (!ForwardedKeys::update(m_KeysDown, key, event->state == SDL_PRESSED,
+                               mediaKey, mediaKey && isSystemKeyCaptureActive())) {
+        return;
     }
 
     LiSendKeyboardEvent2(keyCode,
