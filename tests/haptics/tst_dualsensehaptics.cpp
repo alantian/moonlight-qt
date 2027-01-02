@@ -519,19 +519,18 @@ void testUsbWorkerRouting() {
         MlHapticsWrite16(haptics.data() + i * 4 + 2, uint16_t(-16384));
     }
     const auto owner = playback.speakerOwnerToken.load();
-    playback.worker = std::thread([&] { playback.play(); SDL_TLSCleanup(); });
+    // Stage a complete burst before starting the worker. The control callback
+    // intentionally drops a packet if the worker holds the queue lock.
     std::array<uint8_t, 960> silence{};
     playback.receive(0, silence.data(), 240);
     playback.receiveSpeaker(owner, 1, 0, 0, ML_SPEAKER_PCM_FLAG_DISCONTINUITY, silence.data(), 240);
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    {
-        std::lock_guard<std::mutex> lock(playback.deviceMutex);
-        require(playback.opens == 0, "USB endpoint stays closed until audible PCM arrives");
-    }
+    require(playback.queue.empty() && playback.speakerQueue.empty(),
+            "idle silence does not queue a USB endpoint wakeup");
     playback.receiveSpeaker(owner, 2, 0, 0, ML_SPEAKER_PCM_FLAG_DISCONTINUITY, speaker.data(), 240);
     playback.receiveSpeaker(owner, 2, 2, 480, 0, speaker.data(), 240);
     playback.receive(1, haptics.data(), 240);
     playback.receive(2, haptics.data(), 240);
+    playback.worker = std::thread([&] { playback.play(); SDL_TLSCleanup(); });
     {
         std::unique_lock<std::mutex> lock(playback.deviceMutex);
         require(playback.opens == 1 || playback.deviceEvent.wait_for(lock, std::chrono::milliseconds(250),
@@ -797,6 +796,44 @@ static void testBluetoothSpeakerAndHaptics() {
         require(buffer.pcm.fifo.size() == 16 * 240 * 2 && buffer.pcm.fifo[14 * 240 * 2] == 8000 &&
                 buffer.pcm.fifo[15 * 240 * 2] == 16000,
                 "the speaker FIFO trims only the excess and retains the concealed and newest blocks");
+    }
+    {
+        // Model a silent generation change during a blocking HID setup write.
+        struct BoundaryOutput final : DualSenseHidOutput {
+            Playback* playback;
+            bool wrote = false;
+            bool configure(const uint8_t*, size_t) override {
+                std::array<uint8_t, 960> silence{};
+                playback->receiveSpeaker(playback->speakerOwnerToken, 2, 0, 0,
+                                         ML_SPEAKER_PCM_FLAG_DISCONTINUITY, silence.data(), 240);
+                require(playback->speakerQueue.size() == 1, "silent boundary accepted during setup");
+                return true;
+            }
+            bool write(const uint8_t*, size_t) override {
+                require(playback->speakerQueue.empty(), "boundary processed before first playback report");
+                std::lock_guard<std::mutex> lock(playback->mutex);
+                wrote = true;
+                playback->stopped = true;
+                playback->wake.notify_all();
+                return true;
+            }
+        };
+        Playback probe;
+        auto output = std::make_unique<BoundaryOutput>();
+        auto* recorded = output.get();
+        recorded->playback = &probe;
+        probe.output = std::move(output);
+        probe.speaker = std::make_unique<DualSenseBtAudio>();
+        std::array<uint8_t, 960> tone{};
+        tone.fill(32);
+        probe.receiveSpeaker(probe.speakerOwnerToken, 1, 0, 0, 0, tone.data(), 240);
+        probe.worker = std::thread([&] { probe.run(); });
+        {
+            std::unique_lock<std::mutex> lock(probe.mutex);
+            require(probe.wake.wait_for(lock, std::chrono::seconds(1), [&] { return recorded->wrote; }),
+                    "speaker report after deferred setup");
+        }
+        probe.worker.join();
     }
     struct MixedOutput final : DualSenseHidOutput {
         std::mutex mutex;

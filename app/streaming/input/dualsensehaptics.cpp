@@ -527,6 +527,8 @@ struct Playback final : Backend {
                 // larger audio report; fall back to haptics-only output then.
                 // Unlike the old connect-time probe this write competes with
                 // live haptics traffic, so retry transient failures first.
+                // Keep silent generation boundaries admissible during setup.
+                speakerMode = true;
                 lock.unlock();
                 const std::array<int16_t, DualSenseBtAudio::inputFrames * 2> silence{};
                 std::array<uint8_t, DualSenseBtAudio::reportBytes> report{};
@@ -549,6 +551,9 @@ struct Playback final : Backend {
                         SDL_LogWarn(SDL_LOG_CATEGORY_INPUT, "DualSense Bluetooth speaker setup report failed; retrying on later speaker PCM");
                     }
                 }
+                // HID setup can block. Recheck owner, age and queued boundaries
+                // before sending any of the buffered PCM.
+                continue;
             }
 #endif
             while (!queue.empty()) {
